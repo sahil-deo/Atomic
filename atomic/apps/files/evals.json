@@ -1,0 +1,10 @@
+[
+  {"text": "what files are in my Documents folder?", "tool": "files_list_files", "args": {"folder": "Documents"}},
+  {"text": "read notes.txt", "tool": "files_read_file", "args": {"path": "notes.txt"}},
+  {"text": "find files with budget in the name", "tool": "files_search_files", "args": {"query": "budget"}},
+  {"text": "search my files for the word invoice inside them", "tool": "files_search_files", "args": {"query": "invoice", "in_content": true}},
+  {"text": "write 'hello world' to a file called hello.txt", "tool": "files_write_file", "args": {"path": "hello.txt", "text": "hello world"}},
+  {"text": "rename draft.md to final.md", "tool": "files_move_file", "args": {"path": "draft.md", "to": "final.md"}},
+  {"text": "delete the file old_report.pdf", "tool": "files_delete_file", "args": {"path": "old_report.pdf"}},
+  {"text": "show me what's in this file", "tool": "files_read_file", "args": {"path": "notes.txt"}, "screen": ["files"], "this": "the file /Users/me/notes.txt"}
+]

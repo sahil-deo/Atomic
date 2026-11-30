@@ -1,0 +1,9 @@
+[
+  {"text": "do I have any unread email?", "tool": "gmail_search_mail", "args": {"query": "is:unread"}},
+  {"text": "find emails from sam about the invoice", "tool": "gmail_search_mail", "args": {"query": "sam"}},
+  {"text": "read the email with id 18c2f", "tool": "gmail_read_mail", "args": {"id": "18c2f"}},
+  {"text": "send an email to priya@example.com saying the report is ready, subject Report", "tool": "gmail_send_mail", "args": {"to": "priya@example.com", "subject": "Report"}},
+  {"text": "draft a reply to this email saying I'll be there", "tool": "gmail_draft_reply", "args": {"id": "18c2f"}, "screen": ["gmail"], "this": "the email \"Friday\" from Sam (message id 18c2f)"},
+  {"text": "archive this email", "tool": "gmail_archive_mail", "args": {"id": "18c2f"}, "screen": ["gmail"], "this": "the email \"Friday\" from Sam (message id 18c2f)"},
+  {"text": "label message 18c2f as Receipts", "tool": "gmail_label_mail", "args": {"id": "18c2f", "label": "Receipts"}}
+]

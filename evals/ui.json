@@ -1,0 +1,13 @@
+[
+  {"text": "open the reminders panel", "tool": "ui_open_panel", "args": {"panel": "reminders"}},
+  {"text": "put reminders on the left of the chat", "tool": "ui_open_panel", "args": {"panel": "reminders", "where": "left"}},
+  {"text": "switch to dark mode", "tool": "ui_theme", "args": {"mode": "dark"}},
+  {"text": "make the accent colour green", "tool": "ui_theme", "args": {"accent": "green"}},
+  {"text": "make the text bigger, size 16", "tool": "ui_theme", "args": {"font_size": 16}},
+  {"text": "hide the sidebar", "tool": "ui_visibility", "args": {"part": "sidebar", "show": false}},
+  {"text": "save this layout as Morning", "tool": "ui_save_layout", "args": {"name": "Morning"}},
+  {"text": "open my Morning layout", "tool": "ui_open_layout", "args": {"name": "Morning"}},
+  {"text": "close the settings panel", "tool": "ui_close_panel", "args": {"panel": "settings"}},
+  {"text": "maximise the chat", "tool": "ui_maximize_panel", "args": {"panel": "chat"}},
+  {"text": "remember that my sister's name is Priya", "tool": "memory_remember", "args": {"fact": "Priya"}}
+]

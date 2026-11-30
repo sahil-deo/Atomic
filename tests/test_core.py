@@ -1,0 +1,160 @@
+"""Grants, approvals, the untrusted-content rule, project limits and undo."""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from atomic.core.app import App, Tool
+from atomic.core.errors import Denied
+from atomic.core.registry import CoreTool
+from conftest import approve_next, make_run
+
+
+def _app(srv, uses, tools=None, app_id="t"):
+    app = App(app_id, "Test", "a test app", uses=uses, tools=tools or [])
+    srv.core.apps[app_id] = app
+    return app
+
+
+async def _sent(ctx, to: str) -> dict:
+    return {"sent": to}
+
+
+@pytest.fixture
+def send_tool(srv):
+    srv.core.registry.add(CoreTool("svc.send", "send", _sent, describe="Send to {to}"))
+
+
+async def test_an_app_cannot_use_a_core_tool_it_did_not_declare(srv):
+    app = _app(srv, {"db.get": {}})
+    with pytest.raises(Denied, match="has not declared"):
+        await srv.core.call(srv.core.ctx(app), "fs.read", {"path": "x"})
+
+
+async def test_a_grant_limit_restricts_arguments(srv, send_tool):
+    app = _app(srv, {"svc.send": {"to": ["sam@"]}})
+    ctx = srv.core.ctx(app, origin="owner")
+    assert await srv.core.call(ctx, "svc.send", {"to": "sam@example.com"}) == {"sent": "sam@example.com"}
+    with pytest.raises(Denied, match="does not allow"):
+        await srv.core.call(ctx, "svc.send", {"to": "eve@example.com"})
+
+
+async def test_sending_waits_for_an_approval_card(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    run = make_run(srv)
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}))
+    card = await approve_next(srv, True)
+    assert card["text"] == "Send to sam"
+    assert await task == {"sent": "sam"}
+
+
+async def test_a_denied_card_stops_the_call(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    run = make_run(srv)
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}))
+    await approve_next(srv, False)
+    with pytest.raises(Denied):
+        await task
+
+
+async def test_stopping_a_run_cancels_its_waiting_card(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    run = make_run(srv)
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}))
+    await asyncio.sleep(0.05)
+    run.cancelled.set()
+    with pytest.raises(Denied, match="Stopped"):
+        await task
+    assert not srv.core.approvals.pending()
+
+
+async def test_an_always_allowed_tool_runs_without_a_card(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    srv.settings.set(["svc.send"], "always_allow")
+    assert await srv.core.call(srv.core.ctx(app, make_run(srv)), "svc.send", {"to": "sam"}) == {"sent": "sam"}
+
+
+async def test_after_untrusted_content_even_always_allowed_tools_ask(srv, send_tool):
+    app = _app(srv, {"svc.send": {}, "db.put": {}})
+    srv.settings.set(["svc.send"], "always_allow")
+    run = make_run(srv)
+    run.mark_untrusted("net.fetch", "Fetch https://example.com")
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}))
+    card = await approve_next(srv, True)
+    assert card["untrusted"] == [{"source": "net.fetch", "what": "Fetch https://example.com"}]
+    await task
+    # Undoable local writes ask too once the run has read untrusted content.
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "db.put", {"table": "x", "key": "k", "value": 1}))
+    await approve_next(srv, True)
+    await task
+
+
+async def test_reading_a_file_marks_the_run_untrusted(srv, tmp_path):
+    (tmp_path / "shared" / "a.txt").write_text("hello")
+    app = _app(srv, {"fs.read": {}})
+    run = make_run(srv)
+    r = await srv.core.call(srv.core.ctx(app, run), "fs.read", {"path": str(tmp_path / "shared" / "a.txt")})
+    assert r["text"] == "hello"
+    assert run.untrusted and run.untrusted[0]["source"] == "fs.read"
+
+
+async def test_a_reversible_write_runs_now_and_can_be_undone(srv):
+    async def put(h, key: str):
+        await h.call("db.put", table="items", key=key, value={"text": key})
+        await h.call("db.put", table="items", key=key + "2", value={"text": key})
+        return "ok"
+
+    _app(srv, {"db.put": {}, "db.get": {}}, [Tool("put_item", "Put.", put, {"key": {"type": "string"}})])
+    value, ctx = await srv.core.call_app_tool("t", "put_item", {"key": "a"}, run=make_run(srv))
+    assert value == "ok" and len(ctx.undo) == 1   # one tool call, one Undo
+    assert srv.db.app_get("t", "items", "a") == {"text": "a"}
+    await srv.core.undo.undo(ctx.undo[0])
+    assert srv.db.app_get("t", "items", "a") is None and srv.db.app_get("t", "items", "a2") is None
+
+
+async def test_the_owner_acting_from_a_panel_gets_no_card(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    assert await srv.core.call(srv.core.ctx(app, origin="owner"), "svc.send", {"to": "sam"}) == {"sent": "sam"}
+
+
+async def test_project_limits_refuse_apps_tools_and_folders_on_every_call(srv, tmp_path):
+    async def noop(h):
+        return "ok"
+
+    _app(srv, {"fs.list": {}}, [Tool("do_thing", "Do.", noop), Tool("other_thing", "Other.", noop)])
+    _app(srv, {}, [Tool("do_thing", "Do.", noop)], app_id="u")
+    inside = tmp_path / "proj"
+    inside.mkdir()
+    srv.core.projects.save("p", {"name": "P", "folders": [str(inside)], "apps": ["t"], "tools_off": ["t_other_thing"]})
+    assert (await srv.core.call_app_tool("t", "do_thing", {}, project="p"))[0] == "ok"
+    with pytest.raises(Denied, match="turned off in the P project"):
+        await srv.core.call_app_tool("u", "do_thing", {}, project="p")
+    with pytest.raises(Denied, match="turned off"):
+        await srv.core.call_app_tool("t", "other_thing", {}, project="p")
+    ctx = srv.core.ctx(srv.core.apps["t"], project="p")
+    assert (await srv.core.call(ctx, "fs.list", {"path": str(inside)}))["items"] == []
+    with pytest.raises(Denied, match="outside the P project"):
+        await srv.core.call(ctx, "fs.list", {"path": str(tmp_path / "shared")})
+    with pytest.raises(Denied, match="outside"):
+        await srv.core.call(ctx, "fs.list", {"path": str(inside / ".." / "shared")})
+
+
+async def test_apps_never_see_secret_settings(srv):
+    from atomic.core.app import Setting
+    from atomic.core.core import Handle
+    from atomic.core.errors import ToolError
+    app = _app(srv, {})
+    app.settings = [Setting("key", "Key", "secret")]
+    with pytest.raises(ToolError):
+        Handle(srv.core.ctx(app)).setting("key")
+
+
+async def test_bad_arguments_are_refused_with_a_short_message(srv):
+    async def needs(h, count: int):
+        return count
+
+    _app(srv, {}, [Tool("count_things", "Count.", needs, {"count": {"type": "integer"}}, ("count",))])
+    from atomic.core.errors import ToolError
+    with pytest.raises(ToolError, match="Bad count"):
+        await srv.core.call_app_tool("t", "count_things", {"count": "many"})

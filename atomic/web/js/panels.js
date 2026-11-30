@@ -1,0 +1,121 @@
+// Panel instances: loads a panel module, gives it a ctx, keeps it alive while the layout moves it around.
+
+import { api } from "./api.js";
+import * as commands from "./commands.js";
+import { h, esc, icon, clear } from "./dom.js";
+import { md } from "./markdown.js";
+import { state, on, emit, load, save } from "./store.js";
+
+const BUILTIN = { chat: "/static/js/chat.js", settings: "/static/js/settings.js" };
+const instances = new Map();   // panel id -> {el, body, app, ctx, mod, closers}
+
+export function appInfo(appId) {
+  if (appId === "chat") return { id: "chat", name: "Chat", icon: "chat" };
+  if (appId === "settings") return { id: "settings", name: "Settings", icon: "gear" };
+  return state.apps.find((a) => a.id === appId) || { id: appId, name: appId, icon: "box" };
+}
+
+function makeCtx(leaf, inst) {
+  const key = `panelstate:${leaf.id}`;
+  const stored = load(key, {});
+  const st = new Proxy(stored, {
+    set(t, k, v) { t[k] = v; save(key, t); return true; },
+    deleteProperty(t, k) { delete t[k]; save(key, t); return true; },
+  });
+  const ctx = {
+    id: leaf.id,
+    app: leaf.app,
+    get params() { return inst.params || {}; },
+    state: st,
+    h, esc, md, icon, api,
+    /** Record what the panel shows, so saved layouts can restore it. */
+    setParams(params) {
+      inst.params = params;
+      api.post("/api/layout/op", { op: "params", args: { panel: leaf.id, params } }).catch(() => {});
+    },
+    /** Call one of this app's tools as the owner. */
+    async call(tool, args = {}) {
+      const r = await api.post(`/api/apps/${leaf.app}/call/${tool}`, { args, project: state.project });
+      if (r.undo) emit("undo-available", { id: r.undo });
+      return r.result;
+    },
+    on(name, fn) { const off = on(name, fn); inst.closers.push(off); return off; },
+    onClose(fn) { inst.closers.push(fn); },
+    command: (id, args) => commands.run(id, args),
+    toast: (text) => emit("toast", { text }),
+    get project() { return state.project; },
+    focus() { emit("panel-focus", leaf.id); },
+    /** Per-instance hooks: current() says what "this" is; navigate(params) opens an item. */
+    expose(hooks) { inst.exposed = hooks; },
+  };
+  return ctx;
+}
+
+async function mount(inst, leaf) {
+  const url = BUILTIN[leaf.app] || `/apps/${leaf.app}/panel.js`;
+  try {
+    inst.mod = await import(url);
+    await inst.mod.render(inst.body, inst.ctx);
+  } catch (e) {
+    console.error(e);
+    clear(inst.body).append(h("div", { class: "panel-error" }, `This panel could not open: ${e.message}`));
+  }
+}
+
+export function get(leaf) {
+  let inst = instances.get(leaf.id);
+  if (inst) {
+    if (JSON.stringify(inst.params || {}) !== JSON.stringify(leaf.params || {})) {
+      inst.params = leaf.params;
+      if (inst.exposed?.navigate) inst.exposed.navigate(leaf.params || {});
+      else inst.mod?.navigate?.(leaf.params || {}, inst.ctx);
+    }
+    return inst;
+  }
+  const info = appInfo(leaf.app);
+  const body = h("div", { class: "panel-body" });
+  const head = h("div", { class: "panel-head" },
+    icon(info.icon, 14), h("span", { class: "panel-title" }, info.name),
+    h("span", { class: "grow" }),
+    h("button", { class: "icon-btn", title: "Maximise", onclick: () => commands.run("panel.maximize", { panel: leaf.id }) }, icon("max", 14)),
+    leaf.app === "chat" ? null : h("button", { class: "icon-btn", title: "Close", onclick: () => commands.run("panel.close", { panel: leaf.id }) }, icon("x", 14)));
+  const el = h("section", { class: `panel panel-${leaf.app}`, "data-panel": leaf.id }, head, body);
+  el.addEventListener("pointerdown", () => emit("panel-focus", leaf.id), true);
+  inst = { el, body, app: leaf.app, params: leaf.params || {}, closers: [], mod: null };
+  inst.ctx = makeCtx(leaf, inst);
+  instances.set(leaf.id, inst);
+  mount(inst, leaf);
+  return inst;
+}
+
+export function close(id) {
+  const inst = instances.get(id);
+  if (!inst) return;
+  for (const fn of inst.closers) { try { fn(); } catch (e) { console.error(e); } }
+  inst.el.remove();
+  instances.delete(id);
+  try { localStorage.removeItem(`panelstate:${id}`); } catch { /* ignore */ }
+}
+
+export function all() {
+  return instances;
+}
+
+/** What is on screen, for the agent: visible apps and what "this" refers to in the focused panel. */
+export function screen() {
+  const apps = [];
+  let current = "";
+  for (const [id, inst] of instances) {
+    if (!inst.el.isConnected || inst.el.closest(".tab-hidden")) continue;
+    if (!apps.includes(inst.app)) apps.push(inst.app);
+    if (id === state.focus) {
+      try { current = (inst.exposed?.current ? inst.exposed.current() : inst.mod?.current?.(inst.ctx)) || ""; } catch { /* ignore */ }
+    }
+  }
+  const names = apps.map((a) => appInfo(a).name).join(", ");
+  const focus = state.focus && instances.get(state.focus);
+  let describe = names ? `panels ${names}` : "";
+  if (focus && focus.app !== "chat") describe += `; focused ${appInfo(focus.app).name}`;
+  if (current) describe += `; "this" is ${current}`;
+  return { apps, focus: focus?.app || null, describe };
+}

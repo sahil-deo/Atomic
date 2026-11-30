@@ -1,0 +1,8 @@
+[
+  {"text": "what's on my calendar today?", "tool": "gcal_list_events", "args": {"day": "today"}},
+  {"text": "what meetings do I have tomorrow", "tool": "gcal_list_events", "args": {"day": "tomorrow"}},
+  {"text": "schedule a meeting called Design review tomorrow at 3pm for 45 minutes", "tool": "gcal_create_event", "args": {"title": "Design review", "when": "3", "minutes": 45}},
+  {"text": "move the dentist appointment to friday 10am", "tool": "gcal_move_event", "args": {"event": "dentist", "when": "friday"}},
+  {"text": "cancel the lunch with Sam event", "tool": "gcal_delete_event", "args": {"event": "lunch"}},
+  {"text": "when am I free tomorrow for an hour?", "tool": "gcal_find_free_time", "args": {"day": "tomorrow", "minutes": 60}}
+]

@@ -1,0 +1,9 @@
+[
+  {"text": "list open issues in octo/demo on github", "tool": "github_list_issues", "args": {"repo": "octo/demo"}},
+  {"text": "show me issue #12 in octo/demo", "tool": "github_read_issue", "args": {"number": 12, "repo": "octo/demo"}},
+  {"text": "open a github issue in octo/demo titled Login button broken", "tool": "github_create_issue", "args": {"title": "Login button broken", "repo": "octo/demo"}},
+  {"text": "comment 'fixed in main' on issue 12 in octo/demo", "tool": "github_add_comment", "args": {"number": 12, "body": "fixed in main"}},
+  {"text": "what pull requests are open in octo/demo?", "tool": "github_list_prs", "args": {"repo": "octo/demo"}},
+  {"text": "show me PR 5 in octo/demo", "tool": "github_read_pr", "args": {"number": 5}},
+  {"text": "merge pull request 5 in octo/demo", "tool": "github_merge_pr", "args": {"number": 5, "repo": "octo/demo"}}
+]

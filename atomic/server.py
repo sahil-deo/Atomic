@@ -1,0 +1,518 @@
+"""HTTP server: wires the core, agent, apps and UI, and serves the browser front end."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from . import config
+from .agent.core_tools import memory_group, ui_group
+from .agent.memory import Memory
+from .agent.runs import Runs
+from .agent.tools import Group, app_groups
+from .apps import load_apps
+from .core import builtin, schedule_tools, terminal
+from .core import layout as L
+from .core.core import Core, Handle
+from .core.errors import Denied, ToolError
+from .core.timers import Timers
+from .core.ui import UI
+from .db import DB
+from .events import Bus
+
+WEB = Path(__file__).parent / "web"
+log = logging.getLogger("atomic")
+
+
+class Server:
+    def __init__(self, root: Path | None = None, apps: dict | None = None):
+        self.root = root or config.home()
+        self.settings = config.Settings(self.root)
+        self.db = DB(self.root / "atomic.db")
+        self.bus = Bus()
+        self.core = Core(self.root, self.settings, self.db, self.bus)
+        builtin.register(self.core.registry)
+        schedule_tools.register(self.core.registry)
+        terminal.register(self.core.registry)
+        self.core.timers = Timers(self.core, self._on_timer)
+        self.core.apps = load_apps() if apps is None else apps
+        self.ui = UI(self.core)
+        self.memory = Memory(self.db)
+        self.runs = Runs(self)
+        self.commands: set[str] = set()
+        self.ptys: set = set()                 # open terminal shells, closed on shutdown
+        self.stopping = asyncio.Event()        # set on shutdown so endless streams end
+        self.extra_groups: list = []      # filled by MCP and connectors
+        self.on_job_done = None
+        self.oauth_callbacks: list = []     # async (request) -> response | None, for sign-in redirects that land on "/"
+        self.account_sections: list = []    # () -> dict, merged into GET /api/accounts
+        self.claude_code = None
+        self.mcp = None
+        self._extensions()
+
+    def _extensions(self) -> None:
+        """Optional parts that register core tools, tool groups or routes. Each is a module with setup(srv)."""
+        import importlib
+        self.routes_extra: list = terminal.routes(self)
+        for name in ("atomic.connectors", "atomic.mcp_client", "atomic.mcp_server", "atomic.jobs", "atomic.agent.claude_code"):
+            try:
+                mod = importlib.import_module(name)
+            except ModuleNotFoundError as e:
+                if e.name == name:
+                    continue
+                raise
+            mod.setup(self)
+
+    # tool groups for routing
+
+    def groups(self, project: str | None, local: bool) -> list[Group]:
+        proj = self.core.projects.get(project)
+        local_only_apps = set(self.settings.get("local_only_apps") or [])
+        out = []
+        for g in app_groups(self.core) + [ui_group(self), memory_group(self)] + [g for g in self.extra_groups_for(project)]:
+            if g.id in self.core.apps and not self.core.projects.app_on(project, g.id):
+                continue
+            if not local and (g.id in local_only_apps or (proj and proj.get("local_only"))):
+                continue
+            g.tools = [t for t in g.tools if self.core.projects.tool_on(project, t.name)]
+            if g.tools:
+                out.append(g)
+        return out
+
+    def extra_groups_for(self, project):
+        for source in self.extra_groups:
+            yield from source(project)
+
+    # timers
+
+    async def _on_timer(self, row: dict, missed: bool) -> None:
+        owner = row["owner"]
+        if owner.startswith("app:"):
+            app = self.core.apps.get(owner[4:])
+            if app and app.on_timer:
+                ctx = self.core.ctx(app, None, row["project"], origin="job")
+                await app.on_timer(Handle(ctx), {**row["payload"], "_key": row["key"], "_missed": missed})
+        elif owner == "job" and self.jobs_fire:
+            await self.jobs_fire(row, missed)
+
+    jobs_fire = None
+
+    async def startup(self) -> None:
+        self.core.timers.start()
+        for app in self.core.apps.values():
+            if app.on_start:
+                try:
+                    await app.on_start(Handle(self.core.ctx(app, origin="job")))
+                except Exception as e:
+                    log.warning("app %s failed to start: %s", app.id, e)
+        if self.mcp:
+            asyncio.ensure_future(self.mcp.start_all())
+
+    async def shutdown(self) -> None:
+        self.stopping.set()
+        for pty in list(self.ptys):
+            pty.close()
+        if self.core.timers.task:
+            self.core.timers.task.cancel()
+        for run in self.runs.active.values():
+            run.cancelled.set()
+        if self.mcp:
+            try:
+                await asyncio.wait_for(self.mcp.stop_all(), 3)
+            except asyncio.TimeoutError:
+                pass
+
+    # state for the browser
+
+    def state(self) -> dict:
+        s = self.settings
+        return {
+            "apps": [{"id": a.id, "name": a.name, "icon": a.icon, "description": a.description, "panel": a.panel, "private": a.private,
+                      "settings": [vars(x) | {"choices": list(x.choices)} for x in a.settings]} for a in self.core.apps.values()],
+            "panels": self.ui.names(),
+            "layout": self.ui.layout,
+            "layouts": list(self.ui.saved().values()),
+            "prefs": self.ui.prefs,
+            "projects": [self.core.projects.get(p) for p in self.core.projects.all()],
+            "models": {"default": s.get("models", "default"), "saved": {k: {**v, "local": self.runs.is_local(k)} for k, v in s.get("models", "saved").items()}},
+            "approvals": self.core.approvals.pending(),
+            "running": {cid: {"run": r.id, "waiting": r.waiting} for cid, r in self.runs.active.items() if r.status == "running"},
+        }
+
+
+def _json_error(status: int, msg: str) -> JSONResponse:
+    return JSONResponse({"error": msg}, status)
+
+
+def create_app(srv: Server | None = None) -> Starlette:
+    srv = srv or Server()
+
+    async def body(req: Request) -> dict:
+        try:
+            data = await req.json()
+        except Exception:
+            raise HTTPException(400, "The request body must be JSON.")
+        if not isinstance(data, dict):
+            raise HTTPException(400, "The request body must be a JSON object.")
+        return data
+
+    async def index(req):
+        if req.query_params.get("state"):
+            for cb in srv.oauth_callbacks:
+                resp = await cb(req)
+                if resp is not None:
+                    return resp
+        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+    async def panel_js(req):
+        app = srv.core.apps.get(req.path_params["app"])
+        if not app or not app.panel:
+            return _json_error(404, "No such panel.")
+        return FileResponse(app.folder / "panel.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    async def state(req):
+        return JSONResponse(srv.state())
+
+    async def events(req):
+        q = srv.bus.subscribe()
+
+        async def gen():
+            try:
+                yield "event: hello\ndata: {}\n\n"
+                stop = asyncio.ensure_future(srv.stopping.wait())
+                try:
+                    while True:
+                        get = asyncio.ensure_future(q.get())
+                        done, _ = await asyncio.wait({get, stop}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+                        if stop in done:
+                            get.cancel()
+                            return
+                        if get in done:
+                            yield f"data: {get.result()}\n\n"
+                        else:
+                            get.cancel()
+                            yield ": ping\n\n"
+                finally:
+                    stop.cancel()
+            finally:
+                srv.bus.unsubscribe(q)
+
+        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    # conversations
+
+    async def conversations(req):
+        if req.method == "POST":
+            data = await body(req)
+            c = srv.db.create_conversation(data.get("title", ""), data.get("project"), data.get("model"))
+            srv.bus.publish("conversations")
+            return JSONResponse(c)
+        return JSONResponse(srv.db.conversations())
+
+    async def conversation(req):
+        cid = req.path_params["cid"]
+        c = srv.db.conversation(cid)
+        if not c:
+            return _json_error(404, "No such conversation.")
+        if req.method == "DELETE":
+            srv.runs.stop(cid)
+            srv.db.delete_conversation(cid)
+            srv.bus.publish("conversations")
+            return JSONResponse({"ok": True})
+        if req.method == "PATCH":
+            data = await body(req)
+            fields = {k: data[k] for k in ("title", "project", "model") if k in data}
+            if "model" in fields and fields["model"] and not srv.settings.get("models", "saved", fields["model"]):
+                return _json_error(400, "There is no saved model with that name.")
+            if fields:
+                srv.db.update_conversation(cid, **fields)
+            srv.bus.publish("conversations")
+            return JSONResponse(srv.db.conversation(cid))
+        run = srv.runs.active.get(cid)
+        model = srv.runs.model_id(c)
+        return JSONResponse({**c, "messages": srv.db.messages(cid), "run": run.summary() if run else None,
+                             "effective_model": model, "local": srv.runs.is_local(model)})
+
+    async def send(req):
+        cid = req.path_params["cid"]
+        c = srv.db.conversation(cid)
+        if not c:
+            return _json_error(404, "No such conversation.")
+        data = await body(req)
+        text = (data.get("text") or "").strip()
+        if not text:
+            return _json_error(400, "Type a message first.")
+        run = srv.runs.start(c, text, data.get("screen"))
+        return JSONResponse({"run": run.id})
+
+    async def stop(req):
+        cid = req.path_params["cid"]
+        stopped = srv.runs.stop(cid)
+        for card in srv.core.approvals.pending(cid):
+            srv.core.approvals.resolve(card["id"], False)
+        return JSONResponse({"stopped": stopped})
+
+    # approvals and undo
+
+    async def approval(req):
+        data = await body(req)
+        cid = req.path_params["id"]
+        card = srv.core.approvals.cards.get(cid)
+        if card and data.get("always") and data.get("approved"):
+            allow = list(srv.settings.get("always_allow") or [])
+            if card["tool"] not in allow:
+                srv.settings.set(allow + [card["tool"]], "always_allow")
+        ok = srv.core.approvals.resolve(cid, bool(data.get("approved")))
+        return JSONResponse({"ok": ok}) if ok else _json_error(409, "That card is no longer waiting.")
+
+    async def undo(req):
+        data = await body(req)
+        label = await srv.core.undo.undo(data.get("id"), data.get("conversation"))
+        return JSONResponse({"undone": label}) if label else _json_error(409, "There is nothing to undo.")
+
+    # layout and interface
+
+    async def layout_put(req):
+        data = await body(req)
+        srv.ui.set_layout(data["layout"], data.get("label") or "Changed the layout", undoable=data.get("undoable", True))
+        return JSONResponse({"layout": srv.ui.layout})
+
+    async def layout_op(req):
+        data = await body(req)
+        op, a = data.get("op"), data.get("args") or {}
+        names = srv.ui.names()
+        lay = srv.ui.layout
+        if op == "open":
+            app = srv.ui.check_app(a["app"])
+            lay, leaf = L.open_panel(lay, app, a.get("where", "right"), a.get("of"), a.get("size"), a.get("params"), names)
+            label = f"Opened {names[app]}"
+        elif op == "close":
+            lay, label = L.close_panel(lay, a["panel"], names), "Closed a panel"
+        elif op == "move":
+            lay, label = L.move_panel(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
+        elif op == "maximize":
+            lay, label = L.maximize_panel(lay, a.get("panel"), names), "Maximised a panel"
+        elif op == "params":
+            lay, label = L.set_params(lay, a["panel"], a.get("params") or {}), None
+        elif op == "sizes":
+            lay = _set_sizes(lay, a["path"], a["sizes"])
+            label = None
+        elif op == "tab":
+            lay = _set_active_tab(lay, a["panel"])
+            label = None
+        else:
+            return _json_error(400, f"Unknown layout operation {op!r}.")
+        srv.ui.set_layout(lay, label, undoable=label is not None)
+        return JSONResponse({"layout": srv.ui.layout})
+
+    async def layouts(req):
+        if req.method == "POST":
+            data = await body(req)
+            if data.get("rename"):
+                srv.ui.rename_layout(data["rename"], data["name"])
+                return JSONResponse({"ok": True})
+            if data.get("open"):
+                v = srv.ui.find_saved(data["open"])
+                srv.ui.set_layout(v["layout"], f"Opened the {v['name']} layout")
+                return JSONResponse(v)
+            return JSONResponse(srv.ui.save_layout(data.get("name", ""), data.get("project"), data.get("conversation")))
+        if req.method == "DELETE":
+            data = await body(req)
+            return JSONResponse(srv.ui.delete_layout(data.get("name", "")))
+        return JSONResponse(list(srv.ui.saved().values()))
+
+    async def prefs(req):
+        data = await body(req)
+        cur = srv.ui.prefs
+        if "theme" in data:
+            cur["theme"].update(srv.ui.theme(data["theme"]))
+        for k in ("hidden", "keys", "pins"):
+            if k in data:
+                cur[k] = data[k]
+        srv.ui.set_prefs(cur, "Changed the interface")
+        return JSONResponse(srv.ui.prefs)
+
+    async def commands(req):
+        data = await body(req)
+        srv.commands = set(data.get("ids") or [])
+        return JSONResponse({"ok": True})
+
+    # apps (owner acting from a panel)
+
+    async def app_call(req):
+        data = await body(req)
+        app_id, tool = req.path_params["app"], req.path_params["tool"]
+        value, ctx = await srv.core.call_app_tool(app_id, tool, data.get("args") or {}, project=data.get("project"), origin="owner")
+        return JSONResponse({"result": value, "undo": ctx.undo[-1] if ctx.undo else None}, headers={"Cache-Control": "no-store"})
+
+    # settings, secrets, memory, projects
+
+    async def settings(req):
+        if req.method == "PUT":
+            data = await body(req)
+            for k in ("models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "mcp_servers", "google", "github"):
+                if k in data:
+                    srv.settings.set(data[k], k)
+            srv.runs.providers.clear()
+            srv.bus.publish("settings")
+        d = dict(srv.settings.data)
+        d["secrets"] = {"names": srv.core.secrets.names(), "note": srv.core.secrets.note}
+        return JSONResponse(d)
+
+    async def secrets(req):
+        data = await body(req)
+        name = data.get("name", "")
+        if not name:
+            return _json_error(400, "A secret needs a name.")
+        if req.method == "DELETE" or data.get("value") in (None, ""):
+            srv.core.secrets.delete(name)
+        else:
+            srv.core.secrets.set(name, data["value"])
+        srv.runs.providers.clear()
+        return JSONResponse({"names": srv.core.secrets.names()})
+
+    async def memory(req):
+        if req.method == "POST":
+            data = await body(req)
+            srv.memory.add(data.get("text", ""), "owner", data.get("project"), data.get("app"))
+        return JSONResponse(srv.memory.all(everything=True))
+
+    async def memory_item(req):
+        mid = int(req.path_params["mid"])
+        if req.method == "DELETE":
+            srv.memory.delete(mid)
+        else:
+            srv.memory.update(mid, (await body(req)).get("text", ""))
+        return JSONResponse(srv.memory.all(everything=True))
+
+    async def projects(req):
+        if req.method == "POST":
+            data = await body(req)
+            return JSONResponse(srv.core.projects.save(data.get("id"), data))
+        return JSONResponse([srv.core.projects.get(p) for p in srv.core.projects.all()])
+
+    async def project(req):
+        pid = req.path_params["pid"]
+        if req.method == "DELETE":
+            srv.core.projects.delete(pid)
+            return JSONResponse({"ok": True})
+        p = srv.core.projects.get(pid)
+        if not p:
+            return _json_error(404, "No such project.")
+        if req.method == "POST":   # accept ATOMIC.md as it is now
+            text, h = srv.core.projects.atomic_md(pid)
+            return JSONResponse(srv.core.projects.save(pid, {"atomic_md_hash": h}))
+        text, h = srv.core.projects.atomic_md(pid)
+        return JSONResponse({**p, "atomic_md": text, "atomic_md_accepted": bool(h and h == p["atomic_md_hash"])})
+
+    async def accounts(req):
+        out = {}
+        for section in srv.account_sections:
+            out.update(section())
+        return JSONResponse(out)
+
+    async def model_health(req):
+        out = {}
+        for mid, cfg in (srv.settings.get("models", "saved") or {}).items():
+            if cfg.get("provider") == "claude-code":
+                out[mid] = await srv.claude_code.health() if srv.claude_code else {"ok": False, "error": "Not available."}
+                continue
+            try:
+                out[mid] = await srv.runs.provider(mid).health()
+            except Exception as e:
+                out[mid] = {"ok": False, "error": str(e)}
+        return JSONResponse(out)
+
+    async def on_error(req, exc):
+        if isinstance(exc, HTTPException):
+            return _json_error(exc.status_code, exc.detail)
+        if isinstance(exc, Denied):
+            return _json_error(403, str(exc))
+        if isinstance(exc, ToolError):
+            return _json_error(400, str(exc))
+        if isinstance(exc, (KeyError, TypeError, ValueError)):
+            return _json_error(400, f"Bad request: {exc}")
+        log.exception("unhandled error")
+        return _json_error(500, "Something went wrong on the server. The details are in its log.")
+
+    routes = [
+        Route("/", index),
+        Route("/apps/{app}/panel.js", panel_js),
+        Route("/api/state", state),
+        Route("/api/events", events),
+        Route("/api/conversations", conversations, methods=["GET", "POST"]),
+        Route("/api/conversations/{cid}", conversation, methods=["GET", "PATCH", "DELETE"]),
+        Route("/api/conversations/{cid}/send", send, methods=["POST"]),
+        Route("/api/conversations/{cid}/stop", stop, methods=["POST"]),
+        Route("/api/approvals/{id}", approval, methods=["POST"]),
+        Route("/api/undo", undo, methods=["POST"]),
+        Route("/api/layout", layout_put, methods=["PUT"]),
+        Route("/api/layout/op", layout_op, methods=["POST"]),
+        Route("/api/layouts", layouts, methods=["GET", "POST", "DELETE"]),
+        Route("/api/prefs", prefs, methods=["PUT"]),
+        Route("/api/ui/commands", commands, methods=["POST"]),
+        Route("/api/apps/{app}/call/{tool}", app_call, methods=["POST"]),
+        Route("/api/settings", settings, methods=["GET", "PUT"]),
+        Route("/api/secrets", secrets, methods=["POST", "DELETE"]),
+        Route("/api/memory", memory, methods=["GET", "POST"]),
+        Route("/api/memory/{mid:int}", memory_item, methods=["PUT", "DELETE"]),
+        Route("/api/projects", projects, methods=["GET", "POST"]),
+        Route("/api/projects/{pid}", project, methods=["GET", "POST", "DELETE"]),
+        Route("/api/models/health", model_health),
+        Route("/api/accounts", accounts),
+        *srv.routes_extra,
+        Mount("/static", StaticFiles(directory=WEB)),
+    ]
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        await srv.startup()
+        yield
+        await srv.shutdown()
+
+    app = Starlette(routes=routes, exception_handlers={Exception: on_error, HTTPException: on_error, ToolError: on_error,
+                                                      KeyError: on_error, TypeError: on_error, ValueError: on_error}, lifespan=lifespan)
+    app.state.srv = srv
+    return app
+
+
+def _walk_path(lay: dict, path: list[int]) -> dict:
+    node = lay["root"]
+    for i in path:
+        node = node["children"][i]
+    return node
+
+
+def _set_sizes(lay: dict, path: list[int], sizes: list[float]) -> dict:
+    import copy
+    lay = copy.deepcopy(lay)
+    node = _walk_path(lay, path)
+    if node["type"] != "split" or len(sizes) != len(node["children"]):
+        raise ToolError("Those sizes do not match the split.")
+    tot = sum(sizes) or 1
+    node["sizes"] = [max(0.05, s / tot) for s in sizes]
+    return lay
+
+
+def _set_active_tab(lay: dict, pid: str) -> dict:
+    import copy
+    lay = copy.deepcopy(lay)
+
+    def walk(n):
+        if n["type"] == "tabs":
+            for i, c in enumerate(n["children"]):
+                if c["id"] == pid:
+                    n["active"] = i
+        if n["type"] != "panel":
+            for c in n["children"]:
+                walk(c)
+
+    walk(lay["root"])
+    return lay

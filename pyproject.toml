@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "atomic"
+version = "0.1.0"
+description = "A personal assistant on your own computer that uses apps and MCP servers, built to work on a 4B local model."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "starlette>=0.40",     # HTTP server and SSE
+  "uvicorn>=0.30",       # ASGI runner
+  "websockets>=13",      # the terminal panel's live connection
+  "httpx>=0.27",         # model providers, connectors, net.fetch
+  "jsonschema>=4.20",    # tool argument validation
+  "platformdirs>=4",     # OS-standard data folders
+  "keyring>=25",         # OS credential store
+  "send2trash>=1.8",     # fs.delete goes to the trash
+  "cronsim>=2.5",        # cron schedules
+  "mcp>=1.9",            # MCP client and server
+  "ptyprocess>=0.7; sys_platform != 'win32'",
+  "pywinpty>=2; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+atomic = "atomic.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["atomic"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["tests"]

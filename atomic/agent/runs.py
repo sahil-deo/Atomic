@@ -1,0 +1,139 @@
+"""Starts runs: picks the model, routes tools, assembles the prompt, runs the loop and keeps the result.
+
+Several conversations can run at once; each run lives in a background task and its events can be replayed.
+"""
+from __future__ import annotations
+
+import asyncio
+
+from ..core.errors import ToolError
+from . import prompt as P
+from .loop import run_agent
+from .providers import ProviderError, make_provider, profile_for
+from .router import rank_for_dropping, route
+from .run import Run
+from .tools import ToolSet
+
+
+class Runs:
+    def __init__(self, srv):
+        self.srv = srv
+        self.active: dict[str, Run] = {}
+        self.providers: dict[str, object] = {}
+
+    # models
+
+    def model_id(self, conversation: dict) -> str:
+        proj = self.srv.core.projects.get(conversation.get("project"))
+        return conversation.get("model") or (proj and proj.get("model")) or self.srv.settings.get("models", "default")
+
+    def model_cfg(self, mid: str) -> dict:
+        cfg = self.srv.settings.get("models", "saved", mid)
+        if not cfg:
+            raise ProviderError(f"There is no saved model called {mid}. Choose one in settings.")
+        return {**cfg, "id": mid}
+
+    def provider(self, mid: str):
+        cfg = self.model_cfg(mid)
+        key = f"{mid}:{hash(repr(sorted(cfg.items())))}"
+        if key not in self.providers:
+            secret = self.srv.core.secrets.get(f"model:{mid}") if cfg.get("provider") != "ollama" else None
+            self.providers[key] = make_provider(cfg, secret=secret)
+        return self.providers[key]
+
+    def is_local(self, mid: str) -> bool:
+        cfg = self.srv.settings.get("models", "saved", mid) or {}
+        if cfg.get("provider") == "ollama":
+            return True
+        ep = str(cfg.get("endpoint", ""))
+        return cfg.get("provider") == "openai" and any(h in ep for h in ("localhost", "127.0.0.1", "[::1]"))
+
+    # runs
+
+    def start(self, conversation: dict, text: str, screen: dict | None = None, origin: str = "agent") -> Run:
+        cid = conversation["id"]
+        if cid in self.active and self.active[cid].status == "running":
+            raise ToolError("This conversation is still working. Stop it or wait.")
+        core = self.srv.core
+        now = core.now()
+        on_screen = (screen or {}).get("describe", "")
+        model_text = P.user_prefix(now, on_screen) + text
+        core.db.add_message(cid, "user", text, {"model": model_text})
+        if not conversation.get("title"):
+            core.db.update_conversation(cid, title=text.strip().splitlines()[0][:60])
+        run = Run(cid, self.srv.bus, dict(self.srv.settings.get("budgets")), conversation.get("project"))
+        run.origin = origin
+        self.active[cid] = run
+        self.srv.bus.publish("run_started", conversation=cid, run=run.id)
+        run.task = asyncio.ensure_future(self._go(run, conversation, text, model_text, screen or {}))
+        return run
+
+    def stop(self, cid: str) -> bool:
+        run = self.active.get(cid)
+        if not run or run.status != "running":
+            return False
+        run.cancelled.set()
+        return True
+
+    async def _go(self, run: Run, conversation: dict, text: str, model_text: str, screen: dict) -> None:
+        core, srv = self.srv.core, self.srv
+        cid = conversation["id"]
+        answer, notice = "", None
+        try:
+            mid = self.model_id(conversation)
+            cfg = self.model_cfg(mid)
+            run.emit("model", id=mid, local=self.is_local(mid))
+            proj = core.projects.get(run.project)
+            if proj and proj.get("local_only") and not self.is_local(mid):
+                raise ProviderError(f"The {proj['name']} project is set to local models only. Choose a local model for this conversation.")
+            if cfg.get("provider") == "claude-code":
+                if not srv.claude_code:
+                    raise ProviderError("The Claude Code backend is not built yet. Choose another model for this conversation.")
+                answer, notice = await srv.claude_code.run(run, conversation, text, model_text, screen)
+            else:
+                answer, notice = await self._local_loop(run, conversation, text, model_text, screen, mid, cfg)
+        except ProviderError as e:
+            notice = str(e)
+            run.emit("notice", text=notice)
+        except Exception as e:   # never leave a run hanging
+            notice = f"Something went wrong: {type(e).__name__}: {e}"[:300]
+            run.emit("notice", text=notice)
+        core.db.add_message(cid, "assistant", answer, {"notice": notice, "untrusted": run.untrusted} if (notice or run.untrusted) else None)
+        run.status = "done"
+        run.emit("done", answer=answer, notice=notice)
+        self.srv.bus.publish("run_done", conversation=cid, run=run.id)
+        if getattr(run, "origin", "agent") == "job" and srv.on_job_done:
+            await srv.on_job_done(run, answer, notice)
+
+    async def _local_loop(self, run, conversation, text, model_text, screen, mid, cfg):
+        core, srv = self.srv.core, self.srv
+        cid = conversation["id"]
+        provider = self.provider(mid)
+        profile = profile_for(cfg)
+        local = self.is_local(mid)
+        groups = srv.groups(run.project, local)
+        rows = core.db.messages(cid)[:-1]   # history before this message
+        used = []
+        for r in rows:
+            g = (r.get("data") or {}).get("group")
+            if r["role"] == "tool" and g and g not in used:
+                used.append(g)
+        on_screen = [a for a in screen.get("apps", []) if a != "chat"]
+        tools = route(text, groups, on_screen=on_screen, used=used[-3:], max_tools=profile["max_tools"])
+        proj_text = core.projects.instructions(run.project)
+        system = P.system_prompt(proj_text, srv.memory.block(run.project))
+        hist = P.history_messages(rows, profile["context"] * 3 // 2)
+        drop = rank_for_dropping(tools, text, groups)
+        hist, tools = P.fit(system, hist, model_text, tools, lambda t: t.schema(profile["desc_chars"]), profile, drop)
+        run.emit("tools", names=[t.name for t in tools])
+        toolset = ToolSet(tools, profile["desc_chars"])
+        messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
+        turn = await run_agent(run, provider, messages, toolset if tools else None, text)
+        group_of = {t.name: t.group for t in tools}
+        for m in turn.messages:
+            if m["role"] == "assistant":
+                core.db.add_message(cid, "assistant", m.get("content", ""), {"tool_calls": m["tool_calls"]})
+            else:
+                core.db.add_message(cid, "tool", m["content"], {"tool_call_id": m["tool_call_id"], "name": m["name"],
+                                                                "group": group_of.get(m["name"]), "ok": m.get("ok", True)})
+        return turn.answer, turn.notice

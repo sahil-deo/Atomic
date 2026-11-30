@@ -1,0 +1,5 @@
+[
+  {"text": "add milk to my __ID__", "tool": "__ID___add_item", "args": {"text": "milk"}},
+  {"text": "show my __ID__", "tool": "__ID___list_items"},
+  {"text": "delete milk from __ID__", "tool": "__ID___delete_item", "args": {"item": "milk"}}
+]

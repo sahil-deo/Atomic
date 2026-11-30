@@ -1,0 +1,10 @@
+[
+  {"text": "remind me to call Sam at 4", "tool": "reminders_add_reminder", "args": {"text": "call sam", "when": "4"}},
+  {"text": "Remind me in 20 minutes to take the bread out", "tool": "reminders_add_reminder", "args": {"text": "bread", "when": "20 min"}},
+  {"text": "set a reminder every Monday at 9 to send the weekly report", "tool": "reminders_add_reminder", "args": {"text": "report", "when": "monday"}},
+  {"text": "what reminders do I have?", "tool": "reminders_list_reminders"},
+  {"text": "list my reminders", "tool": "reminders_list_reminders"},
+  {"text": "snooze the dentist reminder for 15 minutes", "tool": "reminders_snooze_reminder", "args": {"reminder": "dentist", "minutes": 15}},
+  {"text": "delete the reminder about the gym", "tool": "reminders_delete_reminder", "args": {"reminder": "gym"}},
+  {"text": "hi there, how's it going?", "tool": null}
+]

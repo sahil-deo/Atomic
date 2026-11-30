@@ -1,0 +1,6 @@
+[
+  {"text": "run git status", "tool": "terminal_run_command", "args": {"command": "git status"}},
+  {"text": "what's my python version? check in the terminal", "tool": "terminal_run_command", "args": {"command": "python"}},
+  {"text": "run the command ls -la", "tool": "terminal_run_command", "args": {"command": "ls"}},
+  {"text": "install requests with pip", "tool": "terminal_run_command", "args": {"command": "pip install requests"}}
+]

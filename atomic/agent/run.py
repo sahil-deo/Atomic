@@ -1,0 +1,68 @@
+"""A run: one turn of the agent in one conversation, with its live event log and budgets."""
+from __future__ import annotations
+
+import asyncio
+import time
+
+from ..db import new_id
+from ..events import Bus
+
+
+class Cancelled(Exception):
+    pass
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class Run:
+    def __init__(self, conversation: str, bus: Bus, budgets: dict, project: str | None = None):
+        self.id = new_id()
+        self.conversation = conversation
+        self.project = project
+        self.bus = bus
+        self.budgets = budgets
+        self.events: list[dict] = []
+        self.status = "running"
+        self.started = time.monotonic()
+        self.model_calls = 0
+        self.tool_calls = 0
+        self.cancelled = asyncio.Event()
+        # Untrusted content read during this run: [{"source": "...", "what": "..."}]
+        self.untrusted: list[dict] = []
+        # Tools called so far, for duplicate-call guards and answer checking.
+        self.calls: list[dict] = []
+        self.task: asyncio.Task | None = None
+        # Undo records produced by this run, newest last.
+        self.waiting = False
+
+    def emit(self, kind: str, **data) -> None:
+        ev = {"kind": kind, **data}
+        self.events.append(ev)
+        self.bus.publish("run", conversation=self.conversation, run=self.id, event=ev)
+
+    def check(self) -> None:
+        if self.cancelled.is_set():
+            raise Cancelled()
+        if time.monotonic() - self.started > self.budgets["wall_seconds"]:
+            raise BudgetExceeded(f"This took longer than {self.budgets['wall_seconds']} seconds, so I stopped.")
+
+    def count_model_call(self) -> None:
+        self.model_calls += 1
+        if self.model_calls > self.budgets["model_calls"]:
+            raise BudgetExceeded(f"I reached the limit of {self.budgets['model_calls']} model calls for one request, so I stopped.")
+
+    def count_tool_call(self) -> None:
+        self.tool_calls += 1
+        if self.tool_calls > self.budgets["tool_calls"]:
+            raise BudgetExceeded(f"I reached the limit of {self.budgets['tool_calls']} tool calls for one request, so I stopped.")
+
+    def mark_untrusted(self, source: str, what: str) -> None:
+        if not any(u["source"] == source and u["what"] == what for u in self.untrusted):
+            self.untrusted.append({"source": source, "what": what})
+            self.emit("untrusted", source=source, what=what)
+
+    def summary(self) -> dict:
+        return {"id": self.id, "conversation": self.conversation, "status": self.status, "waiting": self.waiting,
+                "events": self.events}
