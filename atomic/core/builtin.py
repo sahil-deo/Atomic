@@ -4,14 +4,22 @@ from __future__ import annotations
 import base64
 import difflib
 import mimetypes
+import os
+import platform
 import shutil
+import sys
+import time
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
 
+from .. import config
 from .errors import ToolError
 from .notify import send_notification
 from .registry import CoreTool
+
+_STARTED_MONO = time.monotonic()
 
 MAX_READ = 400_000
 MAX_BINARY_READ = 25 * 1024 * 1024
@@ -144,6 +152,14 @@ async def fs_delete(ctx, path: str) -> dict:
     return {"trashed": str(p)}
 
 
+async def fs_mkdir(ctx, path: str) -> dict:
+    p = _path(ctx, path)
+    if p.exists():
+        raise ToolError(f"{p} already exists.")
+    p.mkdir(parents=True, exist_ok=True)
+    return {"created": str(p)}
+
+
 # db: an app's own tables
 
 def _app(ctx) -> str:
@@ -263,6 +279,192 @@ def _secret_path(args: dict, ctx) -> dict:
     return {"class": "read", "reason": "", "warnings": []}
 
 
+# telemetry
+
+def _table_exists(db, name: str) -> bool:
+    return bool(db.q("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)))
+
+
+def _memory_mb() -> float:
+    try:
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return round(rss / (1024 * 1024 if sys.platform == "darwin" else 1024), 1)
+    except Exception:
+        return 0.0
+
+
+def _latency_summary(rows: list[dict]) -> dict:
+    if not rows:
+        return {"count": 0, "errors": 0, "avg_ms": 0.0, "p95_ms": 0.0, "max_ms": 0.0, "total_tokens": 0, "avg_tps": 0.0, "max_tps": 0.0}
+    durs = sorted(float(r["duration_ms"] or 0.0) for r in rows)
+    errs = sum(1 for r in rows if not r["ok"])
+    p95_idx = min(len(durs) - 1, max(0, int(0.95 * (len(durs) - 1))))
+    toks = sum(int(r.get("tokens") or 0) for r in rows)
+    tps_vals = [float(r["tok_per_sec"]) for r in rows if (r.get("tok_per_sec") or 0) > 0]
+    return {
+        "count": len(durs),
+        "errors": errs,
+        "avg_ms": round(sum(durs) / len(durs), 1),
+        "p95_ms": round(durs[p95_idx], 1),
+        "max_ms": round(durs[-1], 1),
+        "total_tokens": toks,
+        "avg_tps": round(sum(tps_vals) / len(tps_vals), 1) if tps_vals else 0.0,
+        "max_tps": round(max(tps_vals), 1) if tps_vals else 0.0,
+    }
+
+
+async def telemetry_snapshot(ctx) -> dict:
+    db = ctx.core.db
+    now_dt = ctx.core.now()
+    now_ts = now_dt.timestamp()
+
+    conv_row = db.q("SELECT COUNT(*) AS n FROM conversations")
+    conversations = conv_row[0]["n"] if conv_row else 0
+
+    role_rows = db.q("SELECT role, COUNT(*) AS n FROM messages GROUP BY role")
+    by_role = {r["role"]: r["n"] for r in role_rows}
+    total_messages = sum(by_role.values())
+
+    # 7-day message activity buckets (oldest -> newest)
+    daily = []
+    start_day = (now_dt - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+    day_ts_start = start_day.timestamp()
+    recent_msgs = db.q("SELECT created FROM messages WHERE created >= ?", (day_ts_start,))
+    counts_by_day: dict[str, int] = {}
+    for m in recent_msgs:
+        day_key = now_dt.fromtimestamp(m["created"], now_dt.tzinfo).strftime("%Y-%m-%d")
+        counts_by_day[day_key] = counts_by_day.get(day_key, 0) + 1
+    for offset in range(7):
+        d = start_day + timedelta(days=offset)
+        key = d.strftime("%Y-%m-%d")
+        daily.append({"date": key, "label": d.strftime("%a"), "count": counts_by_day.get(key, 0)})
+
+    app_rows = db.q("SELECT app, COUNT(*) AS n FROM app_data GROUP BY app ORDER BY n DESC")
+    app_data = {r["app"]: r["n"] for r in app_rows}
+
+    timers = db.q("SELECT COUNT(*) AS n FROM timers")[0]["n"] if _table_exists(db, "timers") else 0
+    memory_facts = db.q("SELECT COUNT(*) AS n FROM memory")[0]["n"] if _table_exists(db, "memory") else 0
+
+    jobs = {"total": 0, "ok": 0, "error": 0}
+    if _table_exists(db, "job_runs"):
+        for r in db.q("SELECT status, COUNT(*) AS n FROM job_runs GROUP BY status"):
+            st = r["status"]
+            jobs["total"] += r["n"]
+            if st in ("ok", "success"):
+                jobs["ok"] += r["n"]
+            elif st in ("error", "failed"):
+                jobs["error"] += r["n"]
+
+    home = config.home()
+    db_file = home / "atomic.db"
+    db_size_kb = round(db_file.stat().st_size / 1024, 1) if db_file.is_file() else 0.0
+    try:
+        du = shutil.disk_usage(home if home.exists() else Path.home())
+        disk = {
+            "total_gb": round(du.total / (1024 ** 3), 1),
+            "free_gb": round(du.free / (1024 ** 3), 1),
+            "used_pct": round((du.used / du.total) * 100, 1) if du.total else 0.0,
+        }
+    except Exception:
+        disk = {"total_gb": 0.0, "free_gb": 0.0, "used_pct": 0.0}
+
+    try:
+        load_avg = [round(x, 2) for x in os.getloadavg()]
+    except (AttributeError, OSError):
+        load_avg = []
+
+    events = db.q(
+        "SELECT id,ts,kind,name,target,run_id,conversation,ok,duration_ms,tokens,tok_per_sec,detail FROM telemetry_events ORDER BY id DESC LIMIT 500"
+    ) if _table_exists(db, "telemetry_events") else []
+
+    by_kind: dict[str, list[dict]] = {"model": [], "tool": [], "mcp": []}
+    tool_groups: dict[str, list[dict]] = {}
+    mcp_server_groups: dict[str, list[dict]] = {}
+    mcp_tool_groups: dict[tuple[str, str], list[dict]] = {}
+    model_groups: dict[tuple[str, str], list[dict]] = {}
+
+    for ev in events:
+        k = ev["kind"]
+        if k in by_kind:
+            by_kind[k].append(ev)
+        if k == "tool":
+            tool_groups.setdefault(ev["name"], []).append(ev)
+        elif k == "mcp":
+            srv_name = ev["target"] or "mcp"
+            mcp_server_groups.setdefault(srv_name, []).append(ev)
+            mcp_tool_groups.setdefault((srv_name, ev["name"]), []).append(ev)
+        elif k == "model":
+            model_groups.setdefault((ev["name"], ev["target"]), []).append(ev)
+
+    by_tool = [
+        {"name": name, **_latency_summary(grp)}
+        for name, grp in sorted(tool_groups.items(), key=lambda x: -len(x[1]))[:15]
+    ]
+    mcp_servers = [
+        {"target": srv_name, **_latency_summary(grp)}
+        for srv_name, grp in sorted(mcp_server_groups.items(), key=lambda x: -len(x[1]))
+    ]
+    mcp_tools = [
+        {"target": srv_name, "name": tname, **_latency_summary(grp)}
+        for (srv_name, tname), grp in sorted(mcp_tool_groups.items(), key=lambda x: -len(x[1]))[:15]
+    ]
+    by_model = [
+        {"name": mname, "target": tgt, **_latency_summary(grp)}
+        for (mname, tgt), grp in sorted(model_groups.items(), key=lambda x: -len(x[1]))
+    ]
+    traces = [
+        {
+            "id": ev["id"],
+            "ts": ev["ts"],
+            "kind": ev["kind"],
+            "name": ev["name"],
+            "target": ev["target"],
+            "run_id": ev["run_id"],
+            "ok": bool(ev["ok"]),
+            "duration_ms": round(float(ev["duration_ms"] or 0.0), 1),
+            "tokens": int(ev.get("tokens") or 0),
+            "tok_per_sec": round(float(ev.get("tok_per_sec") or 0.0), 1),
+            "detail": ev["detail"],
+        }
+        for ev in events[:30]
+    ]
+
+    return {
+        "timestamp": now_dt.isoformat(),
+        "now_epoch": round(now_ts, 3),
+        "system": {
+            "os": platform.system(),
+            "arch": platform.machine(),
+            "python": platform.python_version(),
+            "cpu_count": os.cpu_count() or 1,
+            "load_avg": load_avg,
+            "memory_mb": _memory_mb(),
+            "uptime_seconds": int(max(0, time.monotonic() - _STARTED_MONO)),
+            "disk": disk,
+        },
+        "storage": {
+            "db_size_kb": db_size_kb,
+            "app_data": app_data,
+            "memory_facts": memory_facts,
+            "timers": timers,
+        },
+        "activity": {
+            "conversations": conversations,
+            "messages": total_messages,
+            "by_role": by_role,
+            "daily_7d": daily,
+            "jobs": jobs,
+        },
+        "latency": {k: _latency_summary(v) for k, v in by_kind.items()},
+        "by_tool": by_tool,
+        "by_mcp": {"servers": mcp_servers, "tools": mcp_tools},
+        "by_model": by_model,
+        "traces": traces,
+        "apps": sorted(ctx.core.apps.keys()),
+    }
+
+
 def register(reg) -> None:
     # Reads of credential folders (.ssh, .aws, keys) ask first: classify makes every other read a plain read.
     reg.add(CoreTool("fs.read", "write", fs_read, describe="Read {path}", limits=("path",), untrusted=True, classify=_secret_path))
@@ -271,6 +473,7 @@ def register(reg) -> None:
     reg.add(CoreTool("fs.write", "write", fs_write, describe="Write {path}", limits=("path",), detail=fs_write_detail))
     reg.add(CoreTool("fs.move", "write", fs_move, describe="Move {path} to {to}", limits=("path", "to")))
     reg.add(CoreTool("fs.delete", "delete", fs_delete, describe="Move {path} to the trash", limits=("path",)))
+    reg.add(CoreTool("fs.mkdir", "write", fs_mkdir, describe="Create folder {path}", limits=("path",)))
     reg.add(CoreTool("db.get", "read", db_get))
     reg.add(CoreTool("db.query", "read", db_query))
     reg.add(CoreTool("db.put", "write", db_put, reversible=True, describe="Save {key} in {table}"))
@@ -279,3 +482,4 @@ def register(reg) -> None:
     reg.add(CoreTool("cache.put", "read", cache_put))   # read: it changes nothing the owner sees
     reg.add(CoreTool("net.fetch", "read", net_fetch, describe="Fetch {url}", limits=("url",), untrusted=True))
     reg.add(CoreTool("notify", "write", notify, reversible=True, describe="Notify: {title}"))
+    reg.add(CoreTool("telemetry.snapshot", "read", telemetry_snapshot))

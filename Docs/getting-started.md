@@ -76,5 +76,5 @@ Open **Settings → MCP servers** (or place an `mcp.json` file in your `ATOMIC_H
 
 ## 5. Projects & Shared Folders
 
-- **Shared folders** (**Settings → General**): Controls which folders outside projects can be accessed by **Files**, **Terminal**, and the assistant (`~/Documents` by default).
+- **Shared folders** (**Settings → General**): Controls which folders outside projects can be accessed by **Files**, **Terminal**, and the agent (`~/Documents` by default).
 - **Projects** (**Settings → Projects**): Narrow what is available in a project—custom instructions, allowed folders, enabled apps, disabled tools, default model, default layout, and local-only mode.

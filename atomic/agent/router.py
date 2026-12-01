@@ -81,10 +81,13 @@ def route(text: str, groups: list[Group], *, on_screen: list[str] = (), used: li
     own = score_tools(text, groups, with_group=False)   # within an app, what tells its tools apart
     if prio:
         cands = [(prio[g.id], own.get(t.name, 0), t) for g in groups if g.id in prio for t in g.tools]
-        # A group only on screen or used earlier contributes tools the request is actually about.
+        # A group only on screen or used earlier contributes tools the request is actually about;
+        # if nothing matched at all, fall back to the tools on screen so short titles ("General Todo") still work.
         cands = [c for c in cands if c[0] == 3 or c[1] > 0]
         if not cands:
             cands = _best(groups, scores, threshold, few)
+        if not cands:
+            cands = [(prio[g.id], 0, t) for g in groups if prio.get(g.id) == 2 for t in g.tools]
     else:
         cands = _best(groups, scores, threshold, few)
     cands.sort(key=lambda c: (-c[0], -c[1], c[2].order))

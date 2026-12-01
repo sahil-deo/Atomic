@@ -41,7 +41,7 @@ This creates:
 - **DOM & theming**: Build elements with `ctx.h`, icons with `ctx.icon(name, size)`, and themed dropdowns with `ctx.uiSelect(...)` instead of native `<select>`. Never insert untrusted text via `html:`.
 - **Tool calls**: Call your app's own tools via `await ctx.call(toolName, args)`.
 - **Live sync**: Listen to `server:app_data` (filtering by `m.app === ctx.app`) and `server:undone` so the panel stays in sync with agent actions and Undo.
-- **Context integration**: Call `ctx.expose({ current, navigate })` so the assistant knows what item is currently selected (`"this"`) and can open specific items.
+- **Context integration**: Call `ctx.expose({ current, navigate, context })` so the agent knows what item is currently selected (`"this"` or `@` reference) and can open specific items.
 
 ---
 

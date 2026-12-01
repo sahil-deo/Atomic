@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -73,6 +74,7 @@ async def _call_model(run: Run, provider: Provider, messages: list[dict], tools:
     for attempt in range(2):
         run.count_model_call()
         text, calls, looped = "", [], False
+        run._last_usage = {}
         run.emit("model_start", attempt=attempt)
         gen = _stream(run, provider, messages, tools, options)
         try:
@@ -88,6 +90,8 @@ async def _call_model(run: Run, provider: Provider, messages: list[dict], tools:
                         break
                 for c in chunk.get("tool_calls") or []:
                     calls.append(c)
+                if chunk.get("usage"):
+                    run._last_usage = chunk["usage"]
         finally:
             await gen.aclose()
         if not looped:
@@ -111,7 +115,7 @@ def _key(name: str, args: dict) -> str:
     return name + json.dumps(args, sort_keys=True)
 
 
-async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox: ToolBox | None, user_text: str) -> Turn:
+async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox: ToolBox | None, user_text: str, db=None) -> Turn:
     turn = Turn()
     tools = toolbox.schemas() if toolbox else []
     convo = list(messages)
@@ -121,15 +125,56 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
     try:
         while True:
             run.check()
-            text, calls, notice = await _call_model(run, provider, convo, tools)
+            t_model = time.monotonic()
+            try:
+                text, calls, notice = await _call_model(run, provider, convo, tools)
+                if db is not None:
+                    dur_ms = (time.monotonic() - t_model) * 1000
+                    u = getattr(run, "_last_usage", None) or {}
+                    out_tok = int(u.get("completion") or u.get("completion_tokens") or u.get("output_tokens") or u.get("candidatesTokenCount") or 0)
+                    gen_ms = float(u.get("eval_ms") or dur_ms)
+                    tps = round(out_tok / (gen_ms / 1000.0), 1) if (out_tok > 0 and gen_ms > 0) else 0.0
+                    tool_names = [t.get("name", "") for t in tools if t.get("name")]
+                    detail_ok = f"tools ({len(tool_names)}): {', '.join(tool_names)}" if tool_names else "tools (0)"
+                    db.record_telemetry(
+                        "model",
+                        getattr(provider, "model", None) or getattr(provider, "name", None) or type(provider).__name__,
+                        target=getattr(provider, "kind", "") or type(provider).__name__,
+                        run_id=run.id,
+                        conversation=run.conversation,
+                        ok=True,
+                        duration_ms=dur_ms,
+                        tokens=out_tok,
+                        tok_per_sec=tps,
+                        detail=detail_ok,
+                    )
+            except Exception as exc:
+                if db is not None:
+                    db.record_telemetry(
+                        "model",
+                        getattr(provider, "model", None) or getattr(provider, "name", None) or type(provider).__name__,
+                        target=getattr(provider, "kind", "") or type(provider).__name__,
+                        run_id=run.id,
+                        conversation=run.conversation,
+                        ok=False,
+                        duration_ms=(time.monotonic() - t_model) * 1000,
+                        detail=f"{type(exc).__name__}: {exc}",
+                    )
+                raise
             if notice and not calls:
                 turn.answer, turn.notice = text, notice
                 break
             if not calls:
-                if tools and not nudged and not run.calls and guards.narrates(text):
+                if tools and not nudged and not run.calls and (guards.narrates(text) or guards.refuses(text)):
+                    is_refusal = guards.refuses(text)
                     nudged = True
-                    run.emit("discard", reason="narration")
-                    convo += [{"role": "assistant", "content": text}, {"role": "user", "content": NUDGE_NARRATION}]
+                    run.emit("discard", reason="refusal" if is_refusal else "narration")
+                    nudge = (
+                        f"You DO have tools available in this request ({', '.join(t.get('name', '') for t in tools[:6])}). "
+                        "Call the right tool now instead of saying it is not available."
+                        if is_refusal else NUDGE_NARRATION
+                    )
+                    convo += [{"role": "assistant", "content": text}, {"role": "user", "content": nudge}]
                     continue
                 if not checked and (why := guards.unbacked(text, user_text, run.calls)):
                     checked = True
@@ -166,12 +211,25 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                         res = ToolResult(False, "You already made this exact call in this request. Do not repeat it.", effect=prev.effect)
                 else:
                     run.count_tool_call()
+                    t_tool = time.monotonic()
                     try:
                         res = await toolbox.call(run, name, args)
                     except (Cancelled, BudgetExceeded):
                         raise
                     except Exception as e:  # a bug in a tool must not kill the run
                         res = ToolResult(False, f"The tool failed: {type(e).__name__}: {e}"[:300])
+                    dur_ms = round((time.monotonic() - t_tool) * 1000, 1)
+                    if db is not None:
+                        db.record_telemetry(
+                            "tool",
+                            name,
+                            target=name.split("_", 1)[0] if "_" in name else "",
+                            run_id=run.id,
+                            conversation=run.conversation,
+                            ok=res.ok,
+                            duration_ms=dur_ms,
+                            detail="" if res.ok else res.content[:200],
+                        )
                     if res.ok:
                         done_keys[key] = res
                 run.calls.append({"name": name, "args": args, "ok": res.ok, "effect": res.effect, "content": res.content})

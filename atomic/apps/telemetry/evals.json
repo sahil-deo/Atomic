@@ -1,0 +1,5 @@
+[
+  {"text": "show me telemetry stats", "tool": "telemetry_get_stats"},
+  {"text": "what is my system memory and disk usage", "tool": "telemetry_get_stats"},
+  {"text": "check atomic health and uptime", "tool": "telemetry_get_stats"}
+]

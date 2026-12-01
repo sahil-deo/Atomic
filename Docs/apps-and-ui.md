@@ -1,6 +1,6 @@
 # Apps & Workspace UI
 
-Atomic combines a chat assistant with interactive app panels in a flexible, frosted-glass workspace.
+Atomic pairs an agent harness with interactive app panels in a flexible, frosted-glass workspace.
 
 ---
 
@@ -22,7 +22,7 @@ Atomic combines a chat assistant with interactive app panels in a flexible, fros
 ## Workspace & Layout System
 
 ### Managing Panels
-- **Open panels**: Use the **Open panel** (`apps` icon) button in the bottom status bar, the Command Bar, or ask the assistant (e.g., *"open notes on the right"*).
+- **Open panels**: Use the **Open panel** (`apps` icon) button in the bottom status bar, the Command Bar, or ask the agent (e.g., *"open notes on the right"*).
 - **Split & Tab**: Every panel header has controls to split horizontally, split vertically, add a tab, maximize, or close.
 - **Drag & Drop**: Drag a panel by its grip (`⋮⋮`) to dock it left/right/top/bottom of another panel, merge it into a tab group, or drag an entire tab group at once.
 - **Floating Panels**: Panels can also be floated and positioned freely.

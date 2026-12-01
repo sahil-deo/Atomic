@@ -20,6 +20,20 @@ CREATE TABLE IF NOT EXISTS app_data (
   app TEXT NOT NULL, tbl TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated REAL NOT NULL,
   PRIMARY KEY (app, tbl, key));
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS telemetry_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  run_id TEXT NOT NULL DEFAULT '',
+  conversation TEXT NOT NULL DEFAULT '',
+  ok INTEGER NOT NULL DEFAULT 1,
+  duration_ms REAL NOT NULL DEFAULT 0,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  tok_per_sec REAL NOT NULL DEFAULT 0,
+  detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS telemetry_ts ON telemetry_events(ts);
 """
 
 
@@ -34,6 +48,11 @@ class DB:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.lock = threading.Lock()
         self.conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(telemetry_events)").fetchall()}
+        if "tokens" not in cols:
+            self.conn.execute("ALTER TABLE telemetry_events ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0")
+        if "tok_per_sec" not in cols:
+            self.conn.execute("ALTER TABLE telemetry_events ADD COLUMN tok_per_sec REAL NOT NULL DEFAULT 0")
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self.lock:
@@ -104,3 +123,22 @@ class DB:
 
     def kv_set(self, key: str, value) -> None:
         self.x("INSERT OR REPLACE INTO kv VALUES (?,?)", (key, json.dumps(value)))
+
+    def record_telemetry(
+        self,
+        kind: str,
+        name: str,
+        *,
+        target: str = "",
+        run_id: str = "",
+        conversation: str = "",
+        ok: bool = True,
+        duration_ms: float = 0.0,
+        tokens: int = 0,
+        tok_per_sec: float = 0.0,
+        detail: str = "",
+    ) -> None:
+        self.x(
+            "INSERT INTO telemetry_events(ts,kind,name,target,run_id,conversation,ok,duration_ms,tokens,tok_per_sec,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (time.time(), kind, name, target, run_id, conversation, 1 if ok else 0, round(float(duration_ms), 2), int(tokens), round(float(tok_per_sec), 1), detail[:300]),
+        )

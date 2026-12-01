@@ -1,8 +1,8 @@
 # Atomic
 
-A personal assistant that runs on your own computer—built to work well even on a **4B local model** (`qwen3:4b-instruct` via Ollama).
+An agent harness that runs on your own computer—built to work well even on a **4B local model** (`qwen3:4b-instruct` via Ollama).
 
-Atomic pairs an agentic chat assistant with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **Reminders**, **Scheduler**, **Terminal**, and **GitHub**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the assistant.
+Atomic pairs a tool-calling agent harness with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **Reminders**, **Scheduler**, **Terminal**, **GitHub**, and **Telemetry**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the agent.
 
 ---
 

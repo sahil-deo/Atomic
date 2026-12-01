@@ -29,18 +29,123 @@ export function render(el, ctx) {
     h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)", onclick: () => commands.run("panel.split_right", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
     h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)));
   const promptBar = h("div", { class: "prompt-bar" });
+  const refBar = h("div", { class: "ref-bar" });
   const composer = h("div", { class: "composer" }, input, stopBtn, sendBtn);
-  el.append(h("div", { class: "chat" }, header, list, promptBar, composer));
+  el.append(h("div", { class: "chat" }, header, list, promptBar, refBar, composer));
+
+  function drawRefs() {
+    const refs = panels.pinnedRefs();
+    refBar.replaceChildren(
+      ...refs.map((r) =>
+        h("span", { class: "ref-chip", title: r.detail || r.label },
+          icon(r.icon, 12),
+          h("span", { class: "ref-chip-text" }, `${r.name}: ${r.label}`),
+          h("button", { type: "button", class: "ref-chip-x", title: "Remove reference", onclick: () => panels.unpin(r.id) }, "×"),
+        ),
+      ),
+    );
+  }
 
   function resizeInput() {
     input.style.height = "auto";
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
   }
 
+  let atPop = null;
+  let atItems = [];
+  let atHi = 0;
+  let atRange = null;
+
+  function closeAtMenu() {
+    if (atPop) { atPop.remove(); atPop = null; }
+    atItems = [];
+    atHi = 0;
+    atRange = null;
+  }
+
+  function pickAtItem(item) {
+    if (!item || !atRange) return;
+    const before = input.value.slice(0, atRange.start);
+    const after = input.value.slice(atRange.end);
+    input.value = (before + after.replace(/^\s*/, "")).replace(/\s{2,}/g, " ");
+    const pos = Math.min(before.length, input.value.length);
+    input.setSelectionRange(pos, pos);
+    resizeInput();
+    panels.pin(item.id);
+    closeAtMenu();
+    input.focus();
+  }
+
+  function updateAtMenu() {
+    const pos = input.selectionStart ?? input.value.length;
+    const before = input.value.slice(0, pos);
+    const m = before.match(/(^|\s)@([^\s@]*)$/);
+    if (!m) { closeAtMenu(); return; }
+    const q = m[2].toLowerCase();
+    const matches = panels.openRefs().filter((r) =>
+      !q || r.name.toLowerCase().includes(q) || r.app.toLowerCase().includes(q) || (r.label || "").toLowerCase().includes(q));
+    if (!matches.length) { closeAtMenu(); return; }
+    atItems = matches;
+    atHi = Math.min(atHi, matches.length - 1);
+    atRange = { start: pos - m[2].length - 1, end: pos };
+
+    if (!atPop) {
+      atPop = h("div", { class: "ui-menu up", role: "listbox" });
+      document.body.append(atPop);
+    }
+    const r = composer.getBoundingClientRect();
+    atPop.style.left = `${Math.max(8, r.left + 10)}px`;
+    atPop.style.bottom = `${Math.max(8, window.innerHeight - r.top + 6)}px`;
+    atPop.style.minWidth = "220px";
+    atPop.style.maxWidth = "340px";
+    atPop.replaceChildren(
+      ...matches.map((item, idx) =>
+        h("button", {
+          type: "button",
+          role: "option",
+          class: `ui-menu-item${idx === atHi ? " active" : ""}`,
+          onpointerenter: () => {
+            atHi = idx;
+            [...atPop.children].forEach((c, i) => c.classList.toggle("active", i === atHi));
+          },
+          onpointerdown: (e) => { e.preventDefault(); pickAtItem(item); },
+        },
+        icon(item.icon, 14),
+        h("span", { class: "ui-menu-text" }, item.name),
+        item.label && item.label !== item.name ? h("span", { class: "ui-menu-hint" }, item.label.slice(0, 28)) : null)),
+    );
+  }
+
   input.addEventListener("keydown", (e) => {
+    if (atPop && atItems.length) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        atHi = (atHi + 1) % atItems.length;
+        [...atPop.children].forEach((c, i) => c.classList.toggle("active", i === atHi));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        atHi = (atHi - 1 + atItems.length) % atItems.length;
+        [...atPop.children].forEach((c, i) => c.classList.toggle("active", i === atHi));
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        pickAtItem(atItems[atHi]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeAtMenu();
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  input.addEventListener("input", resizeInput);
+  input.addEventListener("input", () => { resizeInput(); updateAtMenu(); });
+  input.addEventListener("blur", () => setTimeout(closeAtMenu, 120));
+  ctx.onClose(closeAtMenu);
 
   function loadPrompt(p) {
     input.value = p.text;
@@ -343,7 +448,9 @@ export function render(el, ctx) {
       setBusy();
       live = null;
       list.scrollTop = list.scrollHeight;
-      await api.post(`/api/conversations/${conv.id}/send`, { text, screen: panels.screen() });
+      const screen = panels.screen();
+      panels.clearPins();
+      await api.post(`/api/conversations/${conv.id}/send`, { text, screen });
     } catch (e) {
       delete state.running[conv?.id];
       setBusy();
@@ -376,6 +483,7 @@ export function render(el, ctx) {
   ctx.on("conversation-changed", (id) => load(id));
   ctx.on("models-changed", fillModels);
   ctx.on("prefs-changed", drawPrompts);
+  ctx.on("refs-changed", drawRefs);
   ctx.on("server:prefs", (m) => { if (m?.prefs) state.prefs = m.prefs; drawPrompts(); });
   ctx.on("chat-focus", () => input.focus());
   ctx.on("chat-stop", () => stop());
@@ -386,6 +494,7 @@ export function render(el, ctx) {
   });
 
   drawPrompts();
+  drawRefs();
   load(state.conversation);
   setTimeout(() => input.focus(), 50);
 }

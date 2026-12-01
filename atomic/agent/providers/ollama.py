@@ -60,7 +60,10 @@ class OllamaProvider(Provider):
                         chunk["tool_calls"] = [{"name": c["function"]["name"], "arguments": c["function"].get("arguments") or {}}
                                                for c in msg["tool_calls"]]
                     if data.get("done"):
-                        chunk["usage"] = {"prompt": data.get("prompt_eval_count", 0), "completion": data.get("eval_count", 0)}
+                        u = {"prompt": data.get("prompt_eval_count", 0), "completion": data.get("eval_count", 0)}
+                        if data.get("eval_duration"):
+                            u["eval_ms"] = round(data["eval_duration"] / 1_000_000, 2)
+                        chunk["usage"] = u
                         chunk["truncated"] = data.get("done_reason") == "length"
                     if chunk:
                         yield chunk

@@ -35,9 +35,24 @@ _NARRATE = re.compile(r"\b(i'll|i will|let me|i'm going to|i am going to|i can n
                       re.I | re.S)
 
 
+_REFUSE = re.compile(
+    r"\b(i\s+(?:cannot|can't|do not|don't|am unable to)\b.{0,90}\b(tool|tools|available|access|search|web|research|browse|look up|fetch))\b"
+    r"|\bnot available to me\b",
+    re.I | re.S,
+)
+
+
+_FAKE_PAST = re.compile(r"(?:^|\n)\s*(?:[-*•]\s*)?(?:opened|searched(?:\s+for)?|checked|looked\s+up|found\s+no)\b", re.I)
+
+
 def narrates(text: str) -> bool:
-    """A reply that promises an action instead of calling a tool."""
-    return bool(_NARRATE.search(text[:400]))
+    """A reply that promises an action or fakes a past lookup instead of calling a tool."""
+    return bool(_NARRATE.search(text[:400]) or _FAKE_PAST.search(text[:400]))
+
+
+def refuses(text: str) -> bool:
+    """A reply that falsely claims no tool is available."""
+    return bool(_REFUSE.search(text[:500]))
 
 
 _CLAIM = re.compile(r"\b(i(?:'ve| have)?|done[,:]?|successfully)\s+(created|added|sent|deleted|removed|moved|scheduled|saved|updated|archived|"

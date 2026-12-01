@@ -2,7 +2,7 @@
 
 ## 1. What it is
 
-Atomic is a personal assistant that runs on your own computer. It works with your mail, calendar, code, files, terminal and the web through **apps** and through any **MCP server** you add. It asks before doing anything that matters, and you can rearrange its whole interface by asking.
+Atomic is an agent harness that runs on your own computer. It works with your mail, calendar, code, files, terminal and notes through **apps** and through any **MCP server** you add. It asks before doing anything that matters, and you can rearrange its whole interface by asking.
 
 It works with any model: a small local one through Ollama or any API with a key (with agent backends like Claude Code planned for v2). It is designed so that **a 4B local model is enough**, which keeps it fast and reliable everywhere. Larger models only make it better.
 
@@ -10,7 +10,7 @@ The model **uses** apps and tools. It never writes app code. New apps are writte
 
 ## 2. Who it is for
 
-One person on their own machine running macOS, Windows or Linux, who wants an assistant that works quickly on modest hardware, can use their own data locally, and does not act behind their back.
+One person on their own machine running macOS, Windows or Linux, who wants an agent harness that works quickly on modest hardware, can use their own data locally, and does not act behind their back.
 
 ## 3. Goals
 

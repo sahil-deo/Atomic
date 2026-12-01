@@ -1,0 +1,271 @@
+// Telemetry panel: live latencies, tracing, tool & MCP access counts, and system stats.
+
+export function render(el, ctx) {
+  const { h, icon } = ctx;
+  let data = null;
+  let autoRefresh = ctx.state.autoRefresh ?? true;
+  let traceFilter = ctx.state.traceFilter || "all";
+  let timer = null;
+
+  const statusText = h("span", { class: "meta", style: { fontSize: "12px" } }, "Loading…");
+  const autoBtn = h("button", {
+    type: "button",
+    class: autoRefresh ? "primary" : "",
+    title: "Toggle 5s auto-refresh",
+    onclick: () => {
+      autoRefresh = !autoRefresh;
+      ctx.state.autoRefresh = autoRefresh;
+      syncAuto();
+    },
+  }, "Auto 5s");
+  const refreshBtn = h("button", {
+    type: "button",
+    class: "icon-btn",
+    title: "Refresh telemetry",
+    "aria-label": "Refresh telemetry",
+    onclick: () => load(),
+  }, icon("refresh", 14));
+
+  const body = h("div", { class: "telem-body" });
+  el.append(
+    h("div", { class: "telem" },
+      h("div", { class: "app-toolbar" },
+        h("span", { class: "status-dot on" }),
+        statusText,
+        h("span", { class: "grow" }),
+        autoBtn,
+        refreshBtn),
+      body),
+  );
+
+  function fmtUptime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const d = Math.floor(s / 86400);
+    const hr = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (d) return `${d}d ${hr}h ${m}m`;
+    if (hr) return `${hr}h ${m}m`;
+    if (m) return `${m}m ${r}s`;
+    return `${r}s`;
+  }
+
+  function fmtMs(ms) {
+    const v = Number(ms || 0);
+    if (v >= 1000) return `${(v / 1000).toFixed(2)}s`;
+    return `${Math.round(v)}ms`;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return "";
+    return new Date(ts * 1000).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function kpi(label, value, sub, pct = null) {
+    return h("div", { class: "telem-card" },
+      h("div", { class: "telem-kpi-label" }, label),
+      h("div", { class: "telem-kpi-val" }, value),
+      h("div", { class: "telem-kpi-sub", title: sub }, sub),
+      pct !== null
+        ? h("div", { class: "telem-bar-track" }, h("div", { class: "telem-bar-fill", style: { width: `${Math.min(100, Math.max(0, pct))}%` } }))
+        : null);
+  }
+
+  function statsTable(headers, rows, emptyText) {
+    if (!rows.length) return h("div", { class: "meta", style: { fontSize: "12px", padding: "6px 0" } }, emptyText);
+    return h("div", { class: "telem-table-wrap" },
+      h("table", { class: "telem-table" },
+        h("thead", {}, h("tr", {}, ...headers.map((hd, idx) => h("th", { class: idx > 0 ? "num" : "" }, hd)))),
+        h("tbody", {}, ...rows)));
+  }
+
+  function draw() {
+    if (!data) {
+      body.replaceChildren(h("div", { class: "app-empty" }, "Loading telemetry…"));
+      return;
+    }
+    const sys = data.system || {};
+    const disk = sys.disk || {};
+    const storage = data.storage || {};
+    const act = data.activity || {};
+    const jobs = act.jobs || {};
+    const byRole = act.by_role || {};
+    const daily = act.daily_7d || [];
+    const appData = storage.app_data || {};
+    const lat = data.latency || {};
+    const mLat = lat.model || {};
+    const tLat = lat.tool || {};
+    const mcpLat = lat.mcp || {};
+    const byTool = data.by_tool || [];
+    const byMcp = data.by_mcp || {};
+    const mcpServers = byMcp.servers || [];
+    const mcpTools = byMcp.tools || [];
+    const byModel = data.by_model || [];
+    const traces = data.traces || [];
+
+    statusText.textContent = `${sys.os || "System"} · Python ${sys.python || "?"} · Uptime ${fmtUptime(sys.uptime_seconds)}`;
+
+    // 1. 7-Day Message Activity
+    const maxDay = Math.max(1, ...daily.map((d) => d.count || 0));
+    const chart = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "Messages (Last 7 Days)"),
+        h("span", { class: "meta", style: { fontSize: "12px" } }, `${daily.reduce((a, b) => a + (b.count || 0), 0)} total`)),
+      h("div", { class: "telem-chart" },
+        ...daily.map((d) => {
+          const pct = d.count ? Math.max(8, Math.round((d.count / maxDay) * 100)) : 4;
+          return h("div", { class: "telem-col", title: `${d.date}: ${d.count} messages` },
+            h("span", { class: "telem-col-num" }, d.count ? String(d.count) : ""),
+            h("div", { class: `telem-col-bar${d.count ? "" : " zero"}`, style: { height: `${pct}%` } }),
+            h("span", { class: "telem-col-lbl" }, d.label));
+        })));
+
+    // 2. Count & Latency by Tool
+    const toolCard = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "Count & Latency by Tool"),
+        h("span", { class: "meta", style: { fontSize: "12px" } }, `${tLat.count || 0} calls`)),
+      statsTable(
+        ["Tool", "Calls", "Err", "Avg", "P95", "Max"],
+        byTool.map((t) =>
+          h("tr", {},
+            h("td", { class: "telem-mono" }, t.name),
+            h("td", { class: "num" }, String(t.count)),
+            h("td", { class: "num", style: t.errors ? { color: "var(--bad)" } : undefined }, String(t.errors)),
+            h("td", { class: "num" }, fmtMs(t.avg_ms)),
+            h("td", { class: "num" }, fmtMs(t.p95_ms)),
+            h("td", { class: "num" }, fmtMs(t.max_ms)))),
+        "No tool calls recorded yet."));
+
+    // 3. Count & Latency by MCP Access
+    const mcpCard = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "MCP Access & Latency"),
+        h("span", { class: "meta", style: { fontSize: "12px" } }, `${mcpLat.count || 0} calls · ${mcpServers.length} servers`)),
+      statsTable(
+        ["MCP Server / Tool", "Calls", "Err", "Avg", "Max"],
+        (mcpTools.length ? mcpTools : mcpServers).map((m) =>
+          h("tr", {},
+            h("td", { class: "telem-mono" }, m.name ? `${m.target} / ${m.name}` : m.target),
+            h("td", { class: "num" }, String(m.count)),
+            h("td", { class: "num", style: m.errors ? { color: "var(--bad)" } : undefined }, String(m.errors)),
+            h("td", { class: "num" }, fmtMs(m.avg_ms)),
+            h("td", { class: "num" }, fmtMs(m.max_ms)))),
+        "No MCP tool calls recorded yet."));
+
+    // 4. Model Latency Breakdown & App Storage
+    const modelCard = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "Model Calls & Latency"),
+        h("span", { class: "meta", style: { fontSize: "12px" } }, `${mLat.count || 0} calls`)),
+      statsTable(
+        ["Model", "Calls", "Err", "Avg", "P95"],
+        byModel.map((m) =>
+          h("tr", {},
+            h("td", { class: "telem-mono" }, m.name),
+            h("td", { class: "num" }, String(m.count)),
+            h("td", { class: "num", style: m.errors ? { color: "var(--bad)" } : undefined }, String(m.errors)),
+            h("td", { class: "num" }, fmtMs(m.avg_ms)),
+            h("td", { class: "num" }, fmtMs(m.p95_ms)))),
+        "No model calls recorded yet."));
+
+    const appEntries = Object.entries(appData);
+    const maxApp = Math.max(1, ...appEntries.map(([, n]) => n));
+    const appCard = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "App Storage & Runtime"),
+        h("span", { class: "meta", style: { fontSize: "12px" } }, `${(data.apps || []).length} apps`)),
+      appEntries.length
+        ? h("div", { class: "telem-rows" },
+            ...appEntries.map(([app, n]) =>
+              h("div", { class: "telem-row" },
+                h("div", { class: "telem-row-top" }, h("span", {}, app), h("span", { class: "meta" }, String(n))),
+                h("div", { class: "telem-bar-track" }, h("div", { class: "telem-bar-fill", style: { width: `${Math.round((n / maxApp) * 100)}%` } })))))
+        : h("div", { class: "meta", style: { fontSize: "12px", padding: "4px 0" } }, "No app items stored yet."),
+      h("div", { style: { marginTop: "6px" } },
+        h("div", { class: "telem-kv" }, h("span", {}, "CPU / Load"), h("span", {}, `${sys.cpu_count || 1} cores · ${(sys.load_avg || []).join(" / ") || "n/a"}`)),
+        h("div", { class: "telem-kv" }, h("span", {}, "Messages"), h("span", {}, `user ${byRole.user || 0} · asst ${byRole.assistant || 0} · tool ${byRole.tool || 0}`)),
+        h("div", { class: "telem-kv" }, h("span", {}, "Jobs / Timers"), h("span", {}, `${jobs.total || 0} runs (${jobs.ok || 0} ok, ${jobs.error || 0} err) · ${storage.timers || 0} timers`))));
+
+    // 5. Recent Traces / Span Log
+    const filters = [
+      ["all", "All"],
+      ["model", "Model"],
+      ["tool", "Tool"],
+      ["mcp", "MCP"],
+      ["err", "Errors"],
+    ];
+    const filteredTraces = traces.filter((tr) => {
+      if (traceFilter === "all") return true;
+      if (traceFilter === "err") return !tr.ok;
+      return tr.kind === traceFilter;
+    });
+    const traceCard = h("div", { class: "telem-card" },
+      h("div", { class: "telem-card-head" },
+        h("span", { class: "telem-card-title" }, "Recent Traces"),
+        h("div", { class: "telem-filters" },
+          ...filters.map(([k, lbl]) =>
+            h("button", {
+              type: "button",
+              class: traceFilter === k ? "primary" : "",
+              onclick: () => {
+                traceFilter = k;
+                ctx.state.traceFilter = k;
+                draw();
+              },
+            }, lbl)))),
+      statsTable(
+        ["Time", "Kind", "Span", "Run", "Status", "Latency"],
+        filteredTraces.map((tr) =>
+          h("tr", {},
+            h("td", { class: "telem-mono meta" }, fmtTime(tr.ts)),
+            h("td", {}, h("span", { class: `telem-pill ${tr.kind}` }, tr.kind)),
+            h("td", {},
+              h("div", { class: "telem-mono" }, tr.target && tr.kind === "mcp" ? `${tr.target} / ${tr.name}` : tr.name),
+              tr.detail ? h("div", { class: `telem-trace-detail${tr.ok ? " ok" : ""}`, title: tr.detail }, tr.detail) : null),
+            h("td", { class: "telem-mono meta" }, tr.run_id ? tr.run_id.slice(0, 6) : "—"),
+            h("td", {}, h("span", { class: `telem-pill${tr.ok ? "" : " err"}` }, tr.ok ? "OK" : "ERR")),
+            h("td", { class: "num telem-mono" }, fmtMs(tr.duration_ms)))),
+        "No matching traces yet."));
+
+    body.replaceChildren(
+      h("div", { class: "telem-kpis" },
+        kpi("Process Memory", `${sys.memory_mb || 0} MB`, `RSS · ${sys.arch || ""}`),
+        kpi("Model Latency", fmtMs(mLat.avg_ms), `p95 ${fmtMs(mLat.p95_ms)} · ${mLat.count || 0} calls`),
+        kpi("Tool Latency", fmtMs(tLat.avg_ms), `p95 ${fmtMs(tLat.p95_ms)} · ${tLat.count || 0} calls (${tLat.errors || 0} err)`),
+        kpi("MCP Latency", fmtMs(mcpLat.avg_ms), `p95 ${fmtMs(mcpLat.p95_ms)} · ${mcpLat.count || 0} calls (${mcpLat.errors || 0} err)`),
+        kpi("DB & Activity", `${storage.db_size_kb || 0} KB`, `${act.conversations || 0} convs · ${act.messages || 0} msgs`)),
+      chart,
+      h("div", { class: "telem-grid2" }, toolCard, mcpCard),
+      h("div", { class: "telem-grid2" }, modelCard, appCard),
+      traceCard,
+    );
+  }
+
+  async function load() {
+    try {
+      data = await ctx.call("get_stats");
+      draw();
+    } catch (e) {
+      ctx.toast(e.message);
+    }
+  }
+
+  function syncAuto() {
+    autoBtn.className = autoRefresh ? "primary" : "";
+    if (timer) { clearInterval(timer); timer = null; }
+    if (autoRefresh) timer = setInterval(load, 5000);
+  }
+
+  ctx.on("server:app_data", load);
+  ctx.on("server:conversations", load);
+  ctx.on("server:timers", load);
+  ctx.onClose(() => { if (timer) clearInterval(timer); });
+  ctx.expose({
+    current: () => (data ? `telemetry (${data.latency?.tool?.count || 0} tool calls, ${data.latency?.mcp?.count || 0} MCP calls, ${data.system?.memory_mb || 0} MB RSS)` : ""),
+    context: () => (data ? { label: "Stats", detail: `memory_mb=${data.system?.memory_mb}, tool_calls=${data.latency?.tool?.count}, mcp_calls=${data.latency?.mcp?.count}` } : null),
+  });
+
+  syncAuto();
+  load();
+}

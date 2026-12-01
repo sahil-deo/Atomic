@@ -129,7 +129,7 @@ class Runs:
         run.emit("tools", names=[t.name for t in tools])
         toolset = ToolSet(tools, profile["desc_chars"])
         messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
-        turn = await run_agent(run, provider, messages, toolset if tools else None, text)
+        turn = await run_agent(run, provider, messages, toolset if tools else None, text, db=core.db)
         group_of = {t.name: t.group for t in tools}
         for m in turn.messages:
             if m["role"] == "assistant":

@@ -604,6 +604,9 @@ export function render(el, ctx) {
 
   ctx.expose({
     current: () => (selected ? `the event "${selected.title}" (${selected.when})` : `the calendar ${mode} of ${iso(viewRange().start)}`),
+    context: () => (selected
+      ? { label: selected.title, detail: `event_id=${selected.id}, when=${selected.when}${selected.account ? `, account=${selected.account}` : ""}` }
+      : { label: `${mode} · ${iso(viewRange().start)}`, detail: `mode=${mode}, start=${iso(viewRange().start)}` }),
     navigate: (p) => { if (p.day) anchor = new Date(`${p.day.slice(0, 10)}T00:00:00`); if (p.mode) { mode = p.mode; syncModeButtons(); } load(); },
   });
   const onKey = (ev) => {

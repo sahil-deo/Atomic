@@ -7,6 +7,7 @@ import { closeMenus, h, clear, fill, icon, timeAgo, uiSelect } from "./dom.js";
 import * as keys from "./keys.js";
 import * as layout from "./layout.js";
 import * as panels from "./panels.js";
+import * as settingsModal from "./settings.js";
 import { state, on, emit, connect, load as loadLocal, save as saveLocal } from "./store.js";
 import { applyPrefs, watchSystem } from "./theme.js";
 
@@ -244,7 +245,7 @@ function toggleLayoutPop(btn) {
 function drawStatus() {
   const running = Object.keys(state.running).length;
   const saved = state.layouts || [];
-  const panelsList = Object.entries(state.panels || {});
+  const panelsList = Object.entries(state.panels || {}).filter(([id]) => id !== "settings");
   const panelSel = uiSelect({
     class: "status-btn status-sel status-panel-sel",
     icon: "apps",
@@ -338,7 +339,7 @@ function registerCore() {
     const dark = document.documentElement.dataset.theme === "dark";
     return api.put("/api/prefs", { theme: { mode: dark ? "light" : "dark" } });
   });
-  R("settings.open", "Open settings", () => openPanel("settings"));
+  R("settings.open", "Open settings", () => settingsModal.open());
   R("panel.open", "Open a panel", async () => {
     const items = Object.entries(state.panels).map(([id, name]) => ({ label: name, value: id }));
     const v = await bar.pick("Panel to open", items);

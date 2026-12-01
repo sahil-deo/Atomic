@@ -149,3 +149,15 @@ async def test_followup_requests_skip_single_render_so_the_model_can_summarize(s
     turn, run, prov = await go(srv, [[("read_items", {})], "Summary: just milk."], Box(), "check my items and summerize")
     assert turn.answer == "Summary: just milk."
     assert len(prov.calls) == 2
+
+
+async def test_false_refusal_is_nudged_to_call_tool(srv):
+    turn, run, prov = await go(
+        srv,
+        ["I cannot use the web search tool as it is not available to me.", [("read_items", {})], "Found milk."],
+        Box(),
+        "use the web search tool",
+    )
+    assert turn.answer == "Found milk."
+    assert len(prov.calls) == 3
+    assert any(ev.get("kind") == "discard" and ev.get("reason") == "refusal" for ev in run.events)

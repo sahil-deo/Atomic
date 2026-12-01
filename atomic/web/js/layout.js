@@ -241,10 +241,21 @@ function tabsEl(node) {
   });
   if (activeLeaf) {
     attachDockDrag(bar, activeLeaf.id, activeLeaf.app, { groupIds: node.children.map((c) => c.id), tabCount: node.children.length });
-    bar.append(
+    const btns = [
       h("button", { class: "icon-btn tab-add split-tab-btn", title: "Open panel as a tab",
         onclick: () => commands.run("panel.split_tab", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
       h("span", { class: "grow" }),
+    ];
+    if (activeLeaf.app !== "chat") {
+      btns.push(h("button", {
+        class: `icon-btn ref-panel-btn${panels.isPinned(activeLeaf.id) ? " active" : ""}`,
+        "data-ref-panel": activeLeaf.id,
+        title: panels.isPinned(activeLeaf.id) ? "Referenced in chat (click to remove)" : "Reference in chat",
+        "aria-label": "Reference in chat",
+        onclick: () => panels.togglePin(activeLeaf.id),
+      }, icon("at", 14)));
+    }
+    btns.push(
       h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)",
         onclick: () => commands.run("panel.split_right", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
       h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)",
@@ -252,7 +263,9 @@ function tabsEl(node) {
       h("button", { class: "icon-btn", title: "Maximise",
         onclick: () => commands.run("panel.maximize", { panel: activeLeaf.id }) }, icon("max", 14)),
       h("button", { class: "icon-btn panel-close-btn", title: "Close panel and all tabs",
-        onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("x", 14)));
+        onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("x", 14)),
+    );
+    bar.append(...btns);
   }
   return h("div", { class: "tabs" }, bar, body);
 }

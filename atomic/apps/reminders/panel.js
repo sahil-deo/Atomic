@@ -56,6 +56,10 @@ export function render(el, ctx) {
       const r = items.find((x) => x.id === selected);
       return r ? `the reminder "${r.text}" (${r.when})` : "";
     },
+    context() {
+      const r = items.find((x) => x.id === selected);
+      return r ? { label: r.text, detail: `reminder_id=${r.id}, when=${r.when}, status=${r.status}` } : null;
+    },
     navigate(params) { show = params.show || "upcoming"; load(); },
   });
   load();

@@ -694,7 +694,15 @@ export function render(el, ctx) {
           "← Pages",
         ),
         titleInput,
+        h("button", { type: "button", class: "notes-mini-btn", title: "Reference this page in chat", onclick: () => ctx.reference?.() }, "Ask AI"),
         h("span", { class: "notes-status" }, "Saved"),
+        h("button", {
+          type: "button",
+          class: "icon-btn",
+          title: "Close page",
+          "aria-label": "Close page",
+          onclick: () => selectPage(null),
+        }, icon("x", 14)),
       ),
       h(
         "div",
@@ -747,6 +755,7 @@ export function render(el, ctx) {
   });
   ctx.expose({
     current: () => (activePage ? `the note page "${activePage.title}"` : ""),
+    context: () => (activePage ? { label: activePage.title, detail: `page_id=${activePage.id}, title=${activePage.title}, blocks=${activePage.blocks.length}` } : null),
     navigate: (params) => selectPage(params.page || null),
   });
   loadPages();

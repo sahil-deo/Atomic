@@ -5,6 +5,7 @@ The agent changes it through declarative ui_* tools; values come from fixed list
 from __future__ import annotations
 
 import copy
+import re
 import uuid
 
 from . import layout as L
@@ -16,8 +17,16 @@ FONTS = {"system": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
 DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
+BACKDROPS = ("flat", "vignette", "dots")
+GLASS = ("subtle", "normal", "frosted")
+SURFACES = ("clean", "glass", "tinted")
+PANEL_GAPS = ("flush", "tight", "airy")
+SIDEBAR_WIDTHS = ("compact", "normal", "wide")
+CHROME = ("full", "minimal")
 PARTS = ("sidebar", "statusbar", "topbar")
-DEFAULT_THEME = {"mode": "auto", "accent": "blue", "font": "system", "font_size": 14, "density": "normal", "radius": 8}
+DEFAULT_THEME = {"mode": "auto", "accent": "blue", "font": "system", "font_size": 14, "density": "normal", "radius": 8,
+                 "backdrop": "vignette", "glass": "normal", "surface": "glass", "panel_gap": "tight",
+                 "sidebar_width": "normal", "chrome": "full"}
 
 
 def _strip_volatile_params(tree: dict) -> dict:
@@ -193,8 +202,8 @@ class UI:
                 continue
             if k == "mode" and v in MODES:
                 t[k] = v
-            elif k == "accent" and str(v).lower() in ACCENTS:
-                t[k] = str(v).lower()
+            elif k == "accent" and (str(v).lower() in ACCENTS or re.fullmatch(r"#[0-9a-f]{6}", str(v).strip().lower())):
+                t[k] = str(v).strip().lower()
             elif k == "font" and v in FONTS:
                 t[k] = v
             elif k == "font_size" and isinstance(v, (int, float)) and 11 <= v <= 22:
@@ -203,9 +212,23 @@ class UI:
                 t[k] = v
             elif k == "radius" and isinstance(v, (int, float)) and 0 <= v <= 16:
                 t[k] = int(v)
+            elif k == "backdrop" and v in BACKDROPS:
+                t[k] = v
+            elif k == "glass" and v in GLASS:
+                t[k] = v
+            elif k == "surface" and v in SURFACES:
+                t[k] = v
+            elif k == "panel_gap" and v in PANEL_GAPS:
+                t[k] = v
+            elif k == "sidebar_width" and v in SIDEBAR_WIDTHS:
+                t[k] = v
+            elif k == "chrome" and v in CHROME:
+                t[k] = v
             else:
                 raise ToolError(f"{k}={v!r} is not allowed. Accents: {', '.join(ACCENTS)}; fonts: {', '.join(FONTS)}; "
-                                f"font_size 11-22; density: {', '.join(DENSITY)}; radius 0-16; mode: {', '.join(MODES)}.")
+                                f"font_size 11-22; density: {', '.join(DENSITY)}; radius 0-16; mode: {', '.join(MODES)}; "
+                                f"backdrop: {', '.join(BACKDROPS)}; surface: {', '.join(SURFACES)}; "
+                                f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}; chrome: {', '.join(CHROME)}.")
         if not t:
             raise ToolError("Say what to change: mode, accent, font, font_size, density or radius.")
         return t

@@ -64,5 +64,8 @@ export async function render(el, ctx) {
     term.write("\x1b[2m──\x1b[0m\r\n");
   });
   ctx.onClose(() => { ro.disconnect(); ws?.close(); term.dispose(); });
-  ctx.expose({ current: () => "the terminal" });
+  ctx.expose({
+    current: () => "the terminal",
+    context: () => ({ label: "Terminal", detail: "interactive shell session" }),
+  });
 }

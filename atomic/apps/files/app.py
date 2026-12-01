@@ -2,8 +2,19 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import PurePath
 
 from atomic.core.api import App, Tool, ToolError
+
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"}
+_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".ogv"}
+_AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus"}
+_MD_EXTS = {".md", ".markdown"}
+_MIME_FALLBACK = {
+    ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4", ".ogv": "video/ogg",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".flac": "audio/flac", ".opus": "audio/opus", ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml",
+}
 
 
 def _size(n: int) -> str:
@@ -49,6 +60,10 @@ async def delete_file(h, path: str) -> dict:
     return await h.call("fs.delete", path=path)
 
 
+async def create_folder(h, path: str) -> dict:
+    return await h.call("fs.mkdir", path=path)
+
+
 async def search_files(h, query: str, folder: str = "", in_content: bool = False) -> dict:
     return await h.call("fs.search", query=query, path=folder, content=in_content)
 
@@ -67,11 +82,23 @@ async def folders(h) -> list[str]:
 
 
 async def preview(h, path: str) -> dict:
-    """Panel only: a file's text for the preview pane."""
+    """Panel only: a file's text, markdown, or base64 media for the preview pane."""
+    ext = PurePath(path).suffix.lower()
+    if ext in _IMAGE_EXTS or ext in _VIDEO_EXTS or ext in _AUDIO_EXTS or ext == ".pdf":
+        r = await h.call("fs.read", path=path, encoding="base64")
+        kind = (
+            "image" if ext in _IMAGE_EXTS else
+            "video" if ext in _VIDEO_EXTS else
+            "audio" if ext in _AUDIO_EXTS else
+            "pdf"
+        )
+        mime = _MIME_FALLBACK.get(ext) or r.get("mime_type") or "application/octet-stream"
+        return {"kind": kind, "path": r["path"], "base64": r["base64"], "mime_type": mime, "size": _size(r["size"])}
     r = await h.call("fs.read", path=path, max_chars=200_000)
     if r["binary"]:
-        raise ToolError("No preview: this is not a text file.")
-    return r
+        raise ToolError("No preview: this file type is not supported.")
+    kind = "markdown" if ext in _MD_EXTS else "text"
+    return {"kind": kind, "path": r["path"], "text": r["text"], "size": _size(r["size"])}
 
 
 APP = App(
@@ -81,13 +108,14 @@ APP = App(
     description="Browse, read, write, move, delete and search your files.",
     keywords=("file", "files", "folder", "folders", "directory", "document", "documents", "txt", "pdf", "csv", "md", "path"),
     private=True,
-    uses={"fs.list": {}, "fs.read": {}, "fs.write": {}, "fs.move": {}, "fs.delete": {}, "fs.search": {}},
+    uses={"fs.list": {}, "fs.read": {}, "fs.write": {}, "fs.move": {}, "fs.delete": {}, "fs.mkdir": {}, "fs.search": {}},
     tools=[
         Tool("list_files", "List what is in a folder.", list_files, {"folder": {"type": "string", "description": "a folder path; empty for the main folder"}},
              render=render_list),
         Tool("read_file", "Read a text file.", read_file, {"path": {"type": "string"}}, ("path",)),
         Tool("write_file", "Write text to a file, creating or replacing it.", write_file,
              {"path": {"type": "string"}, "text": {"type": "string"}}, ("path", "text")),
+        Tool("create_folder", "Create a new folder.", create_folder, {"path": {"type": "string"}}, ("path",)),
         Tool("move_file", "Move or rename a file or folder.", move_file, {"path": {"type": "string"}, "to": {"type": "string"}}, ("path", "to")),
         Tool("delete_file", "Move a file or folder to the trash.", delete_file, {"path": {"type": "string"}}, ("path",)),
         Tool("search_files", "Find files by name, or by the words inside them.", search_files,

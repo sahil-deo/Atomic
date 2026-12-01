@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import shlex
+import time
 
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -272,6 +273,32 @@ class MCP:
     def read_only(self, tool) -> bool:
         return bool(tool.annotations and tool.annotations.read_only_hint)
 
+    @staticmethod
+    def _inline_schema(schema: dict) -> dict:
+        defs = {**(schema.get("definitions") or {}), **(schema.get("$defs") or {})}
+
+        def resolve(node, seen: frozenset[str] = frozenset()):
+            if isinstance(node, bool):
+                return {}
+            if isinstance(node, list):
+                return [resolve(x, seen) for x in node]
+            if not isinstance(node, dict):
+                return node
+            ref = node.get("$ref")
+            if isinstance(ref, str):
+                name = ref.rsplit("/", 1)[-1] if ref.startswith(("#/$defs/", "#/definitions/")) else ""
+                extra = {k: resolve(v, seen) for k, v in node.items() if k != "$ref"}
+                if name and name in defs and name not in seen:
+                    resolved = resolve(defs[name], seen | {name})
+                    if isinstance(resolved, dict):
+                        return {**resolved, **extra}
+                    return extra or {}
+                return extra
+            return {k: resolve(v, seen) for k, v in node.items() if k not in ("$defs", "definitions")}
+
+        out = resolve(schema)
+        return out if isinstance(out, dict) else {"type": "object", "properties": {}}
+
     def groups(self, project: str | None) -> list[Group]:
         out = []
         for s in self.servers.values():
@@ -284,7 +311,7 @@ class MCP:
                     continue
                 name = re.sub(r"[^A-Za-z0-9_-]", "_", f"{s.id}_{t.name}")[:64]
                 desc = (t.description or t.title or t.name).strip().split("\n")[0]
-                schema = t.input_schema or {"type": "object", "properties": {}}
+                schema = self._inline_schema(t.input_schema or {"type": "object", "properties": {}})
                 g.tools.append(ModelTool(name, desc, {"properties": schema.get("properties", {}), "required": schema.get("required", [])},
                                          s.id, self._invoker(s.id, t.name), i))
             out.append(g)
@@ -316,10 +343,31 @@ class MCP:
         if not read_only and (untrusted or not core.always_allowed(full)):
             await core.approvals.ask(run, tool=full, app=None, text=f"Use {tool_name} on {s.cfg.get('name', sid)}", effect="write",
                                      detail={"fields": {k: json.dumps(v)[:400] if not isinstance(v, str) else v[:400] for k, v in args.items()}})
+        t_mcp = time.monotonic()
         try:
             res = await s.client.call_tool(tool_name, args)
         except Exception as e:
-            raise ToolError(f"{s.cfg.get('name', sid)} failed: {_first_error(e)}"[:300])
+            err = f"{s.cfg.get('name', sid)} failed: {_first_error(e)}"[:300]
+            core.db.record_telemetry(
+                "mcp",
+                tool_name,
+                target=s.cfg.get("name", sid),
+                run_id=run.id if run else "",
+                conversation=run.conversation if run else "",
+                ok=False,
+                duration_ms=(time.monotonic() - t_mcp) * 1000,
+                detail=err,
+            )
+            raise ToolError(err)
+        core.db.record_telemetry(
+            "mcp",
+            tool_name,
+            target=s.cfg.get("name", sid),
+            run_id=run.id if run else "",
+            conversation=run.conversation if run else "",
+            ok=True,
+            duration_ms=(time.monotonic() - t_mcp) * 1000,
+        )
         if run:
             run.mark_untrusted(f"mcp:{sid}", f"results from {s.cfg.get('name', sid)}")
         parts = []

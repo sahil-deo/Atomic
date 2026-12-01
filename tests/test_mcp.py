@@ -295,3 +295,29 @@ async def test_edit_mcp_server_config(srv):
 
         missing = await client.put("/api/mcp/unknown", json={"name": "X", "command": "echo"})
         assert missing.status_code == 400
+
+
+def test_mcp_inline_schema_resolves_defs_and_refs():
+    from atomic.mcp_client import MCP
+
+    raw = {
+        "type": "object",
+        "$defs": {
+            "JsonValue": {"description": "Any JSON value", "anyOf": [{"type": "string"}, {"$ref": "#/$defs/JsonValue"}]},
+            "Filter": {"type": "object", "properties": {"tag": {"type": "string"}}},
+        },
+        "properties": {
+            "state": {"$ref": "#/$defs/JsonValue"},
+            "filter": {"$ref": "#/$defs/Filter"},
+            "dangling": {"$ref": "#/$defs/Missing"},
+        },
+        "required": ["state"],
+    }
+    inlined = MCP._inline_schema(raw)
+    import json
+
+    dumped = json.dumps(inlined)
+    assert "$ref" not in dumped
+    assert "$defs" not in dumped
+    assert inlined["properties"]["filter"]["properties"]["tag"]["type"] == "string"
+    assert inlined["properties"]["state"]["description"] == "Any JSON value"

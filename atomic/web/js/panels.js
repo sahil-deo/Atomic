@@ -7,7 +7,81 @@ import { md } from "./markdown.js";
 import { state, on, emit, load, save } from "./store.js";
 
 const BUILTIN = { chat: "/static/js/chat.js", settings: "/static/js/settings.js" };
-const instances = new Map();   // panel id -> {el, body, app, ctx, mod, closers}
+const instances = new Map();
+const pinned = new Set();
+
+function syncPinButtons() {
+  for (const btn of document.querySelectorAll(".ref-panel-btn[data-ref-panel]")) {
+    const on = pinned.has(btn.dataset.refPanel);
+    btn.classList.toggle("active", on);
+    btn.title = on ? "Referenced in chat (click to remove)" : "Reference in chat";
+  }
+}
+
+export function isPinned(id) {
+  return pinned.has(id);
+}
+
+export function pin(id) {
+  if (!pinned.has(id)) {
+    pinned.add(id);
+    syncPinButtons();
+    emit("refs-changed");
+  }
+}
+
+export function togglePin(id) {
+  if (pinned.has(id)) pinned.delete(id);
+  else pinned.add(id);
+  syncPinButtons();
+  emit("refs-changed");
+  if (pinned.has(id)) emit("chat-focus");
+}
+
+export function unpin(id) {
+  if (!pinned.delete(id)) return;
+  syncPinButtons();
+  emit("refs-changed");
+}
+
+export function clearPins() {
+  if (!pinned.size) return;
+  pinned.clear();
+  syncPinButtons();
+  emit("refs-changed");
+}
+
+function describeInstance(id, inst) {
+  const info = appInfo(inst.app);
+  let ctxObj = null;
+  try { ctxObj = inst.exposed?.context ? inst.exposed.context() : null; } catch { /* ignore */ }
+  let curText = "";
+  if (!ctxObj) {
+    try { curText = (inst.exposed?.current ? inst.exposed.current() : inst.mod?.current?.(inst.ctx)) || ""; } catch { /* ignore */ }
+  }
+  const label = ctxObj?.label || curText || info.name;
+  const detail = ctxObj?.detail || (ctxObj?.label && curText ? curText : "");
+  return { id, app: inst.app, name: info.name, icon: info.icon, label, detail };
+}
+
+export function openRefs() {
+  const out = [];
+  for (const [id, inst] of instances) {
+    if (!inst.el.isConnected || inst.app === "chat") continue;
+    out.push(describeInstance(id, inst));
+  }
+  return out;
+}
+
+export function pinnedRefs() {
+  const out = [];
+  for (const id of pinned) {
+    const inst = instances.get(id);
+    if (!inst || !inst.el.isConnected) continue;
+    out.push(describeInstance(id, inst));
+  }
+  return out;
+}   // panel id -> {el, body, app, ctx, mod, closers}
 
 export function appInfo(appId) {
   if (appId === "chat") return { id: "chat", name: "Chat", icon: "chat" };
@@ -30,8 +104,11 @@ function makeCtx(leaf, inst) {
     h, esc, md, icon, api, uiSelect, uiConfirm, uiPrompt,
     /** Record what the panel shows, so saved layouts can restore it. */
     setParams(params) {
+      if (inst._navigating) return;
+      const next = JSON.stringify(params || {});
+      if (JSON.stringify(inst.params || {}) === next) return;
       inst.params = params;
-      inst.echoes.add(JSON.stringify(params || {}));
+      inst.echoes.add(next);
       api.post("/api/layout/op", { op: "params", args: { panel: leaf.id, params } }).catch(() => {});
     },
     /** Call one of this app's tools as the owner. */
@@ -46,6 +123,8 @@ function makeCtx(leaf, inst) {
     toast: (text) => emit("toast", { text }),
     get project() { return state.project; },
     focus() { emit("panel-focus", leaf.id); },
+    /** Pin this panel as a chat reference and focus chat. */
+    reference() { pin(leaf.id); emit("chat-focus"); },
     /** Per-instance hooks: current() says what "this" is; navigate(params) opens an item. */
     expose(hooks) { inst.exposed = hooks; },
   };
@@ -72,8 +151,13 @@ export function get(leaf) {
       inst.echoes.delete(next);
     } else if (!inst.echoes.delete(next)) {
       inst.params = leaf.params;
-      if (inst.exposed?.navigate) inst.exposed.navigate(leaf.params || {});
-      else inst.mod?.navigate?.(leaf.params || {}, inst.ctx);
+      inst._navigating = true;
+      try {
+        if (inst.exposed?.navigate) inst.exposed.navigate(leaf.params || {});
+        else inst.mod?.navigate?.(leaf.params || {}, inst.ctx);
+      } finally {
+        inst._navigating = false;
+      }
     }
     return inst;
   }
@@ -91,6 +175,13 @@ export function get(leaf) {
       }, icon("x", 11))),
     h("button", { class: "icon-btn split-tab-btn", title: "Open panel as a tab", onclick: () => commands.run("panel.split_tab", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
     h("span", { class: "grow" }),
+    leaf.app === "chat" ? null : h("button", {
+      class: `icon-btn ref-panel-btn${pinned.has(leaf.id) ? " active" : ""}`,
+      "data-ref-panel": leaf.id,
+      title: pinned.has(leaf.id) ? "Referenced in chat (click to remove)" : "Reference in chat",
+      "aria-label": "Reference in chat",
+      onclick: () => togglePin(leaf.id),
+    }, icon("at", 14)),
     h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)", onclick: () => commands.run("panel.split_right", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
     h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)),
     h("button", { class: "icon-btn dock-btn", title: "Dock panel", onclick: () => api.post("/api/layout/op", { op: "move", args: { panel: leaf.id, where: "right" } }) }, icon("dock", 14)),
@@ -108,6 +199,7 @@ export function get(leaf) {
 export function close(id) {
   const inst = instances.get(id);
   if (!inst) return;
+  if (pinned.delete(id)) emit("refs-changed");
   for (const fn of inst.closers) { try { fn(); } catch (e) { console.error(e); } }
   inst.el.remove();
   instances.delete(id);
@@ -129,10 +221,15 @@ export function screen() {
       try { current = (inst.exposed?.current ? inst.exposed.current() : inst.mod?.current?.(inst.ctx)) || ""; } catch { /* ignore */ }
     }
   }
+  const refs = pinnedRefs();
+  for (const r of refs) if (!apps.includes(r.app)) apps.push(r.app);
   const names = apps.map((a) => appInfo(a).name).join(", ");
   const focus = state.focus && instances.get(state.focus);
   let describe = names ? `panels ${names}` : "";
   if (focus && focus.app !== "chat") describe += `; focused ${appInfo(focus.app).name}`;
   if (current) describe += `; "this" is ${current}`;
-  return { apps, focus: focus?.app || null, focus_id: state.focus || null, describe };
+  if (refs.length) {
+    describe += "; referenced: " + refs.map((r) => `${r.name} "${r.label}"${r.detail ? ` (${r.detail})` : ""}`).join("; ");
+  }
+  return { apps, focus: focus?.app || null, focus_id: state.focus || null, refs, describe };
 }

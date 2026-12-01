@@ -387,7 +387,9 @@ export function render(el, ctx) {
       msgs.length > 1 ? h("span", { class: "badge" }, `${msgs.length} messages`) : null,
       acctPill(openAccount, openAccount),
       h("button", { type: "button", class: "primary", onclick: () => compose(replyArgs) }, "Reply"),
-      h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; view.replaceChildren(); load(); } catch (e) { ctx.toast(e.message); } } }, "Archive"));
+      h("button", { type: "button", title: "Reference this email in chat", onclick: () => ctx.reference?.() }, "Ask AI"),
+      h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; view.replaceChildren(); load(); } catch (e) { ctx.toast(e.message); } } }, "Archive"),
+      h("button", { type: "button", class: "icon-btn", title: "Close email", "aria-label": "Close email", onclick: backToList }, icon("x", 14)));
     const bodyWrap = h("div", { class: `mail-thread${single ? " single" : ""}` },
       ...msgs.map((m) => messageEl(m, openAccount, { single, multiThread: msgs.length > 1 })),
       !single && last ? h("div", { class: "mail-thread-foot" },
@@ -463,6 +465,11 @@ export function render(el, ctx) {
     current: () => {
       const m = threadData?.messages?.[threadData.messages.length - 1];
       return m ? `the email "${m.subject}" from ${m.from} (message id ${m.id}${openAccount ? `, account ${openAccount}` : ""})` : "";
+    },
+    context: () => {
+      const m = threadData?.messages?.[threadData.messages.length - 1];
+      if (!m) return { label: query || "Inbox", detail: `query=${query}` };
+      return { label: m.subject || "(no subject)", detail: `thread_id=${open || ""}, message_id=${m.id}, from=${m.from}${openAccount ? `, account=${openAccount}` : ""}` };
     },
     navigate: (p) => { if (p.thread && p.thread !== open) show(p.thread, { account: p.account || openAccount }); },
   });

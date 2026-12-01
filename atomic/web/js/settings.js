@@ -2,10 +2,17 @@
 
 import { api } from "./api.js";
 import * as commands from "./commands.js";
-import { h, clear, uiSelect } from "./dom.js";
+import { h, clear, icon, uiSelect } from "./dom.js";
 import { LEADER, KEYS, LEADER_KEYS } from "./keymap-defaults.js";
 import { keyName, currentLeader, effectiveKeys, effectiveLeaderKeys } from "./keys.js";
-import { state, emit } from "./store.js";
+import { state, on, emit } from "./store.js";
+import { applyPrefs } from "./theme.js";
+
+const ACCENTS = [
+  ["blue", "#3b6fe0"], ["teal", "#11867f"], ["green", "#2f8a3e"],
+  ["amber", "#b7791f"], ["orange", "#d0602a"], ["red", "#c93c3c"],
+  ["pink", "#c2417f"], ["purple", "#7a4fd0"], ["graphite", "#5b6270"],
+];
 
 const SECTIONS = [
   ["general", "General"], ["models", "Models"], ["projects", "Projects"], ["mcp", "MCP servers"], ["accounts", "Accounts"],
@@ -77,10 +84,178 @@ export function render(el, ctx) {
 
   const DRAW = {
     async general() {
+      const t = (state.prefs && state.prefs.theme) || {};
+      let curAccent = t.accent || "blue";
+      const saveTheme = async (patch) => {
+        try {
+          const updated = await api.put("/api/prefs", { theme: patch });
+          state.prefs = updated;
+          applyPrefs(updated);
+          emit("prefs-changed");
+        } catch (e) { toast(e.message); }
+      };
+      const modeSel = uiSelect({
+        options: ["auto", "light", "dark"],
+        value: t.mode || "auto",
+        ariaLabel: "Theme mode",
+        onchange: ({ value }) => saveTheme({ mode: value }),
+      });
+      const glassSel = uiSelect({
+        options: [
+          { value: "subtle", label: "Subtle" },
+          { value: "normal", label: "Normal" },
+          { value: "frosted", label: "Frosted" },
+        ],
+        value: t.glass || "normal",
+        ariaLabel: "Glass translucency",
+        onchange: ({ value }) => saveTheme({ glass: value }),
+      });
+      const surfaceSel = uiSelect({
+        options: [
+          { value: "glass", label: "Neutral" },
+          { value: "tinted", label: "Accent-tinted" },
+        ],
+        value: t.surface === "tinted" ? "tinted" : "glass",
+        ariaLabel: "Surface tint",
+        onchange: ({ value }) => saveTheme({ surface: value }),
+      });
+      const backdropSel = uiSelect({
+        options: [
+          { value: "flat", label: "Flat" },
+          { value: "vignette", label: "Subtle vignette" },
+          { value: "dots", label: "Dot grid" },
+        ],
+        value: t.backdrop || "vignette",
+        ariaLabel: "Backdrop texture",
+        onchange: ({ value }) => saveTheme({ backdrop: value }),
+      });
+      const gapSel = uiSelect({
+        options: [
+          { value: "flush", label: "Flush (0px)" },
+          { value: "tight", label: "Tight (6px)" },
+          { value: "airy", label: "Airy (10px)" },
+        ],
+        value: t.panel_gap || "tight",
+        ariaLabel: "Panel gap",
+        onchange: ({ value }) => saveTheme({ panel_gap: value }),
+      });
+      const sideSel = uiSelect({
+        options: [
+          { value: "compact", label: "Compact" },
+          { value: "normal", label: "Normal" },
+          { value: "wide", label: "Wide" },
+        ],
+        value: t.sidebar_width || "normal",
+        ariaLabel: "Sidebar width",
+        onchange: ({ value }) => saveTheme({ sidebar_width: value }),
+      });
+      const chromeSel = uiSelect({
+        options: [
+          { value: "full", label: "Show" },
+          { value: "minimal", label: "Minimal" },
+        ],
+        value: t.chrome || "full",
+        ariaLabel: "Panel headers",
+        onchange: ({ value }) => saveTheme({ chrome: value }),
+      });
+      const fontSel = uiSelect({
+        options: ["system", "serif", "mono", "rounded"],
+        value: t.font || "system",
+        ariaLabel: "Font",
+        onchange: ({ value }) => saveTheme({ font: value }),
+      });
+      const densSel = uiSelect({
+        options: ["compact", "normal", "comfortable"],
+        value: t.density || "normal",
+        ariaLabel: "Density",
+        onchange: ({ value }) => saveTheme({ density: value }),
+      });
+      const fontSize = h("input", {
+        type: "number",
+        min: 11,
+        max: 22,
+        value: t.font_size || 14,
+        onchange: () => saveTheme({ font_size: Math.max(11, Math.min(22, Number(fontSize.value) || 14)) }),
+      });
+      const radiusInp = h("input", {
+        type: "number",
+        min: 0,
+        max: 16,
+        value: t.radius ?? 8,
+        onchange: () => saveTheme({ radius: Math.max(0, Math.min(16, Number(radiusInp.value) ?? 8)) }),
+      });
+      const hiddenSet = new Set((state.prefs && state.prefs.hidden) || []);
+      const barChecks = h("div", { class: "checks" },
+        ...[["sidebar", "Sidebar"], ["topbar", "Top bar"], ["statusbar", "Status bar"]].map(([part, lbl]) =>
+          h("label", { class: "check" },
+            h("input", {
+              type: "checkbox",
+              checked: !hiddenSet.has(part),
+              onchange: async (e) => {
+                if (e.target.checked) hiddenSet.delete(part);
+                else hiddenSet.add(part);
+                try {
+                  const updated = await api.put("/api/prefs", { hidden: [...hiddenSet] });
+                  state.prefs = updated;
+                  applyPrefs(updated);
+                  emit("prefs-changed");
+                } catch (err) { toast(err.message); }
+              },
+            }),
+            lbl)));
+      const swatches = h("div", { class: "theme-swatches" });
+      const accentHex = (v) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : (Object.fromEntries(ACCENTS)[v] || "#3b6fe0"));
+      const drawSwatches = () => {
+        const isCustom = /^#[0-9a-f]{6}$/i.test(curAccent);
+        const picker = h("input", {
+          type: "color",
+          class: `theme-color-picker${isCustom ? " active" : ""}`,
+          value: accentHex(curAccent),
+          title: "Custom accent color",
+          "aria-label": "Custom accent color",
+          oninput: (e) => {
+            document.documentElement.style.setProperty("--accent", e.target.value);
+          },
+          onchange: (e) => {
+            curAccent = e.target.value.toLowerCase();
+            drawSwatches();
+            saveTheme({ accent: curAccent });
+          },
+        });
+        swatches.replaceChildren(
+          ...ACCENTS.map(([name, hex]) =>
+            h("button", {
+              type: "button",
+              class: `theme-swatch${curAccent === name ? " active" : ""}`,
+              title: name,
+              "aria-label": `Accent ${name}`,
+              style: { "--sw": hex },
+              onclick: () => { curAccent = name; drawSwatches(); saveTheme({ accent: name }); },
+            })),
+          picker,
+        );
+      };
+      drawSwatches();
+
       const folders = h("textarea", { rows: 4 }, (settings.folders || ["~/Documents"]).join("\n"));
       const host = h("input", { value: settings.server.host });
       const port = h("input", { type: "number", value: settings.server.port });
       body.append(
+        h("h3", {}, "Appearance"),
+        h("div", { class: "grid2" },
+          field("Mode", modeSel),
+          field("Glass effect", glassSel),
+          field("Surface tint", surfaceSel),
+          field("Backdrop", backdropSel),
+          field("Panel gap", gapSel),
+          field("Panel headers", chromeSel),
+          field("Sidebar width", sideSel),
+          field("Font", fontSel),
+          field("Density", densSel),
+          field("Font size (px)", fontSize),
+          field("Corner radius (px)", radiusInp)),
+        field("Accent color", swatches),
+        field("Interface bars", barChecks),
         h("h3", {}, "Shared folders"),
         field("Folders Files, the terminal and the agent can reach outside projects (one per line)", folders),
         h("button", { onclick: () => save({ folders: folders.value.split("\n").map((s) => s.trim()).filter(Boolean) }) }, "Save folders"),
@@ -527,4 +702,74 @@ export function render(el, ctx) {
 
 export function current(ctx) {
   return `the ${ctx.state.section || "general"} settings`;
+}
+
+let activeModal = null;
+
+export function open(opts = {}) {
+  if (activeModal) {
+    if (opts.section) activeModal.setSection(opts.section);
+    return;
+  }
+  const closers = [];
+  const localState = { section: opts.section || "general" };
+  const modalBody = h("div", { class: "settings-modal-body" });
+  const closeBtn = h("button", {
+    type: "button",
+    class: "icon-btn",
+    title: "Close settings (Esc)",
+    "aria-label": "Close settings",
+    onclick: () => close(),
+  }, icon("x", 15));
+  const modal = h("div", { class: "settings-modal", role: "dialog", "aria-modal": "true", "aria-label": "Settings" },
+    h("div", { class: "settings-modal-head" },
+      h("strong", {}, "Settings"),
+      closeBtn),
+    modalBody);
+  const overlay = h("div", {
+    class: "bar-overlay settings-overlay",
+    onpointerdown: (e) => { if (e.target === overlay) close(); },
+  }, modal);
+
+  function close() {
+    if (!activeModal) return;
+    activeModal = null;
+    document.removeEventListener("keydown", onKey, true);
+    for (const off of closers) { try { off(); } catch { /* ignore */ } }
+    overlay.classList.add("closing");
+    setTimeout(() => overlay.remove(), 170);
+  }
+
+  function onKey(e) {
+    if (e.key !== "Escape") return;
+    if (document.querySelector(".ui-menu")) return;
+    const overlays = document.querySelectorAll(".bar-overlay");
+    if (overlays[overlays.length - 1] !== overlay) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  }
+
+  document.addEventListener("keydown", onKey, true);
+  document.body.append(overlay);
+
+  const ctx = {
+    state: localState,
+    params: opts,
+    on: (name, fn) => { const off = on(name, fn); closers.push(off); return off; },
+    onClose: (fn) => closers.push(fn),
+    setParams: () => {},
+  };
+  render(modalBody, ctx);
+  activeModal = {
+    close,
+    setSection: (sec) => {
+      localState.section = sec;
+      const btn = modalBody.querySelector(`.set-nav button`);
+      if (btn) {
+        modalBody.replaceChildren();
+        render(modalBody, ctx);
+      }
+    },
+  };
 }

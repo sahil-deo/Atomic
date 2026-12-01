@@ -2,7 +2,7 @@
 
 export function render(el, ctx) {
   const { h, md, icon } = ctx;
-  let repo = ctx.params.repo || ctx.state.repo || "";
+  let repo = ctx.params.repo !== undefined ? (ctx.params.repo || "") : (ctx.state.repo || "");
   let kind = ctx.params.kind || ctx.state.kind || "readme";
   let issueState = ctx.state.issueState || "open";
   let open = ctx.params.number || null;
@@ -56,7 +56,7 @@ export function render(el, ctx) {
 
   function syncRepoControls() {
     const seen = new Set();
-    const opts = [];
+    const opts = [{ value: "", label: "No repository" }];
     const pushOpt = (r, hint) => {
       const k = r.name.toLowerCase();
       if (seen.has(k)) return;
@@ -98,10 +98,14 @@ export function render(el, ctx) {
   }
 
   async function selectRepo(name, { resetKind = false } = {}) {
-    if (!name) return;
-    repo = name;
+    repo = name || "";
     open = null;
     item = null;
+    if (!repo) {
+      syncRepoControls();
+      await load();
+      return;
+    }
     if (resetKind || kind === "starred" || kind === "saved") kind = "readme";
     syncRepoControls();
     await load();
@@ -170,9 +174,6 @@ export function render(el, ctx) {
     starredList = starRes.status === "fulfilled" ? starRes.value : [];
     if (myRes.status === "rejected" && starRes.status === "rejected") {
       authErr = myRes.reason?.message || starRes.reason?.message || "";
-    }
-    if (!repo) {
-      repo = savedList[0]?.name || myList[0]?.name || starredList[0]?.name || "";
     }
     syncRepoControls();
     drawTabs();
@@ -438,10 +439,10 @@ export function render(el, ctx) {
     }
   }
 
-  async function load() {
+  async function load({ save = true } = {}) {
     drawTabs();
     syncRepoControls();
-    saveState();
+    if (save) saveState();
     if (kind === "readme") {
       await renderReadmeInto(bodyBox, repo);
     } else if (kind === "starred" || kind === "saved") {
@@ -457,11 +458,20 @@ export function render(el, ctx) {
       if (kind === "readme" && repo) return `README of ${repo}`;
       return repo ? `the repository ${repo}` : "";
     },
+    context: () => {
+      if (item) return { label: `${repo} #${item.number}`, detail: `repo=${repo}, kind=${kind}, number=${item.number}, title=${item.title}` };
+      if (repo) return { label: repo, detail: `repo=${repo}, tab=${kind}` };
+      return null;
+    },
     navigate: (p) => {
-      if (p.repo) repo = p.repo;
-      if (p.kind) kind = p.kind;
-      open = p.number || null;
-      load();
+      const nextRepo = p.repo !== undefined ? (p.repo || "") : repo;
+      const nextKind = p.kind || kind;
+      const nextOpen = p.number !== undefined ? (p.number || null) : open;
+      if (nextRepo === repo && nextKind === kind && nextOpen === open) return;
+      repo = nextRepo;
+      kind = nextKind;
+      open = nextOpen;
+      load({ save: false });
     },
   });
 

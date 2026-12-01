@@ -249,6 +249,7 @@ export function render(el, ctx) {
 
   ctx.expose({
     current: () => { const j = jobs.find((x) => x.id === selected); return j ? `the job "${j.name}"` : ""; },
+    context: () => { const j = jobs.find((x) => x.id === selected); return j ? { label: j.name, detail: `job_id=${j.id}, kind=${j.kind}, enabled=${j.enabled}` } : null; },
     navigate: (p) => p.job && show(p.job),
   });
   ctx.on("server:jobs", load);

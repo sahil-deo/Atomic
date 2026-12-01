@@ -56,6 +56,8 @@ const ICONS = {
   chevron_down: "M6 9l6 6 6-6",
   check: "M5 13l4 4L19 7",
   grip: "M9 6v.01M9 12v.01M9 18v.01M15 6v.01M15 12v.01M15 18v.01",
+  at: "M16 12a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm0 0v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.6 7.2",
+  activity: "M3 12h4l3-8 4 16 3-8h4",
   refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   save: "M5 4h11l3 3v13H5zM9 4v5h6V4M8 20v-6h8v6",
