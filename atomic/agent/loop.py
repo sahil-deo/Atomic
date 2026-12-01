@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -100,6 +101,12 @@ async def _call_model(run: Run, provider: Provider, messages: list[dict], tools:
     raise AssertionError("unreachable")
 
 
+_FOLLOWUP_RE = re.compile(
+    r"\b(summari[sz]\w*|summeri[sz]\w*|summary|digest|overview|tl;?dr|explain|analy[sz]\w*|what did|what does|how many|count|compare|reply|respond|forward)\b",
+    re.I,
+)
+
+
 def _key(name: str, args: dict) -> str:
     return name + json.dumps(args, sort_keys=True)
 
@@ -173,7 +180,7 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                 tmsg = {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo}
                 convo.append(tmsg)
                 turn.messages.append(tmsg)
-                single_render = res.render if (len(calls) == 1 and res.ok and run.model_calls == 1) else None
+                single_render = res.render if (len(calls) == 1 and res.ok and run.model_calls == 1 and not _FOLLOWUP_RE.search(user_text)) else None
             if single_render is not None:
                 # A plain lookup: the tool's own rendering is the answer.
                 turn.answer = single_render

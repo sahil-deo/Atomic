@@ -9,10 +9,11 @@ export function render(el, ctx) {
   const crumbs = h("div", { class: "files-crumbs" });
   const list = h("ul", { class: "app-list files-list" });
   const preview = h("div", { class: "files-preview" });
-  const search = h("input", { placeholder: "Search names", "aria-label": "Search files", style: { width: "180px" } });
+  const mainBox = h("div", { class: "files-main" }, list, preview);
+  const search = h("input", { placeholder: "Search names", "aria-label": "Search files", style: { flex: "1 1 120px", minWidth: "100px", maxWidth: "200px" } });
   el.append(h("div", { class: "files" },
     h("div", { class: "app-toolbar" }, h("button", { class: "icon-btn", title: "Up one folder", onclick: () => up() }, "↑"), crumbs, h("span", { class: "grow" }), search),
-    h("div", { class: "files-main" }, list, preview)));
+    mainBox));
 
   search.addEventListener("keydown", async (e) => {
     if (e.key !== "Enter") return;
@@ -36,36 +37,45 @@ export function render(el, ctx) {
   function open(path) {
     folder = path;
     selected = null;
+    mainBox.classList.remove("has-detail");
+    preview.replaceChildren();
     ctx.setParams({ folder });
     load();
   }
 
   async function show(path) {
     selected = path;
+    mainBox.classList.add("has-detail");
     ctx.setParams({ folder, file: path });
     draw();
     preview.replaceChildren(h("div", { class: "meta" }, "Loading…"));
     try {
       const r = await ctx.call("preview", { path });
-      preview.replaceChildren(h("div", { class: "files-preview-head" }, h("strong", {}, path.split(/[\\/]/).pop()),
+      preview.replaceChildren(h("div", { class: "files-preview-head" },
+        h("button", { type: "button", class: "pane-back-btn", onclick: () => { selected = null; mainBox.classList.remove("has-detail"); preview.replaceChildren(); draw(); } }, "← Files"),
+        h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, path.split(/[\\/]/).pop()),
         h("span", { class: "grow" }),
         h("button", { onclick: () => rename(path) }, "Rename"),
         h("button", { class: "danger", onclick: () => remove(path) }, "Trash")),
         h("pre", { class: "files-text" }, r.text));
     } catch (e) {
-      preview.replaceChildren(h("div", { class: "app-empty" }, e.message));
+      preview.replaceChildren(h("div", { class: "app-pad" },
+        h("button", { type: "button", class: "pane-back-btn", style: { marginBottom: "8px" }, onclick: () => { selected = null; mainBox.classList.remove("has-detail"); preview.replaceChildren(); draw(); } }, "← Files"),
+        h("div", { class: "app-empty" }, e.message)));
     }
   }
 
   async function rename(path) {
-    const name = prompt("New name", path.split(/[\\/]/).pop());
-    if (!name) return;
-    try { await ctx.call("move_file", { path, to: join(folder, name) }); load(); } catch (e) { ctx.toast(e.message); }
+    const cur = path.split(/[\\/]/).pop();
+    const name = await ctx.uiPrompt({ title: "Rename", value: cur, placeholder: "New name", confirmLabel: "Rename" });
+    if (!name || !name.trim() || name.trim() === cur) return;
+    try { await ctx.call("move_file", { path, to: join(folder, name.trim()) }); load(); } catch (e) { ctx.toast(e.message); }
   }
 
   async function remove(path) {
-    if (!confirm(`Move ${path} to the trash?`)) return;
-    try { await ctx.call("delete_file", { path }); selected = null; preview.replaceChildren(); load(); } catch (e) { ctx.toast(e.message); }
+    const name = path.split(/[\\/]/).pop();
+    if (!(await ctx.uiConfirm({ title: "Move to trash", message: `Move "${name}" to the trash?`, confirmLabel: "Move to trash", danger: true }))) return;
+    try { await ctx.call("delete_file", { path }); selected = null; mainBox.classList.remove("has-detail"); preview.replaceChildren(); load(); } catch (e) { ctx.toast(e.message); }
   }
 
   function draw() {

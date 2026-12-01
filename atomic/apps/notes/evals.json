@@ -1,0 +1,6 @@
+[
+  {"text": "create a note page called Groceries", "tool": "notes_create_page", "args": {"title": "Groceries"}},
+  {"text": "list my note pages", "tool": "notes_list_pages"},
+  {"text": "read my Groceries note", "tool": "notes_read_page", "args": {"page": "Groceries"}},
+  {"text": "delete the Groceries note", "tool": "notes_delete_page", "args": {"page": "Groceries"}}
+]

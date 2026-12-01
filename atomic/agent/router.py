@@ -7,7 +7,7 @@ import re
 from .tools import Group, ModelTool
 
 _WORD = re.compile(r"[a-z0-9]+")
-STOP = set("a an the to of in on at for and or is are be me my i you it this that with from by can could would please "
+STOP = set("a an as the to of in on at for and or is are be me my i you it this that with from by can could would please "
            "what whats do does how should will just some any all up out about into over your our we us".split())
 
 

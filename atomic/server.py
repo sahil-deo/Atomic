@@ -4,12 +4,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -29,7 +30,13 @@ from .db import DB
 from .events import Bus
 
 WEB = Path(__file__).parent / "web"
+_BOOT = str(int(time.time()))
 log = logging.getLogger("atomic")
+
+
+class _NoCacheStaticFiles(StaticFiles):
+    def file_response(self, full_path, stat_result, scope, status_code: int = 200) -> Response:
+        return FileResponse(full_path, status_code=status_code, stat_result=stat_result, headers={"Cache-Control": "no-store"})
 
 
 class Server:
@@ -170,7 +177,9 @@ def create_app(srv: Server | None = None) -> Starlette:
                 resp = await cb(req)
                 if resp is not None:
                     return resp
-        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+        html = (WEB / "index.html").read_text("utf-8")
+        html = html.replace("/static/css/app.css", f"/static/css/app.css?v={_BOOT}").replace("/static/js/main.js", f"/static/js/main.js?v={_BOOT}")
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     async def panel_js(req):
         app = srv.core.apps.get(req.path_params["app"])
@@ -296,8 +305,12 @@ def create_app(srv: Server | None = None) -> Starlette:
             label = f"Opened {names[app]}"
         elif op == "close":
             lay, label = L.close_panel(lay, a["panel"], names), "Closed a panel"
+        elif op == "close_group":
+            lay, label = L.close_group(lay, a["panel"], names), "Closed a panel"
         elif op == "move":
             lay, label = L.move_panel(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
+        elif op == "move_group":
+            lay, label = L.move_group(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
         elif op == "maximize":
             lay, label = L.maximize_panel(lay, a.get("panel"), names), "Maximised a panel"
         elif op == "params":
@@ -308,6 +321,8 @@ def create_app(srv: Server | None = None) -> Starlette:
         elif op == "tab":
             lay = _set_active_tab(lay, a["panel"])
             label = None
+        elif op == "float_pos":
+            lay, label = L.set_float_pos(lay, a["panel"], a["x"], a["y"], a.get("w"), a.get("h")), None
         else:
             return _json_error(400, f"Unknown layout operation {op!r}.")
         srv.ui.set_layout(lay, label, undoable=label is not None)
@@ -323,18 +338,26 @@ def create_app(srv: Server | None = None) -> Starlette:
                 v = srv.ui.find_saved(data["open"])
                 srv.ui.set_layout(v["layout"], f"Opened the {v['name']} layout")
                 return JSONResponse(v)
-            return JSONResponse(srv.ui.save_layout(data.get("name", ""), data.get("project"), data.get("conversation")))
+            return JSONResponse(srv.ui.save_layout(data.get("name", ""), data.get("project")))
         if req.method == "DELETE":
             data = await body(req)
             return JSONResponse(srv.ui.delete_layout(data.get("name", "")))
         return JSONResponse(list(srv.ui.saved().values()))
 
     async def prefs(req):
+        if req.method == "GET":
+            return JSONResponse(srv.ui.prefs)
         data = await body(req)
         cur = srv.ui.prefs
         if "theme" in data:
             cur["theme"].update(srv.ui.theme(data["theme"]))
-        for k in ("hidden", "keys", "pins"):
+        if "leader" in data:
+            cur["leader"] = (data["leader"] or "").strip() or None
+        if "prompts" in data:
+            cur["prompts"] = srv.ui.clean_prompts(data["prompts"])
+        if "app_accounts" in data:
+            cur["app_accounts"] = {**cur.get("app_accounts", {}), **srv.ui.clean_app_accounts(data["app_accounts"])}
+        for k in ("hidden", "keys", "leader_keys", "pins"):
             if k in data:
                 cur[k] = data[k]
         srv.ui.set_prefs(cur, "Changed the interface")
@@ -363,8 +386,11 @@ def create_app(srv: Server | None = None) -> Starlette:
                     srv.settings.set(data[k], k)
             srv.runs.providers.clear()
             srv.bus.publish("settings")
+        from .agent.providers.base import PROFILES
         d = dict(srv.settings.data)
         d["secrets"] = {"names": srv.core.secrets.names(), "note": srv.core.secrets.note}
+        d["profiles"] = PROFILES
+        d["prefs"] = srv.ui.prefs
         return JSONResponse(d)
 
     async def secrets(req):
@@ -457,7 +483,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         Route("/api/layout", layout_put, methods=["PUT"]),
         Route("/api/layout/op", layout_op, methods=["POST"]),
         Route("/api/layouts", layouts, methods=["GET", "POST", "DELETE"]),
-        Route("/api/prefs", prefs, methods=["PUT"]),
+        Route("/api/prefs", prefs, methods=["GET", "PUT"]),
         Route("/api/ui/commands", commands, methods=["POST"]),
         Route("/api/apps/{app}/call/{tool}", app_call, methods=["POST"]),
         Route("/api/settings", settings, methods=["GET", "PUT"]),
@@ -469,7 +495,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         Route("/api/models/health", model_health),
         Route("/api/accounts", accounts),
         *srv.routes_extra,
-        Mount("/static", StaticFiles(directory=WEB)),
+        Mount("/static", _NoCacheStaticFiles(directory=WEB)),
     ]
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -510,6 +536,8 @@ def _set_active_tab(lay: dict, pid: str) -> dict:
             for i, c in enumerate(n["children"]):
                 if c["id"] == pid:
                     n["active"] = i
+                    if lay.get("maximized") and any(x["id"] == lay["maximized"] for x in n["children"]):
+                        lay["maximized"] = pid
         if n["type"] != "panel":
             for c in n["children"]:
                 walk(c)

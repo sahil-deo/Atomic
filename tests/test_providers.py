@@ -91,3 +91,13 @@ async def test_a_refused_key_is_a_plain_message():
         assert "refused the API key" in str(e)
     else:
         raise AssertionError("expected a ProviderError")
+
+
+async def test_profile_overrides_flow_to_providers():
+    seen = []
+    body = _sse({"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]}, "[DONE]")
+    p = make_provider({"provider": "openai", "model": "m", "profile": "small",
+                       "overrides": {"temperature": 0.75, "reply_tokens": 512, "max_tools": 4}},
+                      http=_client(body, seen), secret="k")
+    await _collect(p)
+    assert seen[0]["temperature"] == 0.75 and seen[0]["max_tokens"] == 512 and p.profile["max_tools"] == 4

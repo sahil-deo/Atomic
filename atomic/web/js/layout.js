@@ -1,11 +1,49 @@
-// Renders the layout tree (splits, tab groups, panels, floating panels, a maximised panel) and lets the owner resize splits.
+// Renders the layout tree (splits, tab groups, panels, floating panels, a maximised panel) and lets the owner resize and drag panels.
 
 import { api } from "./api.js";
-import { h, clear } from "./dom.js";
+import * as commands from "./commands.js";
+import { h, clear, icon } from "./dom.js";
 import * as panels from "./panels.js";
 import { state, emit } from "./store.js";
 
 let root = null;
+let dragCleanup = null;
+const flipTimers = new WeakMap();
+
+function clearFlip(el) {
+  const tid = flipTimers.get(el);
+  if (tid) { clearTimeout(tid); flipTimers.delete(el); }
+  el.style.transition = "";
+  el.style.transform = "";
+  el.style.transformOrigin = "";
+  el.style.willChange = "";
+}
+
+function animateFlip(el, prev, next) {
+  const dx = prev.left - next.left;
+  const dy = prev.top - next.top;
+  const sx = next.width > 1 ? prev.width / next.width : 1;
+  const sy = next.height > 1 ? prev.height / next.height : 1;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  el.style.willChange = "transform";
+  el.style.transformOrigin = "top left";
+  el.style.transition = "none";
+  el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+  void el.getBoundingClientRect();
+  requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    el.style.transition = "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+    el.style.transform = "none";
+  });
+  const done = () => {
+    clearFlip(el);
+    el.removeEventListener("transitionend", onEnd);
+  };
+  const onEnd = (e) => { if (e.target === el && e.propertyName === "transform") done(); };
+  el.addEventListener("transitionend", onEnd);
+  flipTimers.set(el, setTimeout(done, 260));
+}
 
 export function mountLayout(el) {
   root = el;
@@ -54,18 +92,178 @@ function gutter(box, node, path, i) {
   return g;
 }
 
+function dockedTarget(x, y, dragId, floatZone, dragGroupSet = null) {
+  const isSelf = (id) => (dragGroupSet ? dragGroupSet.has(id) : id === dragId);
+  if (floatZone) {
+    const fr = floatZone.getBoundingClientRect();
+    if (x >= fr.left && x <= fr.right && y >= fr.top && y <= fr.bottom) {
+      return { where: "floating", rect: fr };
+    }
+  }
+  const els = document.elementsFromPoint(x, y);
+  for (const el of els) {
+    if (el.closest(".floating")) continue;
+    const tabBtn = el.closest(".tab[data-panel]");
+    if (tabBtn && !isSelf(tabBtn.dataset.panel)) {
+      const bar = tabBtn.closest(".tabs");
+      const r = (bar || tabBtn).getBoundingClientRect();
+      return { where: "tab", of: tabBtn.dataset.panel, rect: r };
+    }
+    const tabBar = el.closest(".tabbar");
+    if (tabBar) {
+      const active = tabBar.querySelector(".tab.active[data-panel]") || tabBar.querySelector(".tab[data-panel]");
+      if (active && !isSelf(active.dataset.panel)) {
+        return { where: "tab", of: active.dataset.panel, rect: tabBar.closest(".tabs").getBoundingClientRect() };
+      }
+    }
+    const panel = el.closest(".panel[data-panel]");
+    if (panel && !isSelf(panel.dataset.panel)) {
+      const r = panel.getBoundingClientRect();
+      const rx = (x - r.left) / Math.max(1, r.width);
+      const ry = (y - r.top) / Math.max(1, r.height);
+      if (rx > 0.25 && rx < 0.75 && ry > 0.25 && ry < 0.75) {
+        return { where: "tab", of: panel.dataset.panel, rect: r };
+      }
+      const dists = [
+        ["left", rx, { left: r.left, top: r.top, width: r.width * 0.5, height: r.height }],
+        ["right", 1 - rx, { left: r.left + r.width * 0.5, top: r.top, width: r.width * 0.5, height: r.height }],
+        ["top", ry, { left: r.left, top: r.top, width: r.width, height: r.height * 0.5 }],
+        ["bottom", 1 - ry, { left: r.left, top: r.top + r.height * 0.5, width: r.width, height: r.height * 0.5 }],
+      ];
+      dists.sort((a, b) => a[1] - b[1]);
+      return { where: dists[0][0], of: panel.dataset.panel, rect: dists[0][2] };
+    }
+  }
+  return null;
+}
+
+function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = null, tabCount = 0, onDropTabSwitchSkip = null } = {}) {
+  const isGroup = Array.isArray(groupIds) && groupIds.length > 1;
+  const dragGroupSet = isGroup ? new Set(groupIds) : null;
+  handle.onpointerdown = (e) => {
+    if (e.button !== 0 || (!isTab && e.target.closest("button, input, select, textarea, a"))) return;
+    const sx = e.clientX, sy = e.clientY;
+    let dragging = false;
+    let ghost = null, preview = null, floatZone = null, target = null;
+    const label = isGroup ? `panel (${tabCount} tabs)` : panels.appInfo(panelApp).name;
+
+    const cleanup = () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      ghost?.remove();
+      preview?.remove();
+      floatZone?.remove();
+      dragCleanup = null;
+    };
+
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+        dragging = true;
+        if (onDropTabSwitchSkip) onDropTabSwitchSkip();
+        ghost = h("div", { class: "drag-ghost" }, `Move ${label}`);
+        preview = h("div", { class: "drop-preview" });
+        const docked = leaves({ root: state.layout.root, floating: [] });
+        const canFloat = !isGroup && docked.length > 1;
+        if (canFloat) floatZone = h("div", { class: "drop-float" }, "Drop here to float");
+        document.body.append(ghost, preview);
+        if (floatZone) root.append(floatZone);
+        dragCleanup = cleanup;
+      }
+      ghost.style.left = `${ev.clientX + 12}px`;
+      ghost.style.top = `${ev.clientY + 12}px`;
+      target = dockedTarget(ev.clientX, ev.clientY, panelId, floatZone, dragGroupSet);
+      if (target) {
+        const rr = root.getBoundingClientRect();
+        preview.style.display = "block";
+        preview.style.left = `${target.rect.left - rr.left}px`;
+        preview.style.top = `${target.rect.top - rr.top}px`;
+        preview.style.width = `${target.rect.width}px`;
+        preview.style.height = `${target.rect.height}px`;
+        if (preview.parentNode !== root) root.append(preview);
+      } else {
+        preview.style.display = "none";
+      }
+      if (floatZone) floatZone.classList.toggle("active", target?.where === "floating");
+    };
+
+    const up = () => {
+      const drop = target;
+      const wasDragging = dragging;
+      cleanup();
+      if (!wasDragging || !drop) return;
+      const op = isGroup ? "move_group" : "move";
+      if (drop.where === "floating" && !isGroup) {
+        api.post("/api/layout/op", { op: "move", args: { panel: panelId, where: "floating" } }).catch((err) => emit("toast", { text: err.message }));
+      } else if (drop.of && !(isGroup ? dragGroupSet.has(drop.of) : drop.of === panelId)) {
+        if (isTab && drop.where === "tab") {
+          const sameTabs = handle.closest(".tabs")?.querySelector(`.tab[data-panel="${drop.of}"]`);
+          if (sameTabs) return;
+        }
+        api.post("/api/layout/op", { op, args: { panel: panelId, where: drop.where, of: drop.of } }).catch((err) => emit("toast", { text: err.message }));
+      }
+    };
+
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+  };
+}
+
 function tabsEl(node) {
-  const bar = h("div", { class: "tabbar" });
+  const bar = h("div", { class: "panel-head tabbar" },
+    h("span", { class: "panel-grip", title: `Drag entire panel (${node.children.length} tabs)` }, icon("grip", 13)));
   const body = h("div", { class: "tabs-body" });
+  const activeLeaf = node.children[node.active] || node.children[0];
+  const chatCount = leaves(state.layout).filter((p) => p.app === "chat").length;
   node.children.forEach((leaf, i) => {
     const info = panels.appInfo(leaf.app);
-    bar.append(h("button", { class: `tab${i === node.active ? " active" : ""}`,
-      onclick: () => api.post("/api/layout/op", { op: "tab", args: { panel: leaf.id } }) }, info.name));
+    let skipClick = false;
+    const closeTab = leaf.app === "chat" && chatCount <= 1 ? null : h("span", {
+      class: "tab-x",
+      role: "button",
+      title: `Close ${info.name} tab`,
+      onpointerdown: (e) => e.stopPropagation(),
+      onclick: (e) => {
+        e.stopPropagation();
+        commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message }));
+      },
+    }, icon("x", 11));
+    const btn = h("button", { class: `tab${i === node.active ? " active" : ""}`, "data-panel": leaf.id,
+      onclick: () => { if (skipClick) { skipClick = false; return; } api.post("/api/layout/op", { op: "tab", args: { panel: leaf.id } }).then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); } }); emit("panel-focus", leaf.id); } },
+      icon(info.icon, 14), info.name, closeTab);
+    attachDockDrag(btn, leaf.id, leaf.app, { isTab: true, onDropTabSwitchSkip: () => { skipClick = true; } });
+    bar.append(btn);
     const inst = panels.get(leaf);
     inst.el.classList.toggle("tab-hidden", i !== node.active);
     body.append(inst.el);
   });
+  if (activeLeaf) {
+    attachDockDrag(bar, activeLeaf.id, activeLeaf.app, { groupIds: node.children.map((c) => c.id), tabCount: node.children.length });
+    bar.append(
+      h("button", { class: "icon-btn tab-add split-tab-btn", title: "Open panel as a tab",
+        onclick: () => commands.run("panel.split_tab", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
+      h("span", { class: "grow" }),
+      h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)",
+        onclick: () => commands.run("panel.split_right", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
+      h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)",
+        onclick: () => commands.run("panel.split_down", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)),
+      h("button", { class: "icon-btn", title: "Maximise",
+        onclick: () => commands.run("panel.maximize", { panel: activeLeaf.id }) }, icon("max", 14)),
+      h("button", { class: "icon-btn panel-close-btn", title: "Close panel and all tabs",
+        onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("x", 14)));
+  }
   return h("div", { class: "tabs" }, bar, body);
+}
+
+function bindPanelDrag(inst, leaf) {
+  const head = inst.el.querySelector(".panel-head");
+  if (head) attachDockDrag(head, leaf.id, leaf.app);
+  if (leaf.app === "chat") {
+    const ch = inst.el.querySelector(".chat-header");
+    if (ch) attachDockDrag(ch, leaf.id, leaf.app);
+  }
 }
 
 function build(node, path) {
@@ -73,27 +271,79 @@ function build(node, path) {
   if (node.type === "tabs") return tabsEl(node);
   const inst = panels.get(node);
   inst.el.classList.remove("tab-hidden");
+  bindPanelDrag(inst, node);
   return inst.el;
 }
 
 function floating(f) {
   const inst = panels.get(f.panel);
   inst.el.classList.remove("tab-hidden");
-  const box = h("div", { class: "floating", style: { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` } }, inst.el);
+  const box = h("div", { class: "floating", "data-panel": f.panel.id, style: { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` } }, inst.el);
   const head = inst.el.querySelector(".panel-head");
-  head.onpointerdown = (e) => {
-    if (e.target.closest("button")) return;
-    const sx = e.clientX - box.offsetLeft, sy = e.clientY - box.offsetTop;
-    const move = (ev) => { box.style.left = `${ev.clientX - sx}px`; box.style.top = `${ev.clientY - sy}px`; };
-    const up = () => { document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", up);
-  };
+  if (head) {
+    head.onpointerdown = (e) => {
+      if (e.button !== 0 || e.target.closest("button, input, select, textarea, a")) return;
+      const sx = e.clientX - box.offsetLeft, sy = e.clientY - box.offsetTop;
+      const startX = e.clientX, startY = e.clientY;
+      let preview = h("div", { class: "drop-preview" });
+      let target = null;
+      const move = (ev) => {
+        const nx = Math.max(0, ev.clientX - sx);
+        const ny = Math.max(0, ev.clientY - sy);
+        box.style.left = `${nx}px`;
+        box.style.top = `${ny}px`;
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        const rr = root.getBoundingClientRect();
+        const atEdge = ev.clientX - rr.left < 24 || rr.right - ev.clientX < 24 || ev.clientY - rr.top < 24 || rr.bottom - ev.clientY < 24;
+        target = (ev.shiftKey || atEdge) ? dockedTarget(ev.clientX, ev.clientY, f.panel.id, null) : null;
+        if (target) {
+          preview.style.display = "block";
+          preview.style.left = `${target.rect.left - rr.left}px`;
+          preview.style.top = `${target.rect.top - rr.top}px`;
+          preview.style.width = `${target.rect.width}px`;
+          preview.style.height = `${target.rect.height}px`;
+          if (preview.parentNode !== root) root.append(preview);
+        } else {
+          preview.style.display = "none";
+        }
+      };
+      const up = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+        preview.remove();
+        if (target?.of) {
+          api.post("/api/layout/op", { op: "move", args: { panel: f.panel.id, where: target.where, of: target.of } }).catch((err) => emit("toast", { text: err.message }));
+        } else {
+          const x = parseInt(box.style.left, 10) || 0;
+          const y = parseInt(box.style.top, 10) || 0;
+          if (x !== f.x || y !== f.y) {
+            api.post("/api/layout/op", { op: "float_pos", args: { panel: f.panel.id, x, y } }).catch((err) => emit("toast", { text: err.message }));
+          }
+        }
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    };
+  }
   return box;
 }
 
 export function render(lay) {
   if (!root || !lay) return;
+  dragCleanup?.();
+  const wasOpen = new Set();
+  const prevRects = new Map();
+  for (const [id, inst] of panels.all()) {
+    wasOpen.add(id);
+    clearFlip(inst.el);
+    inst.el.classList.remove("panel-entering");
+    if (inst.el.isConnected && !inst.el.classList.contains("tab-hidden")) {
+      const r = inst.el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) prevRects.set(id, r);
+    }
+  }
   const keep = new Set();
   const walk = (n) => (n.type === "panel" ? keep.add(n.id) : n.children.forEach(walk));
   walk(lay.root);
@@ -102,19 +352,51 @@ export function render(lay) {
   // Detach live panel elements first so building the new tree only moves them.
   for (const inst of panels.all().values()) inst.el.remove();
   clear(root);
+  const finish = () => {
+    for (const [id, inst] of panels.all()) {
+      if (inst.el.classList.contains("tab-hidden")) continue;
+      if (!wasOpen.has(id)) {
+        inst.el.classList.add("panel-entering");
+        setTimeout(() => inst.el.classList.remove("panel-entering"), 240);
+      } else if (prevRects.has(id)) {
+        animateFlip(inst.el, prevRects.get(id), inst.el.getBoundingClientRect());
+      }
+    }
+    emit("layout-rendered");
+  };
   if (lay.maximized) {
+    const tabGroup = findTabGroup(lay.root, lay.maximized);
+    if (tabGroup) {
+      const activeTab = tabGroup.children[tabGroup.active] || tabGroup.children[0];
+      root.append(h("div", { class: "maximized" }, tabsEl(tabGroup)));
+      if (!tabGroup.children.some((c) => c.id === state.focus) && activeTab) state.focus = activeTab.id;
+      finish();
+      return;
+    }
     const leaf = findLeaf(lay, lay.maximized);
     if (leaf) {
       const inst = panels.get(leaf);
       inst.el.classList.remove("tab-hidden");
       root.append(h("div", { class: "maximized" }, inst.el));
+      state.focus = leaf.id;
+      finish();
       return;
     }
   }
   root.append(build(lay.root, []));
   for (const f of lay.floating) root.append(floating(f));
   if (!state.focus || !keep.has(state.focus)) state.focus = [...keep][0];
-  emit("layout-rendered");
+  finish();
+}
+
+export function findTabGroup(node, id) {
+  if (!node || node.type === "panel") return null;
+  if (node.type === "tabs") return node.children.some((c) => c.id === id) ? node : null;
+  for (const c of node.children) {
+    const hit = findTabGroup(c, id);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function findLeaf(lay, id) {

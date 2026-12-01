@@ -58,6 +58,16 @@ async def run_job_now(h, job: str) -> dict:
     return await h.call("schedule.job_run_now", job=job)
 
 
+async def update_job(h, job: str, name: str = "", does: str = "", when: str = "") -> dict:
+    when_s = (when or "").strip()
+    spec = None
+    if when_s:
+        current = next((x for x in await h.call("schedule.jobs") if x["id"] == job), None)
+        if not current or when_s != current.get("when"):
+            spec = parse_when(when_s, h.now())
+    return await h.call("schedule.job_update", job=job, name=name or None, does=does or None, schedule=spec)
+
+
 APP = App(
     id="scheduler",
     name="Scheduler",
@@ -66,7 +76,7 @@ APP = App(
     keywords=("scheduled job", "scheduled jobs", "job", "jobs", "every", "script", "every day", "every morning", "every weekday", "daily", "weekly", "cron", "automate",
               "recurring", "routine"),
     uses={"schedule.task": {}, "schedule.script": {}, "schedule.jobs": {}, "schedule.job_pause": {}, "schedule.job_delete": {},
-          "schedule.job_runs": {}, "schedule.job_run_now": {}},
+          "schedule.job_runs": {}, "schedule.job_run_now": {}, "schedule.job_update": {}},
     tools=[
         Tool("schedule_task", "Schedule a prompt for the agent to do on a schedule, like summarising mail every morning.", schedule_task,
              {"prompt": {"type": "string", "description": "what the agent should do each time"}, "when": WHEN, "name": {"type": "string"}},
@@ -79,5 +89,7 @@ APP = App(
         Tool("delete_job", "Delete a scheduled job.", delete_job, {"job": {"type": "string", "description": "words from the job's name"}}, ("job",)),
         Tool("job_runs", "A job's past runs.", job_runs, {"job": {"type": "string"}}, ("job",), model=False),
         Tool("run_job_now", "Run a job now.", run_job_now, {"job": {"type": "string"}}, ("job",), model=False),
+        Tool("update_job", "Update a scheduled job.", update_job,
+             {"job": {"type": "string"}, "name": {"type": "string"}, "does": {"type": "string"}, "when": WHEN}, ("job",), model=False),
     ],
 )

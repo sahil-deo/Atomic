@@ -1,6 +1,9 @@
 [
   {"text": "open the reminders panel", "tool": "ui_open_panel", "args": {"panel": "reminders"}},
   {"text": "put reminders on the left of the chat", "tool": "ui_open_panel", "args": {"panel": "reminders", "where": "left"}},
+  {"text": "focus gmail", "tool": "ui_focus_panel", "args": {"panel": "gmail"}},
+  {"text": "switch to the calendar tab", "tool": "ui_focus_panel", "args": {"panel": "calendar"}},
+  {"text": "move calendar into a tab with files", "tool": "ui_move_panel", "args": {"panel": "calendar", "where": "tab", "of": "files"}},
   {"text": "switch to dark mode", "tool": "ui_theme", "args": {"mode": "dark"}},
   {"text": "make the accent colour green", "tool": "ui_theme", "args": {"accent": "green"}},
   {"text": "make the text bigger, size 16", "tool": "ui_theme", "args": {"font_size": 16}},
@@ -8,6 +11,8 @@
   {"text": "save this layout as Morning", "tool": "ui_save_layout", "args": {"name": "Morning"}},
   {"text": "open my Morning layout", "tool": "ui_open_layout", "args": {"name": "Morning"}},
   {"text": "close the settings panel", "tool": "ui_close_panel", "args": {"panel": "settings"}},
+  {"text": "close all other panels except calendar", "tool": "ui_close_other_panels", "args": {"keep": "calendar"}},
   {"text": "maximise the chat", "tool": "ui_maximize_panel", "args": {"panel": "chat"}},
+  {"text": "unmaximize and restore layout", "tool": "ui_maximize_panel", "args": {"restore": true}},
   {"text": "remember that my sister's name is Priya", "tool": "memory_remember", "args": {"fact": "Priya"}}
 ]

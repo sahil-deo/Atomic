@@ -18,8 +18,10 @@ class FakeGoogle:
     def __init__(self):
         self.requests: list[tuple[str, str, dict | None]] = []
         self.events = [
-            {"id": "e1", "summary": "Stand-up", "start": {"dateTime": "2026-12-01T09:30:00+01:00"}, "end": {"dateTime": "2026-12-01T10:00:00+01:00"}},
+            {"id": "e1", "summary": "Stand-up", "start": {"dateTime": "2026-12-01T09:30:00+01:00"}, "end": {"dateTime": "2026-12-01T10:00:00+01:00"},
+             "recurringEventId": "series_1"},
             {"id": "e2", "summary": "Lunch with Sam", "start": {"dateTime": "2026-12-01T12:30:00+01:00"}, "end": {"dateTime": "2026-12-01T13:30:00+01:00"}},
+            {"id": "e3", "summary": "Company Holiday", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-03"}},
         ]
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
@@ -30,21 +32,46 @@ class FakeGoogle:
             return httpx.Response(200, json={"access_token": "AT", "expires_in": 3600})
         if "gmail" in url:
             if req.method == "GET" and url.split("?")[0].endswith("/messages"):
-                return httpx.Response(200, json={"messages": [{"id": "m1"}]})
+                return httpx.Response(200, json={"messages": [{"id": "m1"}, {"id": "m2"}]})
+            if req.method == "GET" and "/messages/m1/attachments/att1" in url:
+                return httpx.Response(200, json={"size": 11, "data": B64("PDF-CONTENT")})
+            if req.method == "GET" and "/messages/m2" in url:
+                return httpx.Response(200, json={
+                    "id": "m2", "threadId": "t2", "snippet": "Second", "labelIds": ["INBOX"],
+                    "payload": {"mimeType": "text/plain", "body": {"data": B64("Second body")},
+                                "headers": [{"name": "From", "value": "Alex <alex@example.com>"}, {"name": "Subject", "value": "Second"},
+                                            {"name": "Date", "value": "Tue, 1 Dec 2026 09:00"}]},
+                })
             if req.method == "GET" and "/messages/m1" in url:
-                return httpx.Response(200, json={"id": "m1", "threadId": "t1", "snippet": "Are we still on?", "labelIds": ["INBOX", "UNREAD"],
-                                                 "payload": {"mimeType": "text/plain", "body": {"data": B64("Are we still on for Friday?")},
-                                                             "headers": [{"name": "From", "value": "Sam <sam@example.com>"}, {"name": "Subject", "value": "Friday"},
-                                                                         {"name": "Date", "value": "Tue, 1 Dec 2026 08:00"}, {"name": "Message-ID", "value": "<abc@x>"}]}})
+                return httpx.Response(200, json={
+                    "id": "m1", "threadId": "t1", "snippet": "Are we still on?", "labelIds": ["INBOX", "UNREAD"],
+                    "payload": {
+                        "mimeType": "multipart/mixed",
+                        "headers": [{"name": "From", "value": "Sam <sam@example.com>"}, {"name": "Subject", "value": "Friday"},
+                                    {"name": "Date", "value": "Tue, 1 Dec 2026 08:00"}, {"name": "Message-ID", "value": "<abc@x>"}],
+                        "parts": [
+                            {"mimeType": "text/plain", "body": {"data": B64("Are we still on for Friday?")}},
+                            {"mimeType": "text/html", "body": {"data": B64("<p>Are we still on for <b>Friday</b>?</p>")}},
+                            {"mimeType": "application/pdf", "filename": "agenda.pdf", "body": {"attachmentId": "att1", "size": 11}},
+                        ],
+                    },
+                })
             if url.endswith("/messages/send"):
                 return httpx.Response(200, json={"id": "sent1", "threadId": "t1"})
             if "/modify" in url:
                 return httpx.Response(200, json={"id": "m1"})
         if "calendar" in url:
+            path = url.split("?")[0]
             if req.method == "GET":
+                if not path.endswith("/events"):
+                    eid = path.rsplit("/", 1)[-1]
+                    ev = next((x for x in self.events if x["id"] == eid), {"id": eid, "summary": "Series", "start": {"dateTime": "2026-12-01T09:30:00+01:00"}, "end": {"dateTime": "2026-12-01T10:00:00+01:00"}, "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO"]})
+                    return httpx.Response(200, json=ev)
                 return httpx.Response(200, json={"items": self.events})
             if req.method == "POST":
                 return httpx.Response(200, json={"id": "new", **body})
+            if req.method == "PATCH":
+                return httpx.Response(200, json={"id": path.rsplit("/", 1)[-1], **body})
             if req.method == "DELETE":
                 return httpx.Response(204)
         return httpx.Response(404, json={"error": {"message": "not stubbed"}})
@@ -62,9 +89,15 @@ def google(srv):
 
 
 async def test_search_and_read_mail_mark_the_run_untrusted(srv, google):
+    from atomic.apps.gmail.app import render_search
     run = make_run(srv)
     found, _ = await srv.core.call_app_tool("gmail", "search_mail", {"query": "from:sam"}, run=run)
     assert found[0]["subject"] == "Friday" and found[0]["unread"]
+    assert render_search([], {}) is None
+    await srv.core.call_app_tool("gmail", "search_mail", {"when": "today", "unread": True}, run=run)
+    await srv.core.call_app_tool("gmail", "search_mail", {"sender": "sam", "query": "invoice"}, run=run)
+    queries = [dict(httpx.URL(u).params).get("q") for m, u, _ in google.requests if m == "GET" and u.split("?")[0].endswith("/messages")]
+    assert queries == ["from:sam", "in:inbox newer_than:1d is:unread", "invoice from:sam"]
     msg, _ = await srv.core.call_app_tool("gmail", "read_mail", {"id": "m1"}, run=run)
     assert msg["body"] == "Are we still on for Friday?"
     assert run.untrusted and run.untrusted[0]["source"] == "google.gmail.read"
@@ -101,7 +134,8 @@ async def test_a_missing_permission_says_how_to_grant_it(srv, google):
 async def test_calendar_lists_finds_free_time_and_creates_with_a_card(srv, google):
     from atomic.apps.gcal.app import render_events
     r, _ = await srv.core.call_app_tool("gcal", "list_events", {"day": "today"}, run=make_run(srv))
-    assert [e["title"] for e in r["events"]] == ["Stand-up", "Lunch with Sam"]
+    assert [e["title"] for e in r["events"]] == ["Stand-up", "Lunch with Sam", "Company Holiday"]
+    assert r["events"][0]["recurring"] is True and r["events"][0]["series_id"] == "series_1"
     assert "**today 09:30–10:00** Stand-up" in render_events(r, {})
     free, _ = await srv.core.call_app_tool("gcal", "find_free_time", {"day": "today", "minutes": 60}, run=make_run(srv))
     assert free["free"] == ["today 10:30–12:30", "today 13:30–18:00"]   # from now (10:30) to 18:00, around lunch
@@ -123,3 +157,158 @@ def test_the_sign_in_link_uses_pkce_and_a_loopback_redirect(srv):
     srv.settings.set("cid", "google", "client_id")
     url = srv.google.start("http://127.0.0.1:5080/", [SCOPES["google.gmail.read"]])
     assert "code_challenge_method=S256" in url and "redirect_uri=http%3A%2F%2F127.0.0.1%3A5080%2F" in url and "access_type=offline" in url
+
+
+async def test_calendar_recurring_events_and_all_day_moves(srv, google):
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "create_event", {"title": "Sync", "when": "every Monday at 9", "minutes": 30}, run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["detail"]["fields"]["Repeats"] == "RRULE:FREQ=WEEKLY;BYDAY=MO"
+    ev, _ = await task
+    assert ev["recurring"] is True and ev["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+
+    # Create an all-day event and move it to a specific time.
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "create_event", {"title": "Offsite", "when": "2026-12-10", "all_day": True}, run=make_run(srv)))
+    await approve_next(srv, True)
+    all_day_ev, _ = await task
+    assert "(all day)" in all_day_ev["when"]
+
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "move_event", {"event": "Holiday", "when": "tomorrow 2pm", "minutes": 90}, run=make_run(srv)))
+    await approve_next(srv, True)
+    moved, _ = await task
+    assert "14:00–15:30" in moved["when"]
+    patch = next(b for m, u, b in google.requests if m == "PATCH" and "/e3" in u)
+    assert patch["start"]["date"] is None and patch["start"]["dateTime"] == "2026-12-02T14:00:00+01:00"
+
+    # Moving a recurring event series updates its recurringEventId; deleting series targets recurringEventId.
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "move_event", {"event": "Stand-up", "when": "tomorrow 10am", "all_repeats": True}, run=make_run(srv)))
+    await approve_next(srv, True)
+    await task
+    assert any(m == "PATCH" and u.endswith("/series_1?sendUpdates=none") for m, u, _ in google.requests)
+
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "delete_event", {"event": "Stand-up", "all_repeats": True}, run=make_run(srv)))
+    await approve_next(srv, True)
+    res, _ = await task
+    assert res == {"deleted": "Stand-up", "series": True}
+    assert any(m == "DELETE" and u.endswith("/series_1") for m, u, _ in google.requests)
+
+
+async def test_gmail_attachments_and_html_compose(srv, google, tmp_path):
+    run = make_run(srv)
+    msg, _ = await srv.core.call_app_tool("gmail", "read_mail", {"id": "m1"}, run=run)
+    assert msg["has_html"] is True and msg["attachments"][0]["filename"] == "agenda.pdf"
+
+    # Save attachment to shared folder (asks for card because read_mail marked the run untrusted).
+    save_task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gmail", "save_attachment", {"message_id": "m1", "attachment": "agenda.pdf"}, run=run))
+    card = await approve_next(srv, True)
+    assert card["untrusted"]
+    saved, _ = await save_task
+    assert (tmp_path / "shared" / "agenda.pdf").read_bytes() == b"PDF-CONTENT"
+    assert saved["filename"] == "agenda.pdf"
+
+    # Send HTML email with a file attachment from shared folder.
+    (tmp_path / "shared" / "note.txt").write_text("hello attachment")
+    send_task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gmail", "send_mail",
+        {"to": "sam@example.com", "subject": "With HTML", "html": "<p>Hello <b>Sam</b></p>", "attachments": ["note.txt"]},
+        run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["detail"]["fields"]["Format"] == "HTML" and card["detail"]["fields"]["Attachments"] == "note.txt"
+    r, _ = await send_task
+    assert r["sent"]
+    sent = next(b for _, u, b in google.requests if u.endswith("/messages/send"))
+    raw = base64.urlsafe_b64decode(sent["raw"] + "==").decode()
+    assert "text/html" in raw and "<b>Sam</b>" in raw and 'filename="note.txt"' in raw
+
+
+def test_new_calendar_and_gmail_tools_route_cleanly(srv):
+    from atomic.agent.router import route
+    groups = srv.groups(None, True)
+    assert "gmail_save_attachment" in [t.name for t in route("save the pdf attachment from this email", groups, on_screen=["gmail"])]
+    assert "gcal_create_event" in [t.name for t in route("put a repeating meeting on my calendar every monday at 9am", groups)]
+    assert "gcal_move_event" in [t.name for t in route("move the company holiday event to tomorrow 2pm", groups)]
+
+
+async def test_gmail_list_fetches_metadata_concurrently_with_single_token_refresh(srv, google):
+    res, _ = await srv.core.call_app_tool("gmail", "inbox", {"query": "in:inbox"}, origin="owner")
+    assert [m["id"] for m in res["messages"]] == ["m1", "m2"]
+    token_posts = [u for m, u, _ in google.requests if m == "POST" and "oauth2.googleapis.com/token" in u]
+    assert len(token_posts) == 1
+
+
+async def test_calendar_panel_week_save_get_update_and_delete(srv, google):
+    w, _ = await srv.core.call_app_tool("gcal", "week", {"start": "2026-12-01", "days": 30}, origin="owner")
+    assert w["events"][0]["all_day"] is False and w["events"][2]["all_day"] is True
+
+    created, _ = await srv.core.call_app_tool(
+        "gcal", "save_event",
+        {"title": "Sprint Planning", "start": "2026-12-03T10:00", "end": "2026-12-03T11:30",
+         "where": "Room 4", "description": "Plan Q1", "guests": ["a@example.com"], "repeat": "weekly"},
+        origin="owner",
+    )
+    assert created["title"] == "Sprint Planning" and created["where"] == "Room 4" and created["description"] == "Plan Q1"
+    assert created["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=TH"]
+
+    got, _ = await srv.core.call_app_tool("gcal", "get_event", {"id": "series_1"}, origin="owner")
+    assert got["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+
+    updated, _ = await srv.core.call_app_tool(
+        "gcal", "update_event",
+        {"id": "e1", "title": "Updated Stand-up", "start": "2026-12-01T10:00", "end": "2026-12-01T10:30",
+         "where": "Zoom", "description": "Daily sync"},
+        origin="owner",
+    )
+    assert updated["title"] == "Updated Stand-up" and updated["where"] == "Zoom" and updated["description"] == "Daily sync"
+
+    deleted, _ = await srv.core.call_app_tool("gcal", "delete_panel_event", {"id": "e1", "title": "Updated Stand-up"}, origin="owner")
+    assert deleted == {"deleted": "e1"}
+
+
+async def test_combined_gmail_inbox_and_combined_calendar_week_across_accounts(srv):
+    scopes = [SCOPES["google.gmail.read"], SCOPES["google.calendar.read"]]
+    srv.core.secrets.set("google:me@example.com", "r-me")
+    srv.core.secrets.set("google:work@example.com", "r-work")
+    srv.db.kv_set("google_accounts", [{"email": "me@example.com", "scopes": scopes}, {"email": "work@example.com", "scopes": scopes}])
+
+    tokens = {"r-me": "TOK_ME", "r-work": "TOK_WORK"}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        if u.startswith("https://oauth2.googleapis.com/token"):
+            rt = dict(urllib.parse.parse_qsl(req.content.decode()))["refresh_token"]
+            return httpx.Response(200, json={"access_token": tokens[rt], "expires_in": 3600})
+        auth = req.headers.get("authorization", "")
+        who = "me@example.com" if auth == "Bearer TOK_ME" else "work@example.com"
+        if "gmail" in u:
+            if req.method == "GET" and u.split("?")[0].endswith("/messages"):
+                pt = dict(httpx.URL(u).params).get("pageToken")
+                if who == "me@example.com":
+                    return httpx.Response(200, json={"messages": [{"id": "me1"}] if not pt else [], "nextPageToken": None if pt else "p-me-2"})
+                return httpx.Response(200, json={"messages": [{"id": "wk1"}], "nextPageToken": None})
+            if "/messages/me1" in u:
+                return httpx.Response(200, json={"id": "me1", "threadId": "tme1", "internalDate": "1796100000000", "labelIds": ["INBOX"],
+                                                 "payload": {"headers": [{"name": "From", "value": "Mom <mom@example.com>"}, {"name": "Subject", "value": "Dinner"}, {"name": "Date", "value": "Tue, 1 Dec 2026 07:00"}]}})
+            if "/messages/wk1" in u:
+                return httpx.Response(200, json={"id": "wk1", "threadId": "twk1", "internalDate": "1796110000000", "labelIds": ["INBOX", "UNREAD"],
+                                                 "payload": {"headers": [{"name": "From", "value": "Boss <boss@work.com>"}, {"name": "Subject", "value": "Q4 Review"}, {"name": "Date", "value": "Tue, 1 Dec 2026 09:46"}]}})
+        if "calendar" in u:
+            if who == "me@example.com":
+                return httpx.Response(200, json={"items": [{"id": "cme1", "summary": "Gym", "start": {"dateTime": "2026-12-01T18:00:00+01:00"}, "end": {"dateTime": "2026-12-01T19:00:00+01:00"}}]})
+            return httpx.Response(200, json={"items": [{"id": "cwk1", "summary": "Team Sync", "start": {"dateTime": "2026-12-01T09:00:00+01:00"}, "end": {"dateTime": "2026-12-01T09:30:00+01:00"}}]})
+        return httpx.Response(404)
+
+    import urllib.parse
+    srv.google.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    srv.settings.set("cid", "google", "client_id")
+
+    comb_mail, _ = await srv.core.call_app_tool("gmail", "inbox", {"query": "in:inbox", "accounts": ["me@example.com", "work@example.com"]}, origin="owner")
+    assert [(m["id"], m["account"]) for m in comb_mail["messages"]] == [("wk1", "work@example.com"), ("me1", "me@example.com")]
+    assert comb_mail["next_page"] == {"me@example.com": "p-me-2"}
+
+    comb_cal, _ = await srv.core.call_app_tool("gcal", "week", {"start": "2026-12-01", "days": 7, "accounts": ["me@example.com", "work@example.com"]}, origin="owner")
+    assert [(e["title"], e["account"]) for e in comb_cal["events"]] == [("Team Sync", "work@example.com"), ("Gym", "me@example.com")]

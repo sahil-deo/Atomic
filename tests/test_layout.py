@@ -99,6 +99,27 @@ async def test_saved_layouts_record_what_panels_show(srv):
     assert L.find(saved["layout"], "settings")["params"] == {"section": "models"}
 
 
+async def test_saved_layouts_do_not_keep_calendar_day(srv):
+    lay, _ = L.open_panel(
+        srv.ui.layout,
+        "gcal",
+        "right",
+        params={"mode": "week", "account": "a@b.com", "day": "2026-01-15"},
+        names=srv.ui.names(),
+    )
+    srv.ui.set_layout(lay)
+    saved = srv.ui.save_layout("Work", conversation="conv-123")
+    assert "conversation" not in saved
+    assert L.find(saved["layout"], "gcal")["params"] == {"mode": "week", "account": "a@b.com"}
+
+    # Even a previously saved layout with an older `day` strips it when opened.
+    raw = srv.ui.saved()
+    L.find(raw["Work"]["layout"], "gcal")["params"]["day"] = "2025-11-01"
+    srv.core.db.kv_set("layouts", raw)
+    opened = srv.ui.find_saved("work")
+    assert L.find(opened["layout"], "gcal")["params"] == {"mode": "week", "account": "a@b.com"}
+
+
 async def test_theme_values_come_from_fixed_lists(srv):
     from atomic.agent.core_tools import ui_group
     from conftest import make_run
@@ -107,3 +128,167 @@ async def test_theme_values_come_from_fixed_lists(srv):
     assert ok.ok and srv.ui.prefs["theme"]["accent"] == "teal"
     bad = await tools["ui_theme"].invoke(make_run(srv), {"accent": "#ff0000"})
     assert not bad.ok and "not allowed" in bad.content
+
+
+async def test_last_docked_panel_cannot_float_and_prefs_support_leader_keys(srv):
+    from atomic.agent.core_tools import ui_group
+    from conftest import make_run
+    lay = L.default_layout()
+    with pytest.raises(ToolError, match="stay docked"):
+        L.move_panel(lay, "chat", "floating", names=NAMES)
+
+    lay, leaf = L.open_panel(lay, "files", "floating", names=NAMES)
+    lay = L.set_float_pos(lay, leaf["id"], 145, 220)
+    assert lay["floating"][0]["x"] == 145 and lay["floating"][0]["y"] == 220
+
+    srv.commands = {"panel.close", "chat.new"}
+    tools = {t.name: t for t in ui_group(srv).tools}
+    res = await tools["ui_keys"].invoke(make_run(srv), {"key": "leader g c", "command": "panel.close"})
+    assert res.ok and srv.ui.prefs["leader_keys"]["g c"] == "panel.close"
+    await srv.core.undo.undo(res.undo)
+    assert srv.ui.prefs["leader_keys"] == {}
+
+
+def test_open_panel_clears_maximized_state():
+    lay = L.maximize_panel(L.default_layout(), "chat", NAMES)
+    assert lay["maximized"] is not None
+    lay, _ = L.open_panel(lay, "settings", "right", names=NAMES)
+    assert lay["maximized"] is None and apps_in(lay) == ["chat", "settings"]
+
+
+def test_close_group_closes_all_tabs_while_protecting_sole_chat():
+    lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
+    lay, _ = L.open_panel(lay, "reminders", "tab", "files", names=NAMES)
+    lay, _ = L.open_panel(lay, "settings", "tab", "files", names=NAMES)
+    assert apps_in(lay) == ["chat", "files", "reminders", "settings"]
+    # Closing one tab keeps the rest.
+    one = L.close_panel(lay, "reminders", NAMES)
+    assert apps_in(one) == ["chat", "files", "settings"]
+    # Closing the panel group closes all tabs on it.
+    closed = L.close_group(lay, "files", NAMES)
+    assert apps_in(closed) == ["chat"]
+    # A tab group holding the only chat cannot be closed whole.
+    with_chat, _ = L.open_panel(L.default_layout(), "files", "tab", "chat", names=NAMES)
+    with pytest.raises(ToolError, match="chat cannot be closed"):
+        L.close_group(with_chat, "files", NAMES)
+
+
+def test_maximizing_and_closing_tabs_keeps_tab_group_consistent():
+    lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
+    lay, _ = L.open_panel(lay, "reminders", "tab", "files", names=NAMES)
+    lay, _ = L.open_panel(lay, "settings", "tab", "files", names=NAMES)
+    # Settings is active (index 2); maximizing files should also focus files (index 0).
+    lay = L.maximize_panel(lay, "files", NAMES)
+    tabs = next(c for c in lay["root"]["children"] if c["type"] == "tabs")
+    assert lay["maximized"] == L.find(lay, "files")["id"]
+    assert tabs["active"] == 0
+    # Closing the active maximized tab keeps the group maximized onto the remaining tab.
+    lay = L.close_panel(lay, "files", NAMES)
+    assert lay["maximized"] == L.find(lay, "reminders")["id"]
+    # Closing the entire tab group clears maximized.
+    lay = L.close_group(lay, "reminders", NAMES)
+    assert lay["maximized"] is None
+
+
+async def test_saved_prompts_persist_via_prefs(srv):
+    import httpx
+    from atomic.server import create_app
+
+    app = create_app(srv)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:5080") as client:
+        r = await client.put("/api/prefs", json={"prompts": [
+            {"title": "Today's mail", "text": "Check mails received today and summarize."},
+            {"title": "", "text": "Review open PRs and CI failures in my repo"},
+            {"title": "Empty", "text": "   "},
+        ]})
+        assert r.status_code == 200
+        prompts = r.json()["prompts"]
+        assert len(prompts) == 2
+        assert prompts[0]["title"] == "Today's mail" and prompts[0]["id"]
+        assert prompts[1]["title"].startswith("Review open PRs")
+        # Reloading state returns persisted prompts.
+        state = (await client.get("/api/state")).json()
+        assert [p["title"] for p in state["prefs"]["prompts"]] == [p["title"] for p in prompts]
+        # Deleting removes it.
+        r2 = await client.put("/api/prefs", json={"prompts": [prompts[1]]})
+        assert len(r2.json()["prompts"]) == 1 and r2.json()["prompts"][0]["id"] == prompts[1]["id"]
+        # Per-app combined Google account toggles persist via GET/PUT /api/prefs and merge cleanly.
+        r3 = await client.put("/api/prefs", json={"app_accounts": {"gmail": ["me@example.com", "work@example.com", "me@example.com"]}})
+        assert r3.status_code == 200 and r3.json()["app_accounts"]["gmail"] == ["me@example.com", "work@example.com"]
+        r4 = await client.put("/api/prefs", json={"app_accounts": {"gcal": ["work@example.com"]}})
+        assert r4.json()["app_accounts"] == {"gmail": ["me@example.com", "work@example.com"], "gcal": ["work@example.com"]}
+        assert (await client.get("/api/prefs")).json()["app_accounts"] == r4.json()["app_accounts"]
+
+
+async def test_agent_full_ui_control_focus_tabs_maximize_and_close_others(srv):
+    import json
+    from atomic.agent.core_tools import ui_group
+    from conftest import make_run
+
+    tools = {t.name: t for t in ui_group(srv).tools}
+    q = srv.bus.subscribe()
+    try:
+        # Aliases like "email" / "Google Calendar" work for open & layout ops.
+        assert srv.ui.check_app("email") == "gmail"
+        assert srv.ui.check_app("Google Calendar") == "gcal"
+
+        # Open reminders next to chat, then add files and settings as tabs inside reminders.
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "reminders", "where": "right"})
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "files", "where": "tab", "of": "reminders"})
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "settings", "where": "tab", "of": "reminders"})
+        # Settings is active tab (index 2); focusing "reminders" activates tab 0 and publishes focus.
+        res = await tools["ui_focus_panel"].invoke(make_run(srv), {"panel": "reminders"})
+        tabs = next(c for c in srv.ui.layout["root"]["children"] if c["type"] == "tabs")
+        evs = []
+        while not q.empty():
+            evs.append(json.loads(q.get_nowait()))
+        focus_events = [e["panel"] for e in evs if e["kind"] == "focus"]
+        assert res.ok and tabs["active"] == 0 and focus_events[-1] == L.find(srv.ui.layout, "reminders")["id"]
+
+        # Even if a model calls ui_open_panel(where="tab") without "of" on an already-open tab, it switches tabs in place!
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "files", "where": "tab"})
+        tabs = next(c for c in srv.ui.layout["root"]["children"] if c["type"] == "tabs")
+        assert tabs["active"] == 1 and apps_in(srv.ui.layout) == ["chat", "reminders", "files", "settings"]
+
+        # Maximizing an app that isn't open yet ("gmail" via "email") opens & maximizes it.
+        res = await tools["ui_maximize_panel"].invoke(make_run(srv), {"panel": "email"})
+        assert res.ok and srv.ui.layout["maximized"] == L.find(srv.ui.layout, "gmail")["id"]
+
+        # Focusing a panel behind another maximized panel unmaximizes to reveal it and activates its tab.
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "reminders"})
+        assert srv.ui.layout["maximized"] is None
+        tabs = next(c for c in srv.ui.layout["root"]["children"] if c["type"] == "tabs")
+        assert tabs["active"] == 0
+
+        # Save & delete layout tool works.
+        await tools["ui_save_layout"].invoke(make_run(srv), {"name": "Work"})
+        assert srv.ui.find_saved("Work")
+        del_res = await tools["ui_delete_layout"].invoke(make_run(srv), {"name": "Work"})
+        assert del_res.ok and "Work" not in srv.ui.saved()
+
+        # Closing all other panels except files keeps only Chat and Files.
+        res = await tools["ui_close_other_panels"].invoke(make_run(srv), {"keep": "files"})
+        assert res.ok and apps_in(srv.ui.layout) == ["chat", "files"]
+        assert srv.ui.layout["maximized"] is None
+
+        # Closing all other panels except chat leaves only Chat.
+        res = await tools["ui_close_other_panels"].invoke(make_run(srv), {"keep": "chat"})
+        assert res.ok and apps_in(srv.ui.layout) == ["chat"]
+    finally:
+        srv.bus.unsubscribe(q)
+
+
+def test_move_group_moves_and_merges_entire_tab_groups():
+    lay = L.default_layout()
+    lay, files = L.open_panel(lay, "files", "right")
+    lay, rem = L.open_panel(lay, "reminders", "bottom", files["id"])
+    lay, notes = L.open_panel(lay, "notes", "tab", rem["id"])
+    # Move the entire [reminders, notes] tab group to the left of Chat.
+    lay = L.move_group(lay, rem["id"], "left", L.find(lay, "chat")["id"])
+    left_group = lay["root"]["children"][0]
+    assert left_group["type"] == "tabs" and [c["app"] for c in left_group["children"]] == ["reminders", "notes"]
+    # Merge the entire [reminders, notes] tab group into Files -> all three tabs together!
+    lay = L.move_group(lay, rem["id"], "tab", files["id"])
+    merged = lay["root"]["children"][1]
+    assert merged["type"] == "tabs" and [c["app"] for c in merged["children"]] == ["files", "reminders", "notes"]
+    assert merged["children"][merged["active"]]["app"] == "notes"

@@ -143,3 +143,9 @@ def test_tool_order_is_stable_between_turns():
     a = [t.name for t in route("remind me and list reminders", _groups())]
     b = [t.name for t in route("list reminders and remind me", _groups())]
     assert a == b
+
+
+async def test_followup_requests_skip_single_render_so_the_model_can_summarize(srv):
+    turn, run, prov = await go(srv, [[("read_items", {})], "Summary: just milk."], Box(), "check my items and summerize")
+    assert turn.answer == "Summary: just milk."
+    assert len(prov.calls) == 2

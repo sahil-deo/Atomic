@@ -6,8 +6,8 @@ export function render(el, ctx) {
   let items = [];
   let selected = null;
 
-  const text = h("input", { placeholder: "Remind me to…", "aria-label": "Reminder text", style: { flex: "2" } });
-  const when = h("input", { placeholder: "when: in 20 min, at 4pm, every monday at 9", "aria-label": "When", style: { flex: "2" } });
+  const text = h("input", { placeholder: "Remind me to…", "aria-label": "Reminder text", style: { flex: "2 1 140px", minWidth: "120px" } });
+  const when = h("input", { placeholder: "when: in 20 min, at 4pm, every monday at 9", "aria-label": "When", style: { flex: "2 1 140px", minWidth: "120px" } });
   const tabs = h("div", { class: "row", style: { margin: "0" } });
   const list = h("ul", { class: "app-list" });
   el.append(

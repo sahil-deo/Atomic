@@ -179,12 +179,17 @@ def _detach(layout: dict, pid: str) -> dict:
     return leaf
 
 
-def _insert(layout: dict, leaf: dict, where: str, of: dict | None, size: float | None) -> None:
+def _insert(layout: dict, item: dict, where: str, of: dict | None, size: float | None) -> None:
     if where == "floating":
-        layout["floating"].append({"panel": leaf, "x": 80, "y": 80, "w": 520, "h": 420})
+        if item["type"] != "panel":
+            raise ToolError("Float individual tabs, or dock and merge whole panels.")
+        layout["floating"].append({"panel": item, "x": 80, "y": 80, "w": 520, "h": 420})
         return
     if where not in PLACES:
         raise ToolError(f"Places are: {', '.join(PLACES)}.")
+    if of is None and where == "tab":
+        docked = panels({"root": layout["root"], "floating": []})
+        of = next((p for p in docked if p["app"] == "chat"), docked[0] if docked else None)
     if of is None:
         target, parent, idx = layout["root"], None, None
     else:
@@ -198,20 +203,24 @@ def _insert(layout: dict, leaf: dict, where: str, of: dict | None, size: float |
                 pr = _parent_of_node(layout["root"], parent)
                 parent, idx = pr if pr else (None, None)
     if where == "tab":
+        items = copy.deepcopy(item["children"]) if item["type"] == "tabs" else [item]
+        active_off = item.get("active", 0) if item["type"] == "tabs" else 0
         if target["type"] == "tabs":
-            target["children"].append(leaf)
-            target["active"] = len(target["children"]) - 1
+            base = len(target["children"])
+            target["children"].extend(items)
+            target["active"] = min(base + active_off, len(target["children"]) - 1)
             return
         if target["type"] != "panel":
             raise ToolError("Say which panel to add it as a tab with.")
-        group = {"type": "tabs", "active": 1, "children": [copy.deepcopy(target), leaf]}
+        kids = [copy.deepcopy(target), *items]
+        group = {"type": "tabs", "active": min(1 + active_off, len(kids) - 1), "children": kids}
         _replace(layout, parent, idx, target, group)
         return
     d = "row" if where in ("left", "right") else "column"
     before = where in ("left", "top")
     share = min(max(size or 0.5, 0.1), 0.9)
     sizes = [share, 1 - share] if before else [1 - share, share]
-    kids = [leaf, copy.deepcopy(target)] if before else [copy.deepcopy(target), leaf]
+    kids = [item, copy.deepcopy(target)] if before else [copy.deepcopy(target), item]
     _replace(layout, parent, idx, target, {"type": "split", "dir": d, "sizes": sizes, "children": kids})
 
 
@@ -239,6 +248,7 @@ def _replace(layout: dict, parent: dict | None, idx: int | None, old: dict, new:
 def open_panel(layout: dict, app: str, where: str = "right", of: str | None = None, size: float | None = None,
                params: dict | None = None, names: dict | None = None) -> tuple[dict, dict]:
     lay = copy.deepcopy(layout)
+    lay["maximized"] = None
     target = find(lay, of, names) if of else None
     leaf = new_panel(app, params)
     _insert(lay, leaf, where, target, size)
@@ -247,10 +257,15 @@ def open_panel(layout: dict, app: str, where: str = "right", of: str | None = No
 
 def move_panel(layout: dict, panel: str, where: str, of: str | None = None, size: float | None = None, names: dict | None = None) -> dict:
     lay = copy.deepcopy(layout)
+    lay["maximized"] = None
     leaf = find(lay, panel, names)
     target = find(lay, of, names) if of else None
     if target and target["id"] == leaf["id"]:
         raise ToolError("A panel cannot be moved next to itself.")
+    if where == "floating":
+        docked = [p["id"] for p in panels({"root": lay["root"], "floating": []})]
+        if docked == [leaf["id"]]:
+            raise ToolError("At least one panel must stay docked.")
     leaf = _detach(lay, leaf["id"])
     lay = normalize(lay)
     if target:
@@ -259,13 +274,72 @@ def move_panel(layout: dict, panel: str, where: str, of: str | None = None, size
     return normalize(lay)
 
 
+def move_group(layout: dict, panel: str, where: str, of: str | None = None, size: float | None = None, names: dict | None = None) -> dict:
+    """Move or merge a panel, or its whole tab group if it belongs to one."""
+    lay = copy.deepcopy(layout)
+    lay["maximized"] = None
+    leaf = find(lay, panel, names)
+    r = _parent(lay["root"], leaf["id"])
+    if not r or r[0]["type"] != "tabs":
+        return move_panel(layout, panel, where, of, size, names)
+    group = r[0]
+    if where == "floating":
+        raise ToolError("Float individual tabs, or dock and merge whole panels.")
+    target = find(lay, of, names) if of else None
+    group_ids = {c["id"] for c in group["children"]}
+    if target and target["id"] in group_ids:
+        raise ToolError("A panel cannot be moved onto itself.")
+    docked = [p["id"] for p in panels({"root": lay["root"], "floating": []})]
+    if not any(pid not in group_ids for pid in docked):
+        raise ToolError("At least one panel must stay docked.")
+    pr = _parent_of_node(lay["root"], group)
+    if not pr:
+        raise ToolError("Cannot detach the root group.")
+    parent, idx = pr
+    parent["children"].pop(idx)
+    if parent["type"] == "split":
+        parent["sizes"].pop(idx)
+    lay = normalize(lay)
+    if target:
+        target = find(lay, target["id"])
+    _insert(lay, group, where, target, size)
+    return normalize(lay)
+
+
 def close_panel(layout: dict, panel: str, names: dict | None = None) -> dict:
     lay = copy.deepcopy(layout)
     leaf = find(lay, panel, names)
     if leaf["app"] == "chat" and sum(p["app"] == "chat" for p in panels(lay)) == 1:
         raise ToolError("The chat cannot be closed. Move it instead.")
+    r = _parent(lay["root"], leaf["id"])
+    was_max = lay.get("maximized") == leaf["id"]
     _detach(lay, leaf["id"])
+    if was_max and r and r[0]["type"] == "tabs" and r[0]["children"]:
+        idx = min(r[1], len(r[0]["children"]) - 1)
+        r[0]["active"] = idx
+        lay["maximized"] = r[0]["children"][idx]["id"]
     return normalize(lay)
+
+
+def close_group(layout: dict, panel: str, names: dict | None = None) -> dict:
+    """Close a panel, or its whole tab group if it is inside one."""
+    lay = copy.deepcopy(layout)
+    leaf = find(lay, panel, names)
+    r = _parent(lay["root"], leaf["id"])
+    if r and r[0]["type"] == "tabs":
+        tabs = r[0]
+        group_chats = sum(p["app"] == "chat" for p in tabs["children"])
+        total_chats = sum(p["app"] == "chat" for p in panels(lay))
+        if group_chats and total_chats == group_chats:
+            raise ToolError("The chat cannot be closed. Close the other tabs instead.")
+        pr = _parent_of_node(lay["root"], tabs)
+        if pr:
+            parent, idx = pr
+            parent["children"].pop(idx)
+            if parent["type"] == "split":
+                parent["sizes"].pop(idx)
+        return normalize(lay)
+    return close_panel(layout, panel, names)
 
 
 def resize_panel(layout: dict, panel: str, size: float, names: dict | None = None) -> dict:
@@ -307,8 +381,63 @@ def swap_panels(layout: dict, a: str, b: str, names: dict | None = None) -> dict
 
 def maximize_panel(layout: dict, panel: str | None, names: dict | None = None) -> dict:
     lay = copy.deepcopy(layout)
-    lay["maximized"] = find(lay, panel, names)["id"] if panel else None
+    if panel:
+        leaf = find(lay, panel, names)
+        lay["maximized"] = leaf["id"]
+        r = _parent(lay["root"], leaf["id"])
+        if r and r[0]["type"] == "tabs":
+            r[0]["active"] = r[1]
+    else:
+        lay["maximized"] = None
     return lay
+
+
+def focus_panel(layout: dict, panel: str, names: dict | None = None, params: dict | None = None) -> tuple[dict, dict, bool]:
+    """Bring an open panel into view (activate its tab, clear competing maximize, update params)."""
+    lay = copy.deepcopy(layout)
+    leaf = find(lay, panel, names)
+    changed = False
+    r = _parent(lay["root"], leaf["id"])
+    if r and r[0]["type"] == "tabs" and r[0]["active"] != r[1]:
+        r[0]["active"] = r[1]
+        changed = True
+    max_id = lay.get("maximized")
+    if max_id and max_id != leaf["id"]:
+        rm = _parent(lay["root"], max_id)
+        if r and r[0]["type"] == "tabs" and rm and rm[0] is r[0]:
+            lay["maximized"] = leaf["id"]
+        else:
+            lay["maximized"] = None
+        changed = True
+    if params:
+        merged = {**leaf.get("params", {}), **params}
+        if merged != leaf.get("params", {}):
+            leaf["params"] = merged
+            changed = True
+    return (normalize(lay) if changed else lay), leaf, changed
+
+
+def close_others(layout: dict, keep: str, names: dict | None = None, app_id: str | None = None) -> tuple[dict, dict, list[str]]:
+    """Close every open panel except `keep` (keeping the primary chat panel open when needed)."""
+    lay = copy.deepcopy(layout)
+    all_before = panels(lay)
+    try:
+        kept = find(lay, keep, names)
+    except ToolError:
+        if not app_id:
+            raise
+        kept = new_panel(app_id)
+    keep_ids = {kept["id"]}
+    chat_leaf = next((p for p in all_before if p["app"] == "chat"), None)
+    if kept["app"] != "chat" and chat_leaf:
+        keep_ids.add(chat_leaf["id"])
+    closed = [p for p in all_before if p["id"] not in keep_ids]
+    children = [copy.deepcopy(chat_leaf), copy.deepcopy(kept)] if (kept["app"] != "chat" and chat_leaf) else [copy.deepcopy(kept)]
+    lay["root"] = {"type": "split", "dir": "row", "sizes": [round(1 / len(children), 4)] * len(children), "children": children}
+    lay["floating"] = []
+    lay["maximized"] = None
+    label = (lambda p: names.get(p["app"], p["app"]) if names else p["app"])
+    return normalize(lay), kept, [label(p) for p in closed]
 
 
 def set_params(layout: dict, pid: str, params: dict) -> dict:
@@ -317,3 +446,17 @@ def set_params(layout: dict, pid: str, params: dict) -> dict:
         if p["id"] == pid:
             p["params"] = params
     return lay
+
+
+def set_float_pos(layout: dict, pid: str, x: float, y: float, w: float | None = None, h: float | None = None) -> dict:
+    lay = copy.deepcopy(layout)
+    for f in lay.get("floating", []):
+        if f["panel"]["id"] == pid:
+            f["x"] = max(0, int(round(x)))
+            f["y"] = max(0, int(round(y)))
+            if w is not None:
+                f["w"] = max(240, int(round(w)))
+            if h is not None:
+                f["h"] = max(180, int(round(h)))
+            return lay
+    raise ToolError(f"Panel {pid} is not floating.")

@@ -3,7 +3,7 @@
 import { api } from "./api.js";
 import * as bar from "./commandbar.js";
 import * as commands from "./commands.js";
-import { h, clear, fill, icon, timeAgo } from "./dom.js";
+import { closeMenus, h, clear, fill, icon, timeAgo, uiSelect } from "./dom.js";
 import * as keys from "./keys.js";
 import * as layout from "./layout.js";
 import * as panels from "./panels.js";
@@ -23,9 +23,14 @@ layout.mountLayout(workspace);
 // toasts
 
 function toast({ text, action }) {
-  const t = h("div", { class: "toast" }, h("span", {}, text), action ? h("button", { onclick: () => { action.run(); t.remove(); } }, action.label) : null);
+  const dismiss = () => {
+    if (t.classList.contains("leaving")) return;
+    t.classList.add("leaving");
+    setTimeout(() => t.remove(), 220);
+  };
+  const t = h("div", { class: "toast" }, h("span", {}, text), action ? h("button", { onclick: () => { action.run(); dismiss(); } }, action.label) : null);
   toasts.append(t);
-  setTimeout(() => t.remove(), action ? 8000 : 5000);
+  setTimeout(dismiss, action ? 8000 : 5000);
 }
 on("toast", toast);
 
@@ -41,7 +46,16 @@ function drawTopbar() {
     h("span", { class: "grow" }),
     ...pins.map((c) => h("button", { class: "pin", onclick: () => commands.run(c.id) }, c.title)),
     h("button", { class: "bar-btn", onclick: () => bar.open() }, icon("search", 14), "Commands", h("kbd", {}, keys.describe("bar.open"))),
-    h("button", { class: "icon-btn", title: "Settings", onclick: () => commands.run("settings.open") }, icon("gear", 16)));
+    h("button", {
+      class: "icon-btn",
+      title: "Refresh data",
+      "aria-label": "Refresh data",
+      onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try { await refresh(); } catch (err) { toast({ text: err.message }); } finally { btn.disabled = false; }
+      },
+    }, icon("refresh", 16)));
 }
 
 // sidebar: conversations of the current project
@@ -81,14 +95,202 @@ function openConversation(id) {
   drawSidebar();
 }
 
-function drawStatus(text) {
+let leaderHint = "";
+
+async function openSavedLayout(name) {
+  const l = await api.post("/api/layouts", { open: name });
+  toast({ text: `Loaded layout ${l.name}.` });
+}
+
+let activeLayoutPop = null;
+
+function closeLayoutPop(immediate = false) {
+  if (!activeLayoutPop) return;
+  const { pop, trigger, cleanup } = activeLayoutPop;
+  activeLayoutPop = null;
+  cleanup();
+  trigger?.classList.remove("open");
+  trigger?.setAttribute("aria-expanded", "false");
+  if (immediate) { pop.remove(); return; }
+  pop.classList.add("closing");
+  setTimeout(() => pop.remove(), 150);
+}
+
+async function syncLayoutsList() {
+  state.layouts = await api.get("/api/layouts");
+  activeLayoutPop?.refresh();
+  drawStatus();
+}
+
+function toggleLayoutPop(btn) {
+  if (activeLayoutPop) { closeLayoutPop(); return; }
+  closeMenus(true);
+
+  const listEl = h("div", { class: "layout-pop-list" });
+  const countBadge = h("span", { class: "badge layout-pop-count" });
+  const input = h("input", {
+    class: "layout-save-input",
+    type: "text",
+    placeholder: "Layout name…",
+    autocomplete: "off",
+    "aria-label": "Layout name",
+  });
+  const saveBtn = h("button", { type: "submit", class: "primary layout-save-submit", title: "Save current layout" }, icon("save", 13), "Save");
+
+  const renderList = () => {
+    const saved = state.layouts || [];
+    countBadge.textContent = String(saved.length);
+    countBadge.style.display = saved.length ? "" : "none";
+    if (!saved.length) {
+      fill(listEl, h("div", { class: "layout-empty" }, "No saved layouts yet."));
+      return;
+    }
+    fill(listEl, ...saved.map((l) => h("div", { class: "layout-row", "data-layout": l.name },
+      h("button", {
+        type: "button",
+        class: "ui-menu-item layout-load-btn",
+        title: `Load ${l.name}`,
+        onclick: async () => {
+          closeLayoutPop();
+          try { await openSavedLayout(l.name); } catch (err) { toast({ text: err.message }); }
+        },
+      }, icon("layers", 13), h("span", { class: "ui-menu-text" }, l.name)),
+      h("button", {
+        type: "button",
+        class: "icon-btn layout-del-btn",
+        title: `Delete ${l.name}`,
+        "aria-label": `Delete layout ${l.name}`,
+        onclick: async (e) => {
+          e.stopPropagation();
+          try {
+            await api.del("/api/layouts", { name: l.name });
+            await syncLayoutsList();
+            toast({ text: `Deleted layout ${l.name}.` });
+          } catch (err) { toast({ text: err.message }); }
+        },
+      }, icon("trash", 13)))));
+  };
+
+  const form = h("form", {
+    class: "layout-save-form",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      saveBtn.disabled = true;
+      try {
+        await api.post("/api/layouts", { name, project: state.project });
+        input.value = "";
+        await syncLayoutsList();
+        toast({ text: `Saved the layout as ${name}.` });
+      } catch (err) {
+        toast({ text: err.message });
+      } finally {
+        saveBtn.disabled = false;
+      }
+    },
+  }, input, saveBtn);
+
+  const pop = h("div", { class: "ui-menu up layout-pop", role: "dialog", "aria-label": "Layouts" },
+    h("div", { class: "layout-pop-head" }, h("span", {}, "Layouts"), countBadge),
+    form,
+    listEl);
+
+  renderList();
+  document.body.append(pop);
+
+  const tr = btn.getBoundingClientRect();
+  const pr = pop.getBoundingClientRect();
+  const width = Math.min(window.innerWidth - 16, Math.max(pr.width, 260));
+  const left = Math.max(8, Math.min(tr.right - width, window.innerWidth - width - 8));
+  pop.style.left = `${left}px`;
+  pop.style.bottom = `${Math.max(8, window.innerHeight - tr.top + 6)}px`;
+  pop.style.maxHeight = `${Math.max(160, tr.top - 14)}px`;
+
+  btn.classList.add("open");
+  btn.setAttribute("aria-expanded", "true");
+
+  const onDown = (e) => {
+    if (!pop.contains(e.target) && !e.target.closest?.(".status-layout-btn")) closeLayoutPop();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      const trigger = activeLayoutPop?.trigger;
+      closeLayoutPop();
+      trigger?.focus();
+    }
+  };
+  const onResize = () => closeLayoutPop(true);
+
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("resize", onResize);
+
+  activeLayoutPop = {
+    pop,
+    trigger: btn,
+    refresh: renderList,
+    cleanup: () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onResize);
+    },
+  };
+  requestAnimationFrame(() => input.focus());
+}
+
+function drawStatus() {
   const running = Object.keys(state.running).length;
+  const saved = state.layouts || [];
+  const panelsList = Object.entries(state.panels || {});
+  const panelSel = uiSelect({
+    class: "status-btn status-sel status-panel-sel",
+    icon: "apps",
+    iconOnly: true,
+    title: "Open panel",
+    ariaLabel: "Open panel",
+    placement: "top",
+    disabled: !panelsList.length,
+    options: panelsList.map(([id, name]) => ({ value: id, label: name, icon: panels.appInfo(id).icon })),
+    onchange: async ({ value }) => {
+      if (!value) return;
+      try { await openPanel(value); } catch (err) { toast({ text: err.message }); }
+    },
+  });
+
+  const layoutTitle = saved.length ? `Layouts (${saved.length})` : "Layouts";
+  const layoutBtn = h("button", {
+    type: "button",
+    class: `status-btn status-layout-btn${activeLayoutPop ? " open" : ""}`,
+    title: layoutTitle,
+    "aria-label": layoutTitle,
+    "aria-haspopup": "dialog",
+    "aria-expanded": activeLayoutPop ? "true" : "false",
+    onclick: (e) => { e.stopPropagation(); toggleLayoutPop(layoutBtn); },
+  }, icon("layers", 14));
+  layoutBtn.dataset.count = String(saved.length);
+  if (activeLayoutPop) activeLayoutPop.trigger = layoutBtn;
+
+  const settingsBtn = h("button", {
+    type: "button",
+    class: "status-btn",
+    title: "Settings",
+    "aria-label": "Settings",
+    onclick: () => commands.run("settings.open").catch((e) => toast({ text: e.message })),
+  }, icon("gear", 14));
+
   fill(statusbar,
     h("span", { class: "status-dot" + (state.connected ? " on" : "") }), h("span", {}, state.connected ? "Connected" : "Reconnecting…"),
-    running ? h("span", {}, ` · ${running} running`) : null, h("span", { class: "grow" }),
-    h("span", { class: "leader-hint" }, text || ""));
+    running ? h("span", {}, ` · ${running} running`) : null,
+    h("span", { class: "grow" }),
+    leaderHint ? h("span", { class: "leader-hint" }, leaderHint) : null,
+    panelSel,
+    layoutBtn,
+    settingsBtn);
 }
-on("leader", (seq) => drawStatus(seq === null ? "" : `Leader ${seq}…`));
+on("leader", (seq) => { leaderHint = seq === null ? "" : `Leader ${seq}…`; drawStatus(); });
 
 // projects
 
@@ -142,25 +344,34 @@ function registerCore() {
     const v = await bar.pick("Panel to open", items);
     if (v) await openPanel(v);
   });
-  R("panel.close", "Close the focused panel", (args) => api.post("/api/layout/op", { op: "close", args: { panel: focusedPanel(args) } }));
-  R("panel.maximize", "Maximise or restore the focused panel", (args) => {
+  R("panel.split_right", "Split panel horizontally (side by side)", (args) => splitPanel("right", args));
+  R("panel.split_down", "Split panel vertically (top and bottom)", (args) => splitPanel("bottom", args));
+  R("panel.split_tab", "Open panel as a tab", (args) => splitPanel("tab", args));
+  R("panel.close", "Close the focused panel", async (args) => {
+    const r = await api.post("/api/layout/op", { op: "close", args: { panel: focusedPanel(args) } });
+    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  });
+  R("panel.close_group", "Close the panel and all its tabs", async (args) => {
+    const r = await api.post("/api/layout/op", { op: "close_group", args: { panel: focusedPanel(args) } });
+    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  });
+  R("panel.maximize", "Maximise or restore the focused panel", async (args) => {
     const id = focusedPanel(args);
-    return api.post("/api/layout/op", { op: "maximize", args: { panel: state.layout.maximized ? null : id } });
+    const r = await api.post("/api/layout/op", { op: "maximize", args: { panel: state.layout.maximized ? null : id } });
+    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
   });
   R("panel.move", "Move the focused panel", async () => {
     const where = await bar.pick("Move to", ["left", "right", "top", "bottom", "floating"].map((w) => ({ label: w, value: w })));
     if (where) await api.post("/api/layout/op", { op: "move", args: { panel: state.focus, where } });
   });
   R("layout.save", "Save the layout", async () => {
-    const name = await bar.pick("Name for this layout", [], { allowText: true });
-    if (name?.text) { await api.post("/api/layouts", { name: name.text, project: state.project, conversation: state.conversation }); toast({ text: `Saved the layout as ${name.text}.` }); }
+    const existing = (state.layouts || []).map((l) => ({ label: l.name, hint: "overwrite", value: { text: l.name } }));
+    const name = await bar.pick("Name for this layout", existing, { allowText: true, textLabel: "Save layout" });
+    if (name?.text) { await api.post("/api/layouts", { name: name.text, project: state.project }); toast({ text: `Saved the layout as ${name.text}.` }); }
   });
   R("layout.open", "Open a saved layout", async () => {
     const v = await bar.pick("Layout", state.layouts.map((l) => ({ label: l.name, value: l.name })));
-    if (v) {
-      const l = await api.post("/api/layouts", { open: v });
-      if (l.conversation) openConversation(l.conversation);
-    }
+    if (v) await openSavedLayout(v);
   });
   R("layout.delete", "Delete a saved layout", async () => {
     const v = await bar.pick("Layout to delete", state.layouts.map((l) => ({ label: l.name, value: l.name })));
@@ -176,8 +387,34 @@ function registerCore() {
 
 async function openPanel(app) {
   const existing = layout.leaves(state.layout).find((l) => l.app === app);
-  if (existing) { state.focus = existing.id; return; }
-  await api.post("/api/layout/op", { op: "open", args: { app, where: "right" } });
+  if (existing) {
+    if (state.layout.maximized && state.layout.maximized !== existing.id) {
+      const maxGroup = layout.findTabGroup(state.layout.root, state.layout.maximized);
+      const inSameGroup = !!maxGroup?.children.some((c) => c.id === existing.id);
+      if (!inSameGroup) {
+        const r = await api.post("/api/layout/op", { op: "maximize", args: { panel: null } });
+        if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+      }
+    }
+    if (panels.all().get(existing.id)?.el.classList.contains("tab-hidden")) {
+      const r = await api.post("/api/layout/op", { op: "tab", args: { panel: existing.id } });
+      if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+    }
+    emit("panel-focus", existing.id);
+    return;
+  }
+  const r = await api.post("/api/layout/op", { op: "open", args: { app, where: "right" } });
+  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+}
+
+async function splitPanel(where, args) {
+  const target = focusedPanel(args);
+  const items = Object.entries(state.panels || {}).map(([id, name]) => ({ label: name, value: id }));
+  const title = where === "tab" ? "Open panel as a tab" : where === "right" ? "Open panel in horizontal split" : "Open panel in vertical split";
+  const app = await bar.pick(title, items);
+  if (!app) return;
+  const r = await api.post("/api/layout/op", { op: "open", args: { app, where, of: target } });
+  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
 }
 
 function waitingCard() {
@@ -195,8 +432,9 @@ function wireEvents() {
   on("connected", async () => { state.connected = true; drawStatus(); await refresh(); });
   on("disconnected", () => { state.connected = false; drawStatus(); });
   on("server:layout", (m) => { state.layout = m.layout; layout.render(m.layout); });
-  on("server:layouts", async () => { state.layouts = await api.get("/api/layouts"); });
-  on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); drawTopbar(); });
+  on("server:focus", (m) => { if (m?.panel) emit("panel-focus", m.panel); });
+  on("server:layouts", async () => { await syncLayoutsList(); });
+  on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); drawTopbar(); emit("prefs-changed"); });
   on("server:conversations", loadConversations);
   on("server:projects", async () => { state.projects = await api.get("/api/projects"); drawTopbar(); });
   on("server:settings", async () => { const s = await api.get("/api/state"); state.models = s.models; emit("models-changed"); });
@@ -208,9 +446,19 @@ function wireEvents() {
   on("server:undone", (m) => toast({ text: `Undid: ${m.label}` }));
   on("panel-focus", (id) => { state.focus = id; for (const [pid, inst] of panels.all()) inst.el.classList.toggle("focused", pid === id); });
   on("ask", async (text) => {
-    emit("chat-focus");
-    const input = document.querySelector(".chat-input");
-    if (input) { input.value = text; input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
+    const visible = document.querySelector(".chat-input");
+    if (visible) {
+      emit("chat-focus");
+      visible.value = text;
+      visible.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return;
+    }
+    for (const inst of panels.all().values()) {
+      if (inst.app === "chat" && inst.exposed?.sendText) {
+        inst.exposed.sendText(text);
+        return;
+      }
+    }
   });
   on("open-conversation", openConversation);
   on("conversation-changed", () => { drawSidebar(); loadConversations(); });

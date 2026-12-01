@@ -1,9 +1,9 @@
-"""MCP servers the owner adds: stdio commands or Streamable HTTP URLs, added, removed, restarted and turned off at runtime.
+"""MCP servers the owner adds: stdio commands or Streamable HTTP URLs (with headers or OAuth2), managed at runtime.
 
 Their tools join routing like an app's (by the server's name, description and keywords). A tool the server marks
 read-only (readOnlyHint) runs at once; every other tool asks unless the owner set it to always allow. Results count as
 untrusted content. Servers come from settings (mcp_servers) and from an optional mcp.json in the data folder
-({"mcpServers": {"name": {"command", "args", "env"} | {"url", "headers"}}}).
+({"mcpServers": {"name": {"command", "args", "env"} | {"url", "headers", "oauth"}}}).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import re
 import shlex
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from .agent.loop import ToolResult
@@ -39,11 +39,54 @@ def _secret_pairs(text: str) -> dict[str, str]:
     return out
 
 
+class SecretTokenStorage:
+    """MCP OAuth TokenStorage backed by Atomic's encrypted/keychain secret store."""
+
+    def __init__(self, secrets, key: str, default_client: dict | None = None):
+        self.secrets = secrets
+        self.key = key
+        self.default_client = default_client
+
+    def _read(self) -> dict:
+        raw = self.secrets.get(self.key)
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+
+    def _write(self, data: dict) -> None:
+        self.secrets.set(self.key, json.dumps(data))
+
+    async def get_tokens(self):
+        from mcp.shared.auth import OAuthToken
+        t = self._read().get("tokens")
+        return OAuthToken.model_validate(t) if t else None
+
+    async def set_tokens(self, tokens) -> None:
+        d = self._read()
+        d["tokens"] = tokens.model_dump(mode="json") if tokens else None
+        self._write(d)
+
+    async def get_client_info(self):
+        from mcp.shared.auth import OAuthClientInformationFull
+        c = self._read().get("client_info") or self.default_client
+        return OAuthClientInformationFull.model_validate(c) if c else None
+
+    async def set_client_info(self, client_info) -> None:
+        d = self._read()
+        d["client_info"] = client_info.model_dump(mode="json") if client_info else None
+        self._write(d)
+
+
 class Server:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.state = "off" if not cfg.get("enabled", True) else "starting"
         self.error = ""
+        self.auth_url = ""
+        self.oauth_future: asyncio.Future | None = None
         self.tools: list = []
         self.client = None
         self.task: asyncio.Task | None = None
@@ -59,6 +102,16 @@ class MCP:
     def __init__(self, srv):
         self.srv = srv
         self.servers: dict[str, Server] = {}
+        self.origin: str | None = None   # http://host:port of the Atomic server when known
+
+    def _base_origin(self) -> str:
+        if self.origin:
+            return self.origin
+        s = self.srv.settings.get("server") or {}
+        host = s.get("host", "127.0.0.1")
+        if host in ("0.0.0.0", "::"):
+            host = "127.0.0.1"
+        return f"http://{host}:{s.get('port', 5080)}"
 
     # config
 
@@ -75,7 +128,8 @@ class MCP:
                         continue
                     out.append({"id": sid, "name": name, "description": c.get("description", ""), "keywords": c.get("keywords", []),
                                 "transport": "http" if c.get("url") else "stdio", "command": c.get("command", ""), "args": c.get("args", []),
-                                "url": c.get("url", ""), "env": c.get("env", {}), "headers": c.get("headers", {}), "source": "mcp.json"})
+                                "url": c.get("url", ""), "env": c.get("env", {}), "headers": c.get("headers", {}),
+                                "oauth": bool(c.get("oauth")), "source": "mcp.json"})
             except (OSError, json.JSONDecodeError) as e:
                 log.warning("mcp.json could not be read: %s", e)
         return out
@@ -116,12 +170,57 @@ class MCP:
 
     async def stop(self, sid: str) -> None:
         s = self.servers.pop(sid, None)
-        if s and s.task:
-            s.stop.set()
+        if s:
+            if s.oauth_future and not s.oauth_future.done():
+                s.oauth_future.cancel()
+            if s.task:
+                s.stop.set()
+                try:
+                    await asyncio.wait_for(s.task, 5)
+                except (asyncio.TimeoutError, Exception):
+                    s.task.cancel()
+
+    def _oauth_provider(self, s: Server):
+        from mcp.client.auth.oauth2 import OAuthClientProvider
+        from mcp.shared.auth import OAuthClientMetadata
+
+        c = s.cfg
+        redirect_uri = f"{self._base_origin()}/api/mcp/{s.id}/oauth/callback"
+        default_client = None
+        if c.get("client_id"):
+            default_client = {"client_id": c["client_id"], "redirect_uris": [redirect_uri]}
+            csec = self.srv.core.secrets.get(f"mcp_oauth_client:{s.id}")
+            if csec:
+                default_client["client_secret"] = csec
+        storage = SecretTokenStorage(self.srv.core.secrets, f"mcp_oauth:{s.id}", default_client)
+
+        async def on_redirect(url: str) -> None:
+            s.auth_url = url
+            s.state = "auth_needed"
+            s.error = "Sign in required."
+            s.ready.set()
+            self.srv.bus.publish("mcp")
+
+        async def on_callback():
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            s.oauth_future = fut
+            stop_task = asyncio.ensure_future(s.stop.wait())
             try:
-                await asyncio.wait_for(s.task, 5)
-            except (asyncio.TimeoutError, Exception):
-                s.task.cancel()
+                done, _ = await asyncio.wait({fut, stop_task}, timeout=300, return_when=asyncio.FIRST_COMPLETED)
+                if fut in done:
+                    return fut.result()
+                if stop_task in done:
+                    raise ToolError("Server stopped before sign-in completed.")
+                raise ToolError("OAuth sign-in timed out.")
+            finally:
+                stop_task.cancel()
+                s.oauth_future = None
+
+        meta = OAuthClientMetadata(client_name=f"Atomic ({c.get('name', s.id)})", redirect_uris=[redirect_uri],
+                                   scope=c.get("oauth_scope") or None)
+        return OAuthClientProvider(server_url=c["url"], client_metadata=meta, storage=storage,
+                                   redirect_handler=on_redirect, callback_handler=on_callback)
 
     def _transport(self, s: Server):
         from mcp.client.stdio import StdioServerParameters
@@ -131,7 +230,9 @@ class MCP:
             import httpx2
             from mcp.client.streamable_http import streamable_http_client
             headers = {**(c.get("headers") or {}), **secrets}
-            return streamable_http_client(c["url"], http_client=httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300)))
+            auth = self._oauth_provider(s) if c.get("oauth") else None
+            return streamable_http_client(c["url"], http_client=httpx2.AsyncClient(headers=headers, auth=auth,
+                                                                                   timeout=httpx2.Timeout(30, read=300)))
         if not c.get("command"):
             raise ToolError("A stdio server needs a command.")
         return StdioServerParameters(command=c["command"], args=list(c.get("args") or []), env={**(c.get("env") or {}), **secrets} or None)
@@ -149,7 +250,7 @@ class MCP:
                     listing = await client.list_tools(cursor=listing.next_cursor)
                     tools += listing.tools
                 s.tools = tools
-                s.state, s.error = "running", ""
+                s.state, s.error, s.auth_url = "running", "", ""
                 s.ready.set()
                 self.srv.bus.publish("mcp")
                 await s.stop.wait()
@@ -158,7 +259,7 @@ class MCP:
                 raise
             msg = _first_error(e)
             log.warning("MCP server %s failed: %s", s.id, msg)
-            s.state, s.error = "failed", msg[:300]
+            s.state, s.error, s.auth_url = "failed", msg[:300], ""
             s.ready.set()
             self.srv.bus.publish("mcp")
         finally:
@@ -242,6 +343,9 @@ class MCP:
             s = self.servers.get(c["id"])
             off = set(c.get("tools_off") or [])
             out.append({**{k: v for k, v in c.items() if k not in ("env", "headers")},
+                        "oauth": bool(c.get("oauth")),
+                        "oauth_connected": bool(self.srv.core.secrets.get(f"mcp_oauth:{c['id']}")),
+                        "auth_url": s.auth_url if s else "",
                         "state": "off" if not c.get("enabled", True) else (s.state if s else "off"), "error": s.error if s else "",
                         "tools": [{"name": t.name, "description": (t.description or "")[:200], "read_only": self.read_only(t), "off": t.name in off}
                                   for t in (s.tools if s else [])]})
@@ -259,13 +363,56 @@ def setup(srv) -> None:
     srv.mcp = mcp
     srv.extra_groups.append(mcp.groups)
 
+    def remember_origin(req: Request) -> None:
+        if req.url.port:
+            host = req.url.hostname if req.url.hostname in ("127.0.0.1", "localhost", "[::1]", "::1") else "127.0.0.1"
+            mcp.origin = f"{req.url.scheme}://{host}:{req.url.port}"
+
     async def body(req: Request) -> dict:
         try:
             return await req.json()
         except Exception:
             return {}
 
+    def _build_cfg(d: dict, sid: str, existing: dict | None = None) -> dict:
+        name = (d.get("name") or "").strip()
+        if not name:
+            raise ToolError("Give the server a name.")
+        transport = d.get("transport", "stdio")
+        cfg = {
+            "id": sid,
+            "name": name,
+            "description": d.get("description", ""),
+            "keywords": d.get("keywords") or [],
+            "transport": transport,
+            "enabled": existing.get("enabled", True) if existing else True,
+            "tools_off": existing.get("tools_off", []) if existing else [],
+            "projects": d.get("projects") or [],
+        }
+        if transport == "http":
+            if not str(d.get("url", "")).startswith(("http://", "https://")):
+                raise ToolError("An HTTP server needs a URL starting with http:// or https://.")
+            cfg["url"] = d["url"]
+            cfg["oauth"] = bool(d.get("oauth"))
+            if d.get("client_id"):
+                cfg["client_id"] = str(d["client_id"]).strip()
+            if d.get("client_secret"):
+                srv.core.secrets.set(f"mcp_oauth_client:{sid}", str(d["client_secret"]).strip())
+        else:
+            cmd = d.get("command") or ""
+            args = d.get("args")
+            if args is None:
+                parts = shlex.split(cmd)
+                cmd, args = (parts[0], parts[1:]) if parts else ("", [])
+            if not cmd:
+                raise ToolError("A command server needs a command, like npx -y @modelcontextprotocol/server-memory.")
+            cfg["command"], cfg["args"] = cmd, args
+        if d.get("secrets"):
+            srv.core.secrets.set(f"mcp:{sid}", d["secrets"])
+        return cfg
+
     async def servers(req: Request):
+        remember_origin(req)
         if req.method == "POST":
             d = await body(req)
             name = (d.get("name") or "").strip()
@@ -276,30 +423,14 @@ def setup(srv) -> None:
             base, n = sid, 2
             while any(c["id"] == sid for c in cfgs):
                 sid, n = f"{base}{n}", n + 1
-            transport = d.get("transport", "stdio")
-            cfg = {"id": sid, "name": name, "description": d.get("description", ""), "keywords": d.get("keywords") or [],
-                   "transport": transport, "enabled": True, "tools_off": [], "projects": d.get("projects") or []}
-            if transport == "http":
-                if not str(d.get("url", "")).startswith(("http://", "https://")):
-                    raise ToolError("An HTTP server needs a URL starting with http:// or https://.")
-                cfg["url"] = d["url"]
-            else:
-                cmd = d.get("command") or ""
-                args = d.get("args")
-                if args is None:
-                    parts = shlex.split(cmd)
-                    cmd, args = (parts[0], parts[1:]) if parts else ("", [])
-                if not cmd:
-                    raise ToolError("A command server needs a command, like npx -y @modelcontextprotocol/server-memory.")
-                cfg["command"], cfg["args"] = cmd, args
-            if d.get("secrets"):
-                srv.core.secrets.set(f"mcp:{sid}", d["secrets"])
+            cfg = _build_cfg(d, sid)
             mcp._save(cfgs + [cfg])
             await mcp.start(cfg)
             return JSONResponse(cfg)
         return JSONResponse(mcp.status())
 
     async def server(req: Request):
+        remember_origin(req)
         sid = req.path_params["sid"]
         action = req.path_params.get("action")
         d = await body(req)
@@ -307,8 +438,23 @@ def setup(srv) -> None:
             await mcp.stop(sid)
             mcp._save([c for c in mcp.configs() if c["id"] != sid])
             srv.core.secrets.delete(f"mcp:{sid}")
+            srv.core.secrets.delete(f"mcp_oauth:{sid}")
+            srv.core.secrets.delete(f"mcp_oauth_client:{sid}")
             srv.bus.publish("mcp")
             return JSONResponse({"ok": True})
+        if req.method == "PUT":
+            cfgs = mcp.configs()
+            existing = next((c for c in cfgs if c["id"] == sid), None)
+            if not existing:
+                raise ToolError(f"There is no MCP server {sid}.")
+            cfg = _build_cfg(d, sid, existing=existing)
+            mcp._save([cfg if c["id"] == sid else c for c in cfgs])
+            if cfg["enabled"]:
+                await mcp.start(cfg)
+            else:
+                await mcp.stop(sid)
+                srv.bus.publish("mcp")
+            return JSONResponse(cfg)
         if action == "restart":
             c = next((c for c in mcp.configs() if c["id"] == sid), None)
             if not c:
@@ -329,12 +475,46 @@ def setup(srv) -> None:
             if sid in mcp.servers:
                 mcp.servers[sid].cfg = c
             srv.bus.publish("mcp")
+        elif action == "oauth_start":
+            c = mcp._update(sid, oauth=True, enabled=True)
+            s = await mcp.start(c)
+            try:
+                await asyncio.wait_for(s.ready.wait(), 10)
+            except asyncio.TimeoutError:
+                pass
+            return JSONResponse({"ok": True, "state": s.state, "auth_url": s.auth_url, "error": s.error})
+        elif action == "oauth_signout":
+            srv.core.secrets.delete(f"mcp_oauth:{sid}")
+            c = next((c for c in mcp.configs() if c["id"] == sid), None)
+            if c:
+                await mcp.start(c)
         else:
             raise ToolError("Unknown action.")
         return JSONResponse({"ok": True})
 
+    async def oauth_callback(req: Request):
+        from mcp.shared.auth import AuthorizationCodeResult
+        sid = req.path_params["sid"]
+        s = mcp.servers.get(sid)
+        err = req.query_params.get("error")
+        code = req.query_params.get("code")
+        state = req.query_params.get("state")
+        iss = req.query_params.get("iss")
+        if not s or not s.oauth_future or s.oauth_future.done():
+            return HTMLResponse("<p>No MCP sign-in is waiting for this server. Return to Atomic and try again.</p>", 400)
+        if err:
+            s.oauth_future.set_exception(ToolError(f"MCP sign-in was cancelled ({err})."))
+            return HTMLResponse(f"<p>Sign-in cancelled ({err}). You can close this tab.</p>", 400)
+        if not code:
+            s.oauth_future.set_exception(ToolError("No authorization code was returned."))
+            return HTMLResponse("<p>Missing authorization code.</p>", 400)
+        s.oauth_future.set_result(AuthorizationCodeResult(code=code, state=state, iss=iss))
+        srv.bus.publish("notification", title="MCP", text=f"Connected {s.cfg.get('name', sid)}.")
+        return RedirectResponse("/")
+
     srv.routes_extra += [
         Route("/api/mcp", servers, methods=["GET", "POST"]),
-        Route("/api/mcp/{sid}", server, methods=["DELETE"]),
+        Route("/api/mcp/{sid}", server, methods=["DELETE", "PUT"]),
+        Route("/api/mcp/{sid}/oauth/callback", oauth_callback, methods=["GET"]),
         Route("/api/mcp/{sid}/{action}", server, methods=["POST"]),
     ]

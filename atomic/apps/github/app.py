@@ -1,7 +1,11 @@
-"""GitHub: issues and pull requests in your repositories."""
+"""GitHub: repositories, READMEs, starred & saved repos, issues, and pull requests."""
 from __future__ import annotations
 
+import base64
+
 from atomic.core.api import App, Setting, Tool, ToolError
+
+SAVED_TABLE = "github_saved"
 
 
 def _repo(h, repo: str | None) -> str:
@@ -9,6 +13,21 @@ def _repo(h, repo: str | None) -> str:
     if r.count("/") != 1:
         raise ToolError("Say which repository, as owner/name (or set a default repository in Settings, Apps).")
     return r
+
+
+def _repo_summary(i: dict) -> dict:
+    return {
+        "name": i["full_name"],
+        "private": bool(i.get("private", False)),
+        "description": (i.get("description") or "")[:200],
+        "stars": i.get("stargazers_count", 0),
+        "forks": i.get("forks_count", 0),
+        "open_issues": i.get("open_issues_count", 0),
+        "language": i.get("language") or "",
+        "default_branch": i.get("default_branch") or "",
+        "updated": (i.get("updated_at") or "")[:10],
+        "url": i.get("html_url") or f"https://github.com/{i['full_name']}",
+    }
 
 
 def _issue(i: dict) -> dict:
@@ -82,7 +101,90 @@ async def merge_pr(h, number: int, repo: str = "", method: str = "merge") -> dic
 async def my_repos(h) -> list[dict]:
     """Panel only."""
     items = await h.call("github.read", path="user/repos", params={"sort": "updated", "per_page": 50})
-    return [{"name": i["full_name"], "private": i["private"]} for i in items]
+    return [_repo_summary(i) for i in items]
+
+
+async def starred_repos(h) -> list[dict]:
+    items = await h.call("github.read", path="user/starred", params={"sort": "updated", "per_page": 50})
+    return [_repo_summary(i) for i in items]
+
+
+def render_repos(result: list[dict], args: dict) -> str:
+    if not result:
+        return "No repositories found."
+    lines = []
+    for r in result[:40]:
+        meta = [x for x in (r.get("language"), f"★ {r['stars']}" if r.get("stars") else "") if x]
+        desc = f" — {r['description']}" if r.get("description") else ""
+        lines.append(f"- **{r['name']}**" + (f" ({', '.join(meta)})" if meta else "") + desc)
+    return "\n".join(lines)
+
+
+async def read_repo(h, repo: str = "") -> dict:
+    r = _repo(h, repo)
+    d = await h.call("github.read", path=f"repos/{r}")
+    return _repo_summary(d)
+
+
+async def read_readme(h, repo: str = "") -> dict:
+    r = _repo(h, repo)
+    d = await h.call("github.read", path=f"repos/{r}/readme")
+    raw = d.get("content") or ""
+    if d.get("encoding") == "base64":
+        try:
+            text = base64.b64decode(raw).decode("utf-8", errors="replace")
+        except Exception:
+            text = ""
+    else:
+        text = raw
+    return {"repo": r, "path": d.get("path") or "README.md", "content": text[:30000],
+            "url": d.get("html_url") or f"https://github.com/{r}"}
+
+
+def render_readme(result: dict, args: dict) -> str:
+    body = (result.get("content") or "").strip()
+    if not body:
+        return f"No README content in {result['repo']}."
+    snippet = body[:3000] + ("\n\n…[truncated]" if len(body) > 3000 else "")
+    return f"**{result['repo']} ({result.get('path', 'README.md')})**\n\n{snippet}"
+
+
+async def saved_repos(h) -> list[dict]:
+    rows = await h.call("db.query", table=SAVED_TABLE)
+    items = [r["value"] for r in rows if isinstance(r.get("value"), dict) and r["value"].get("name")]
+    items.sort(key=lambda x: x["name"].lower())
+    return items
+
+
+async def save_repo(h, repo: str, description: str = "", stars: int = 0, language: str = "") -> dict:
+    r = _repo(h, repo)
+    entry = {
+        "name": r,
+        "private": False,
+        "description": description[:200],
+        "stars": int(stars or 0),
+        "forks": 0,
+        "open_issues": 0,
+        "language": language,
+        "default_branch": "",
+        "updated": "",
+        "url": f"https://github.com/{r}",
+    }
+    if not (description or stars or language):
+        try:
+            entry = await read_repo(h, r)
+        except ToolError as e:
+            msg = str(e)
+            if "not connected" not in msg.lower():
+                raise
+    await h.call("db.put", table=SAVED_TABLE, key=r, value=entry)
+    return entry
+
+
+async def unsave_repo(h, repo: str) -> dict:
+    r = _repo(h, repo)
+    await h.call("db.delete", table=SAVED_TABLE, key=r)
+    return {"removed": r}
 
 
 REPO = {"type": "string", "description": "owner/name; empty for the default repository"}
@@ -92,9 +194,10 @@ APP = App(
     id="github",
     name="GitHub",
     icon="github",
-    description="Issues and pull requests on GitHub.",
-    keywords=("github", "issue", "issues", "pull request", "pull requests", "pr", "prs", "repo", "repository", "merge"),
-    uses={"github.read": {}, "github.write": {}, "github.merge": {}},
+    description="Repositories, READMEs, starred & saved repos, issues, and pull requests on GitHub.",
+    keywords=("github", "issue", "issues", "pull request", "pull requests", "pr", "prs", "repo", "repository", "repos",
+              "starred", "star", "readme", "saved", "bookmark", "merge"),
+    uses={"github.read": {}, "github.write": {}, "github.merge": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool("list_issues", "List issues in a repository.", list_issues, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},
              render=render_issues),
@@ -106,6 +209,12 @@ APP = App(
         Tool("read_pr", "Read a pull request and its changed files.", read_pr, {"number": NUM, "repo": REPO}, ("number",)),
         Tool("merge_pr", "Merge a pull request.", merge_pr, {"number": NUM, "repo": REPO, "method": {"type": "string", "enum": ["merge", "squash", "rebase"]}},
              ("number",)),
+        Tool("starred_repos", "List your starred GitHub repositories.", starred_repos, render=render_repos),
+        Tool("read_readme", "Read a repository's README.", read_readme, {"repo": REPO}, render=render_readme),
+        Tool("saved_repos", "List repositories saved for quick access.", saved_repos, render=render_repos),
+        Tool("save_repo", "Save a repository (owner/name) for quick access.", save_repo, {"repo": REPO}, ("repo",)),
+        Tool("unsave_repo", "Remove a repository from quick access.", unsave_repo, {"repo": REPO}, ("repo",)),
+        Tool("read_repo", "Repository summary details.", read_repo, {"repo": REPO}, model=False),
         Tool("my_repos", "Your repositories.", my_repos, model=False),
     ],
     settings=[Setting("default_repo", "Default repository (owner/name)", "text", "")],

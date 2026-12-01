@@ -1,7 +1,9 @@
 """The starting set of core tools: files, app tables, fetch, notifications."""
 from __future__ import annotations
 
+import base64
 import difflib
+import mimetypes
 import shutil
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from .notify import send_notification
 from .registry import CoreTool
 
 MAX_READ = 400_000
+MAX_BINARY_READ = 25 * 1024 * 1024
 
 
 def _path(ctx, path: str) -> Path:
@@ -20,15 +23,22 @@ def _path(ctx, path: str) -> Path:
 
 # fs
 
-async def fs_read(ctx, path: str, max_chars: int = MAX_READ) -> dict:
+async def fs_read(ctx, path: str, max_chars: int = MAX_READ, encoding: str = "utf-8") -> dict:
     p = _path(ctx, path)
     if not p.is_file():
         raise ToolError(f"{p} is not a file.")
+    size = p.stat().st_size
+    if encoding == "base64":
+        if size > MAX_BINARY_READ:
+            raise ToolError(f"{p.name} is too large ({size} bytes; limit is 25 MB).")
+        return {"path": str(p), "binary": True, "size": size,
+                "base64": base64.b64encode(p.read_bytes()).decode("ascii"),
+                "mime_type": mimetypes.guess_type(p.name)[0] or "application/octet-stream"}
     data = p.read_bytes()[: max_chars * 4]
     if b"\x00" in data[:4096]:
-        return {"path": str(p), "binary": True, "size": p.stat().st_size, "text": ""}
+        return {"path": str(p), "binary": True, "size": size, "text": ""}
     text = data.decode("utf-8", errors="replace")[:max_chars]
-    return {"path": str(p), "binary": False, "size": p.stat().st_size, "text": text}
+    return {"path": str(p), "binary": False, "size": size, "text": text}
 
 
 async def fs_list(ctx, path: str = "", pattern: str = "*", recursive: bool = False, limit: int = 500) -> dict:
@@ -91,16 +101,23 @@ async def fs_search(ctx, query: str, path: str = "", content: bool = False, limi
 
 async def fs_write_detail(args: dict) -> dict:
     p = Path(args.get("path", "")).expanduser()
+    if args.get("base64_data") is not None or args.get("encoding") == "base64":
+        raw_len = len(str(args.get("base64_data") or args.get("text") or "")) * 3 // 4
+        return {"diff": f"Binary file (~{raw_len} bytes) -> {p}", "new": not p.exists()}
     old = p.read_text("utf-8", errors="replace") if p.is_file() else ""
     diff = "".join(difflib.unified_diff(old.splitlines(True), str(args.get("text", "")).splitlines(True),
                                         fromfile=str(p) if old else "/dev/null", tofile=str(p)))
     return {"diff": diff[:20000] or "(no change)", "new": not p.exists()}
 
 
-async def fs_write(ctx, path: str, text: str) -> dict:
+async def fs_write(ctx, path: str, text: str = "", encoding: str = "utf-8", base64_data: str | None = None) -> dict:
     p = _path(ctx, path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, "utf-8")
+    if base64_data is not None or encoding == "base64":
+        raw = base64.b64decode(base64_data if base64_data is not None else text)
+        p.write_bytes(raw)
+    else:
+        p.write_text(text, "utf-8")
     return {"path": str(p), "size": p.stat().st_size}
 
 

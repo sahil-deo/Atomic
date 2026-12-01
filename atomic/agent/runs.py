@@ -63,6 +63,7 @@ class Runs:
             core.db.update_conversation(cid, title=text.strip().splitlines()[0][:60])
         run = Run(cid, self.srv.bus, dict(self.srv.settings.get("budgets")), conversation.get("project"))
         run.origin = origin
+        run.focus_panel = (screen or {}).get("focus_id") or (screen or {}).get("focus")
         self.active[cid] = run
         self.srv.bus.publish("run_started", conversation=cid, run=run.id)
         run.task = asyncio.ensure_future(self._go(run, conversation, text, model_text, screen or {}))
@@ -88,7 +89,7 @@ class Runs:
                 raise ProviderError(f"The {proj['name']} project is set to local models only. Choose a local model for this conversation.")
             if cfg.get("provider") == "claude-code":
                 if not srv.claude_code:
-                    raise ProviderError("The Claude Code backend is not built yet. Choose another model for this conversation.")
+                    raise ProviderError("The Claude Code backend is planned for v2. Choose another model for this conversation.")
                 answer, notice = await srv.claude_code.run(run, conversation, text, model_text, screen)
             else:
                 answer, notice = await self._local_loop(run, conversation, text, model_text, screen, mid, cfg)

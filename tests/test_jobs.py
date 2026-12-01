@@ -59,6 +59,15 @@ async def test_pause_and_delete_can_be_undone(srv):
     assert [j["name"] for j in srv.jobs.all()] == ["check the weather"]
 
 
+async def test_update_job_updates_fields_and_preserves_schedule_when_unchanged(srv):
+    job, _ = await srv.core.call_app_tool("scheduler", "schedule_task", {"name": "Morning", "prompt": "check mail", "when": "every weekday at 8"}, origin="owner")
+    updated, ctx = await srv.core.call_app_tool("scheduler", "update_job", {"job": job["id"], "name": "Mail digest", "does": "summarize mail", "when": job["when"]}, origin="owner")
+    assert updated["name"] == "Mail digest" and updated["when"] == job["when"]
+    assert srv.jobs.all()[0]["prompt"] == "summarize mail"
+    await srv.core.undo.undo(ctx.undo[0])
+    assert srv.jobs.all()[0]["name"] == "Morning" and srv.jobs.all()[0]["prompt"] == "check mail"
+
+
 async def test_reading_a_credentials_folder_asks_even_inside_a_shared_folder(srv, tmp_path):
     ssh = tmp_path / "shared" / ".ssh"
     ssh.mkdir()

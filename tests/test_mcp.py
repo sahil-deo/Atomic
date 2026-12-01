@@ -69,3 +69,229 @@ async def test_a_failing_server_shows_its_error(srv):
     s = await srv.mcp.start(cfg)
     await asyncio.wait_for(s.ready.wait(), 30)
     assert s.state == "failed" and s.error
+
+
+async def _start_asgi(app):
+    import socket
+    import uvicorn
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(32)
+    port = sock.getsockname()[1]
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(cfg)
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    for _ in range(100):
+        if server.started:
+            break
+        await asyncio.sleep(0.02)
+    assert server.started
+
+    async def stop():
+        server.should_exit = True
+        await asyncio.wait_for(task, 5)
+        sock.close()
+
+    return port, stop
+
+
+def _notes_mcp_app():
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.transport_security import TransportSecuritySettings
+    from mcp.types import ToolAnnotations
+    ms = MCPServer("httpnotes")
+    items = ["http note"]
+
+    @ms.tool(description="List HTTP notes.", annotations=ToolAnnotations(read_only_hint=True))
+    def list_notes() -> str:
+        return "\n".join(items)
+
+    @ms.tool(description="Add HTTP note.")
+    def add_note(text: str) -> str:
+        items.append(text)
+        return f"added: {text}"
+
+    return ms.streamable_http_app(transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+
+
+async def test_streamable_http_mcp_server_connects_and_enforces_approvals(srv):
+    port, stop_http = await _start_asgi(_notes_mcp_app())
+    try:
+        cfg = {"id": "httpnotes", "name": "HTTP Notes", "description": "Notes over HTTP.", "keywords": ["note"],
+               "transport": "http", "url": f"http://127.0.0.1:{port}/mcp", "enabled": True, "tools_off": []}
+        srv.settings.set([cfg], "mcp_servers")
+        s = await srv.mcp.start(cfg)
+        await asyncio.wait_for(s.ready.wait(), 15)
+        assert s.state == "running", s.error
+        run = make_run(srv)
+        res = await srv.mcp.call(run, "httpnotes", "list_notes", {})
+        assert res.ok and "http note" in res.content and run.untrusted
+        task = asyncio.ensure_future(srv.mcp.call(run, "httpnotes", "add_note", {"text": "over http"}))
+        card = await approve_next(srv, True)
+        assert card["tool"] == "httpnotes_add_note"
+        assert (await task).content == "added: over http"
+    finally:
+        await srv.mcp.stop_all()
+        await stop_http()
+
+
+async def test_streamable_http_mcp_oauth_flow_and_token_storage(srv):
+    import base64
+    import contextlib
+    import hashlib
+    import json
+    import urllib.parse
+    import httpx
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse, Response
+    from starlette.routing import Mount, Route
+    from atomic.server import create_app
+
+    mcp_app = _notes_mcp_app()
+    seen_auth: list[str] = []
+    codes: dict[str, str] = {}
+    base_holder: dict[str, str] = {}
+
+    async def prm(req):
+        base = base_holder["url"]
+        return JSONResponse({"resource": f"{base}/mcp", "authorization_servers": [base], "scopes_supported": ["notes"]})
+
+    async def as_meta(req):
+        base = base_holder["url"]
+        return JSONResponse({"issuer": base, "authorization_endpoint": f"{base}/authorize",
+                             "token_endpoint": f"{base}/token", "registration_endpoint": f"{base}/register",
+                             "response_types_supported": ["code"], "code_challenge_methods_supported": ["S256"]})
+
+    async def register(req):
+        d = await req.json()
+        return JSONResponse({"client_id": "mcp-dyn-cid", "client_secret": "mcp-dyn-sec",
+                             "redirect_uris": d.get("redirect_uris", []),
+                             "token_endpoint_auth_method": "client_secret_post"}, status_code=201)
+
+    async def token(req):
+        form = dict(urllib.parse.parse_qsl((await req.body()).decode()))
+        if form.get("grant_type") == "authorization_code":
+            expected_ch = codes.pop(form.get("code", ""), None)
+            verifier = form.get("code_verifier", "")
+            got_ch = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+            if not expected_ch or got_ch != expected_ch:
+                return JSONResponse({"error": "invalid_grant"}, status_code=400)
+        return JSONResponse({"access_token": "mcp-tok-1", "token_type": "Bearer", "expires_in": 3600,
+                             "refresh_token": "mcp-ref-1", "scope": "notes"})
+
+    class AuthGuard:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] == "http" and scope["path"] == "/mcp":
+                hdrs = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+                auth = hdrs.get("authorization", "")
+                seen_auth.append(auth)
+                if auth != "Bearer mcp-tok-1":
+                    base = base_holder["url"]
+                    resp = Response(status_code=401, headers={"WWW-Authenticate": f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource"'})
+                    await resp(scope, receive, send)
+                    return
+            await self.app(scope, receive, send)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        async with mcp_app.router.lifespan_context(mcp_app):
+            yield
+
+    outer = Starlette(routes=[
+        Route("/.well-known/oauth-protected-resource", prm),
+        Route("/.well-known/oauth-protected-resource/mcp", prm),
+        Route("/.well-known/oauth-authorization-server", as_meta),
+        Route("/register", register, methods=["POST"]),
+        Route("/token", token, methods=["POST"]),
+        Mount("/", app=AuthGuard(mcp_app)),
+    ], lifespan=lifespan)
+
+    port, stop_http = await _start_asgi(outer)
+    base_holder["url"] = f"http://127.0.0.1:{port}"
+    try:
+        srv.mcp.origin = "http://127.0.0.1:5080"
+        cfg = {"id": "httpoauth", "name": "OAuth Notes", "description": "OAuth MCP", "keywords": ["note"],
+               "transport": "http", "url": f"http://127.0.0.1:{port}/mcp", "oauth": True, "enabled": True, "tools_off": []}
+        srv.settings.set([cfg], "mcp_servers")
+        s = await srv.mcp.start(cfg)
+        await asyncio.wait_for(s.ready.wait(), 15)
+        assert s.state == "auth_needed" and s.auth_url
+
+        parsed = urllib.parse.urlparse(s.auth_url)
+        qs = dict(urllib.parse.parse_qsl(parsed.query))
+        assert qs["redirect_uri"] == "http://127.0.0.1:5080/api/mcp/httpoauth/oauth/callback"
+        codes["auth-code-1"] = qs["code_challenge"]
+
+        asgi_app = create_app(srv)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://127.0.0.1:5080") as client:
+            r = await client.get("/api/mcp/httpoauth/oauth/callback", params={"code": "auth-code-1", "state": qs["state"]})
+            assert r.status_code in (200, 307)
+
+        for _ in range(100):
+            if s.state == "running":
+                break
+            await asyncio.sleep(0.05)
+        assert s.state == "running", s.error
+        saved = json.loads(srv.core.secrets.get("mcp_oauth:httpoauth"))
+        assert saved["tokens"]["access_token"] == "mcp-tok-1" and saved["client_info"]["client_id"] == "mcp-dyn-cid"
+        res = await srv.mcp.call(make_run(srv), "httpoauth", "list_notes", {})
+        assert res.ok and "http note" in res.content
+        assert "Bearer mcp-tok-1" in seen_auth
+    finally:
+        await srv.mcp.stop_all()
+        await stop_http()
+
+
+async def test_edit_mcp_server_config(srv):
+    import httpx
+    from atomic.server import create_app
+
+    cfg = {
+        "id": "demo",
+        "name": "Demo",
+        "description": "Old desc",
+        "keywords": ["old"],
+        "transport": "stdio",
+        "command": "echo",
+        "args": ["hello"],
+        "enabled": False,
+        "tools_off": ["secret_tool"],
+        "projects": [],
+    }
+    srv.settings.set([cfg], "mcp_servers")
+
+    asgi_app = create_app(srv)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi_app), base_url="http://127.0.0.1:5080") as client:
+        r = await client.put(
+            "/api/mcp/demo",
+            json={
+                "name": "Demo Updated",
+                "description": "New desc",
+                "keywords": ["new", "mcp"],
+                "transport": "http",
+                "url": "https://example.com/mcp",
+                "oauth": True,
+                "client_id": "cid-123",
+                "projects": ["p1"],
+            },
+        )
+        assert r.status_code == 200, r.text
+        updated = r.json()
+        assert updated["id"] == "demo"
+        assert updated["name"] == "Demo Updated"
+        assert updated["description"] == "New desc"
+        assert updated["keywords"] == ["new", "mcp"]
+        assert updated["transport"] == "http"
+        assert updated["url"] == "https://example.com/mcp"
+        assert updated["oauth"] is True
+        assert updated["client_id"] == "cid-123"
+        assert updated["enabled"] is False
+        assert updated["tools_off"] == ["secret_tool"]
+        assert updated["projects"] == ["p1"]
+        assert "command" not in updated
+
+        missing = await client.put("/api/mcp/unknown", json={"name": "X", "command": "echo"})
+        assert missing.status_code == 400

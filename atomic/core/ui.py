@@ -5,6 +5,7 @@ The agent changes it through declarative ui_* tools; values come from fixed list
 from __future__ import annotations
 
 import copy
+import uuid
 
 from . import layout as L
 from .errors import ToolError
@@ -17,6 +18,15 @@ DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
 PARTS = ("sidebar", "statusbar", "topbar")
 DEFAULT_THEME = {"mode": "auto", "accent": "blue", "font": "system", "font_size": 14, "density": "normal", "radius": 8}
+
+
+def _strip_volatile_params(tree: dict) -> dict:
+    """Drop ephemeral view state (like calendar date) when saving or restoring a named layout."""
+    out = copy.deepcopy(tree)
+    for p in L.panels(out):
+        if p.get("app") == "gcal" and isinstance(p.get("params"), dict):
+            p["params"].pop("day", None)
+    return out
 
 
 class UI:
@@ -61,7 +71,20 @@ class UI:
         if app in names:
             return app
         for k, v in names.items():
-            if v.lower() == app or app in (k, v.lower()) or (len(app) > 2 and (app in k or app in v.lower())):
+            if v.lower() == app:
+                return k
+        aliases = {
+            "email": "gmail", "mail": "gmail", "inbox": "gmail",
+            "cal": "gcal", "calendar": "gcal", "agenda": "gcal",
+            "shell": "terminal", "bash": "terminal", "zsh": "terminal", "console": "terminal",
+            "cron": "scheduler", "jobs": "scheduler", "schedule": "scheduler",
+            "repos": "github", "git": "github",
+            "todo": "reminders", "tasks": "reminders", "prefs": "settings", "preferences": "settings", "config": "settings",
+        }
+        if aliases.get(app) in names:
+            return aliases[app]
+        for k, v in names.items():
+            if len(app) > 2 and (app in k or app in v.lower() or (len(v) > 2 and v.lower() in app)):
                 return k
         raise ToolError(f"There is no panel called {app!r}. Panels: {', '.join(sorted(names))}.")
 
@@ -75,7 +98,7 @@ class UI:
         if not name:
             raise ToolError("Give the layout a name.")
         allv = self.saved()
-        allv[name] = {"name": name, "layout": copy.deepcopy(self.layout), "project": project, "conversation": conversation}
+        allv[name] = {"name": name, "layout": _strip_volatile_params(self.layout), "project": project}
         self.core.db.kv_set("layouts", allv)
         self.core.bus.publish("layouts")
         return allv[name]
@@ -84,7 +107,9 @@ class UI:
         allv = self.saved()
         for k, v in allv.items():
             if k.lower() == name.strip().lower():
-                return v
+                out = {k2: v2 for k2, v2 in v.items() if k2 != "conversation"}
+                out["layout"] = _strip_volatile_params(v["layout"])
+                return out
         raise ToolError(f"No saved layout called {name!r}. Saved: {', '.join(allv) or 'none'}.")
 
     def rename_layout(self, old: str, new: str) -> None:
@@ -110,7 +135,45 @@ class UI:
     def prefs(self) -> dict:
         p = self.core.db.kv_get("ui_prefs", {})
         return {"theme": {**DEFAULT_THEME, **p.get("theme", {})}, "hidden": p.get("hidden", []), "keys": p.get("keys", {}),
-                "pins": p.get("pins", [])}
+                "leader": p.get("leader"), "leader_keys": p.get("leader_keys", {}), "pins": p.get("pins", []),
+                "prompts": p.get("prompts", []), "app_accounts": p.get("app_accounts", {})}
+
+    @staticmethod
+    def clean_app_accounts(raw) -> dict[str, list[str]]:
+        """Validate per-app enabled account email lists."""
+        if not isinstance(raw, dict):
+            raise ToolError("App account preferences must be an object.")
+        out: dict[str, list[str]] = {}
+        for k, v in raw.items():
+            app = str(k or "").strip()
+            if not app or not isinstance(v, list):
+                continue
+            out[app] = list(dict.fromkeys(str(x).strip() for x in v if str(x or "").strip()))
+        return out
+
+    @staticmethod
+    def clean_prompts(raw) -> list[dict]:
+        """Validate and normalize saved chat prompt buttons."""
+        if not isinstance(raw, list):
+            raise ToolError("Saved prompts must be a list.")
+        out = []
+        seen: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                first_line = text.splitlines()[0].strip()
+                title = first_line[:28] + ("…" if len(first_line) > 28 or "\n" in text else "")
+            pid = str(item.get("id") or "").strip() or uuid.uuid4().hex[:8]
+            while pid in seen:
+                pid = uuid.uuid4().hex[:8]
+            seen.add(pid)
+            out.append({"id": pid, "title": title[:60], "text": text})
+        return out
 
     def set_prefs(self, prefs: dict, label: str, conversation: str | None = None) -> str:
         before = self.core.db.kv_get("ui_prefs", {})

@@ -1,12 +1,19 @@
-"""Google Calendar: list, create, move and delete events, and find free time, across several Google accounts."""
+"""Google Calendar: list, create, move and delete events, including recurring and all-day events, across Google accounts."""
 from __future__ import annotations
 
+import asyncio
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from atomic.core.api import App, Tool, ToolError, human, parse_when
 
 CAL = "calendars/primary/events"
+_BYDAY = {"mon": "MO", "tue": "TU", "wed": "WE", "thu": "TH", "fri": "FR", "sat": "SA", "sun": "SU"}
+_HAS_TIME = re.compile(
+    r"(T\d{1,2}:\d{2}|\b\d{1,2}(?::|\.)\d{2}|\b\d{1,2}\s*(?:am|pm|a\.m\.|p\.m\.)|\bat\s+\d{1,2}\b|"
+    r"\b(?:morning|afternoon|evening|tonight|night|noon|midday|midnight)\b)",
+    re.I,
+)
 
 
 def day_range(text: str, now: datetime) -> tuple[datetime, datetime, str]:
@@ -49,16 +56,22 @@ def _view(e: dict, now: datetime) -> dict:
         when = f"{human(st.astimezone(now.tzinfo), now)}–{et.astimezone(now.tzinfo).strftime('%H:%M')}"
     else:
         when = f"{s.get('date')} (all day)"
-    out = {"id": e["id"], "title": e.get("summary") or "(no title)", "when": when}
+    out: dict = {"id": e["id"], "title": e.get("summary") or "(no title)", "when": when}
     if e.get("location"):
         out["where"] = e["location"]
     if e.get("attendees"):
         out["guests"] = [a.get("email") for a in e["attendees"]][:10]
+    if e.get("recurringEventId") or e.get("recurrence"):
+        out["recurring"] = True
+    if e.get("recurringEventId"):
+        out["series_id"] = e["recurringEventId"]
+    if e.get("recurrence"):
+        out["recurrence"] = e["recurrence"]
     return out
 
 
 async def _events(h, start: datetime, end: datetime, account: str | None, query: str | None = None) -> list[dict]:
-    params = {"timeMin": start.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true", "orderBy": "startTime", "maxResults": 100}
+    params = {"timeMin": start.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true", "orderBy": "startTime", "maxResults": 250}
     if query:
         params["q"] = query
     r = await h.call("google.calendar.read", path=CAL, params=params, account=account)
@@ -75,7 +88,10 @@ def render_events(result: dict, args: dict) -> str:
     if not result["events"]:
         return f"Nothing on your calendar {result['range']}." if result["range"] in ("today", "tomorrow", "this week", "next week") \
             else f"Nothing on your calendar on {result['range']}."
-    lines = [f"- **{e['when']}** {e['title']}" + (f" ({e['where']})" if e.get("where") else "") for e in result["events"]]
+    lines = [
+        f"- **{e['when']}** {e['title']}" + (" (recurring)" if e.get("recurring") else "") + (f" ({e['where']})" if e.get("where") else "")
+        for e in result["events"]
+    ]
     return f"Your calendar {result['range']}:\n" + "\n".join(lines)
 
 
@@ -92,47 +108,148 @@ async def _find(h, event: str, account: str | None) -> dict:
     return hits[0]
 
 
-def _times(when: str, minutes: int, now: datetime) -> tuple[datetime, datetime]:
+def _first_from_spec(spec: dict, now: datetime) -> tuple[datetime, str]:
+    """Turn a recurring parse_when spec into (first_start, RRULE)."""
+    if "daily" in spec:
+        h, mi = map(int, spec["daily"].split(":"))
+        st = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+        if st <= now:
+            st += timedelta(days=1)
+        return st, "RRULE:FREQ=DAILY"
+    if "weekly" in spec:
+        days = spec["weekly"] if isinstance(spec["weekly"], list) else [spec["weekly"]]
+        h, mi = map(int, spec.get("time", "09:00").split(":"))
+        byday = ",".join(_BYDAY[d[:3].lower()] for d in days)
+        want_wd = {list(_BYDAY).index(d[:3].lower()) for d in days}
+        for i in range(8):
+            cand = (now + timedelta(days=i)).replace(hour=h, minute=mi, second=0, microsecond=0)
+            if cand.weekday() in want_wd and cand > now:
+                return cand, f"RRULE:FREQ=WEEKLY;BYDAY={byday}"
+        raise ToolError("Could not find the next day for that weekly event.")
+    if "every_minutes" in spec:
+        mins = int(spec["every_minutes"])
+        if mins % 1440 == 0:
+            iv = max(1, mins // 1440)
+            return now.replace(second=0, microsecond=0) + timedelta(days=iv), f"RRULE:FREQ=DAILY;INTERVAL={iv}"
+        if mins % 60 == 0:
+            iv = max(1, mins // 60)
+            return now.replace(second=0, microsecond=0) + timedelta(hours=iv), f"RRULE:FREQ=HOURLY;INTERVAL={iv}"
+    raise ToolError("For repeating calendar events, use daily, weekly, weekdays, monthly, yearly, or a weekday like 'every Monday at 9'.")
+
+
+def _rrule(repeat: str, start_dt: date | datetime, now: datetime) -> str:
+    r = (repeat or "").strip()
+    if r.upper().startswith("RRULE:"):
+        return r.upper()
+    low = r.lower()
+    if low in ("daily", "every day"):
+        return "RRULE:FREQ=DAILY"
+    if low in ("weekdays", "every weekday"):
+        return "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+    if low in ("weekends", "every weekend"):
+        return "RRULE:FREQ=WEEKLY;BYDAY=SA,SU"
+    if low in ("weekly", "every week"):
+        code = list(_BYDAY.values())[start_dt.weekday()]
+        return f"RRULE:FREQ=WEEKLY;BYDAY={code}"
+    if low in ("monthly", "every month"):
+        return "RRULE:FREQ=MONTHLY"
+    if low in ("yearly", "annually", "every year"):
+        return "RRULE:FREQ=YEARLY"
+    m = re.fullmatch(r"every (\d+) (day|week|month|year)s?", low)
+    if m:
+        freq = {"day": "DAILY", "week": "WEEKLY", "month": "MONTHLY", "year": "YEARLY"}[m.group(2)]
+        return f"RRULE:FREQ={freq};INTERVAL={int(m.group(1))}"
+    spec = parse_when(low if low.startswith(("every", "each", "daily", "weekly")) else f"every {low}", now)
+    _, rule = _first_from_spec(spec, now)
+    return rule
+
+
+def _date_for(when: str, now: datetime) -> date:
+    w = (when or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", w):
+        return date.fromisoformat(w)
+    d, _, _ = day_range(w, now)
+    return d.date()
+
+
+def _times(when: str, minutes: int, now: datetime) -> tuple[datetime, datetime, list[str] | None]:
     spec = parse_when(when, now)
-    if "at" not in spec:
-        raise ToolError("Give one time for the event, like 'tomorrow 3pm'. Repeating events are not supported yet.")
-    st = datetime.fromisoformat(spec["at"])
-    return st, st + timedelta(minutes=minutes)
+    if "at" in spec:
+        st = datetime.fromisoformat(spec["at"])
+        return st, st + timedelta(minutes=minutes), None
+    st, rule = _first_from_spec(spec, now)
+    return st, st + timedelta(minutes=minutes), [rule]
 
 
 async def create_event(h, title: str, when: str, minutes: int = 60, guests: list[str] | None = None, where: str = "",
-                       account: str | None = None) -> dict:
+                       description: str = "", repeat: str = "", all_day: bool = False, account: str | None = None) -> dict:
     now = h.now()
-    st, en = _times(when, minutes, now)
-    body = {"summary": title, "start": {"dateTime": st.isoformat()}, "end": {"dateTime": en.isoformat()}}
+    is_date_only = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", (when or "").strip()))
+    if all_day or (is_date_only and not _HAS_TIME.search(when or "")):
+        d = _date_for(when, now)
+        days = max(1, (minutes + 1439) // 1440) if minutes and minutes >= 1440 else 1
+        body: dict = {"summary": title, "start": {"date": d.isoformat()}, "end": {"date": (d + timedelta(days=days)).isoformat()}}
+        rules = [_rrule(repeat, d, now)] if repeat else None
+        what = f"Add all-day event {title} on {d.isoformat()}"
+    else:
+        st, en, rules = _times(when, minutes, now)
+        if repeat:
+            rules = [_rrule(repeat, st, now)]
+        body = {"summary": title, "start": {"dateTime": st.isoformat()}, "end": {"dateTime": en.isoformat()}}
+        what = f"Add {title} to the calendar, {human(st, now)}"
+    if rules:
+        body["recurrence"] = rules
+        what += f" ({rules[0].removeprefix('RRULE:').lower()})"
     if where:
         body["location"] = where
+    if description:
+        body["description"] = description
     if guests:
         body["attendees"] = [{"email": g} for g in guests]
     e = await h.call("google.calendar.write", path=CAL, body=body, params={"sendUpdates": "all" if guests else "none"}, account=account,
-                     what=f"Add {title} to the calendar, {human(st, now)}")
+                     what=what)
     return _view(e, now)
 
 
-async def move_event(h, event: str, when: str, account: str | None = None) -> dict:
+async def move_event(h, event: str, when: str, minutes: int | None = None, all_day: bool | None = None,
+                     all_repeats: bool = False, account: str | None = None) -> dict:
     now = h.now()
     e = await _find(h, event, account)
     s, en = e.get("start", {}), e.get("end", {})
-    if not s.get("dateTime"):
-        raise ToolError("All-day events cannot be moved to a time yet.")
-    length = int((datetime.fromisoformat(en["dateTime"]) - datetime.fromisoformat(s["dateTime"])).total_seconds() // 60)
-    st, ent = _times(when, length, now)
-    body = {"start": {"dateTime": st.isoformat()}, "end": {"dateTime": ent.isoformat()}, "summary": e.get("summary")}
-    r = await h.call("google.calendar.write", path=f"{CAL}/{e['id']}", method="PATCH", body=body,
-                     params={"sendUpdates": "all" if e.get("attendees") else "none"}, account=account,
-                     what=f"Move {e.get('summary')} to {human(st, now)}")
+    was_timed = bool(s.get("dateTime"))
+    has_time = bool(_HAS_TIME.search(when or ""))
+    want_all_day = all_day if all_day is not None else (not was_timed and not has_time)
+
+    target_id = (e.get("recurringEventId") if all_repeats else None) or e["id"]
+    if want_all_day:
+        span_days = 1 if was_timed else max(1, (date.fromisoformat(en["date"]) - date.fromisoformat(s["date"])).days)
+        d = _date_for(when, now)
+        start_obj = {"date": d.isoformat(), **({"dateTime": None} if was_timed else {})}
+        end_obj = {"date": (d + timedelta(days=span_days)).isoformat(), **({"dateTime": None} if was_timed else {})}
+        what = f"Move {e.get('summary')} to {d.isoformat()} (all day)"
+    else:
+        if was_timed:
+            length = minutes or max(15, int((datetime.fromisoformat(en["dateTime"]) - datetime.fromisoformat(s["dateTime"])).total_seconds() // 60))
+        else:
+            length = minutes or 60
+        st, ent, _ = _times(when, length, now)
+        start_obj = {"dateTime": st.isoformat(), **({} if was_timed else {"date": None})}
+        end_obj = {"dateTime": ent.isoformat(), **({} if was_timed else {"date": None})}
+        what = f"Move {e.get('summary')} to {human(st, now)}"
+
+    body = {"start": start_obj, "end": end_obj, "summary": e.get("summary")}
+    r = await h.call("google.calendar.write", path=f"{CAL}/{target_id}", method="PATCH", body=body,
+                     params={"sendUpdates": "all" if e.get("attendees") else "none"}, account=account, what=what)
     return _view(r, now)
 
 
-async def delete_event(h, event: str, account: str | None = None) -> dict:
+async def delete_event(h, event: str, all_repeats: bool = False, account: str | None = None) -> dict:
     e = await _find(h, event, account)
-    await h.call("google.calendar.delete", path=f"{CAL}/{e['id']}", account=account, what=f"Delete {e.get('summary')} ({_start(e)[:16]})")
-    return {"deleted": e.get("summary")}
+    target_id = (e.get("recurringEventId") if all_repeats else None) or e["id"]
+    is_series = bool(all_repeats and e.get("recurringEventId"))
+    what = f"Delete {'series ' if is_series else ''}{e.get('summary')} ({_start(e)[:16]})"
+    await h.call("google.calendar.delete", path=f"{CAL}/{target_id}", account=account, what=what)
+    return {"deleted": e.get("summary"), **({"series": True} if is_series else {})}
 
 
 async def find_free_time(h, day: str = "today", minutes: int = 30, account: str | None = None) -> dict:
@@ -167,16 +284,162 @@ def render_free(result: dict, args: dict) -> str:
     return f"Free {result['range']} (9:00–18:00):\n" + "\n".join(f"- {s}" for s in result["free"])
 
 
-async def week(h, start: str, days: int = 7, account: str | None = None) -> dict:
-    """Panel only: events from a date for some days."""
+def _panel_event(e: dict, now: datetime, account: str | None = None) -> dict:
+    s, en = e.get("start") or {}, e.get("end") or {}
+    out = {
+        **_view(e, now),
+        "start": _start(e),
+        "end": en.get("dateTime") or en.get("date") or "",
+        "all_day": not s.get("dateTime"),
+        "description": e.get("description") or "",
+        "attendees": [{"email": a.get("email", ""), "status": a.get("responseStatus", "")} for a in e.get("attendees") or [] if a.get("email")],
+        "organizer": (e.get("organizer") or {}).get("email") or "",
+        "html_link": e.get("htmlLink") or "",
+    }
+    if account:
+        out["account"] = account
+    return out
+
+
+def _aware(dt_str: str, now: datetime) -> datetime:
+    dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=now.tzinfo)
+
+
+def _event_sort_key(e: dict, now: datetime) -> tuple[float, int, str]:
+    raw = e.get("start") or ""
+    try:
+        dt = _aware(raw, now) if "T" in raw else datetime.fromisoformat(raw[:10]).replace(tzinfo=now.tzinfo)
+        ts = dt.timestamp()
+    except ValueError:
+        ts = 0.0
+    return (ts, 0 if e.get("all_day") else 1, (e.get("title") or "").lower())
+
+
+async def week(h, start: str, days: int = 7, account: str | None = None, accounts: list[str] | None = None) -> dict:
+    """Panel only: events from a date for some days, optionally combined across accounts."""
     now = h.now()
     st = datetime.fromisoformat(start).replace(tzinfo=now.tzinfo)
-    evs = await _events(h, st, st + timedelta(days=days), account)
-    return {"events": [{**_view(e, now), "start": _start(e), "end": (e.get("end") or {}).get("dateTime") or (e.get("end") or {}).get("date")} for e in evs]}
+    end = st + timedelta(days=days)
+    target = list(dict.fromkeys(a for a in (accounts or []) if a))
+    if not target:
+        evs = await _events(h, st, end, account)
+        return {"events": [_panel_event(e, now, account) for e in evs]}
+    results = await asyncio.gather(*(_events(h, st, end, acc) for acc in target), return_exceptions=True)
+    merged: list[dict] = []
+    errors: list[dict] = []
+    for acc, r in zip(target, results):
+        if isinstance(r, Exception):
+            errors.append({"account": acc, "error": str(r)})
+            continue
+        merged.extend(_panel_event(e, now, acc) for e in r)
+    if errors and not merged and len(errors) == len(target):
+        raise ToolError(errors[0]["error"])
+    merged.sort(key=lambda e: _event_sort_key(e, now))
+    out: dict = {"events": merged}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+async def get_event(h, id: str, account: str | None = None) -> dict:
+    """Panel only: fetch one event (or master recurring event) by ID."""
+    now = h.now()
+    e = await h.call("google.calendar.read", path=f"{CAL}/{id}", account=account)
+    return _panel_event(e, now)
+
+
+async def save_event(h, title: str, start: str, end: str = "", all_day: bool = False, where: str = "",
+                     description: str = "", guests: list[str] | None = None, repeat: str = "",
+                     account: str | None = None) -> dict:
+    """Panel only: create an event from exact form fields."""
+    if not title.strip():
+        raise ToolError("Give the event a title.")
+    now = h.now()
+    if all_day:
+        sd = date.fromisoformat(start[:10])
+        ed = date.fromisoformat(end[:10]) if end else (sd + timedelta(days=1))
+        if ed <= sd:
+            ed = sd + timedelta(days=1)
+        body: dict = {"summary": title.strip(), "start": {"date": sd.isoformat()}, "end": {"date": ed.isoformat()}}
+        rules = [_rrule(repeat, sd, now)] if repeat else None
+    else:
+        st = _aware(start, now)
+        et = _aware(end, now) if end else (st + timedelta(hours=1))
+        if et <= st:
+            et = st + timedelta(minutes=30)
+        body = {"summary": title.strip(), "start": {"dateTime": st.isoformat()}, "end": {"dateTime": et.isoformat()}}
+        rules = [_rrule(repeat, st, now)] if repeat else None
+    if rules:
+        body["recurrence"] = rules
+    if where.strip():
+        body["location"] = where.strip()
+    if description.strip():
+        body["description"] = description.strip()
+    clean_guests = [g.strip() for g in (guests or []) if g.strip()]
+    if clean_guests:
+        body["attendees"] = [{"email": g} for g in clean_guests]
+    e = await h.call("google.calendar.write", path=CAL, body=body, params={"sendUpdates": "all" if clean_guests else "none"},
+                     account=account, what=f"Add {title.strip()}")
+    return _panel_event(e, now)
+
+
+async def update_event(h, id: str, title: str | None = None, start: str | None = None, end: str | None = None,
+                       all_day: bool | None = None, where: str | None = None, description: str | None = None,
+                       guests: list[str] | None = None, repeat: str | None = None,
+                       account: str | None = None) -> dict:
+    """Panel only: edit an existing event (or series master) by ID."""
+    now = h.now()
+    cur = await h.call("google.calendar.read", path=f"{CAL}/{id}", account=account)
+    was_timed = bool((cur.get("start") or {}).get("dateTime"))
+    want_all_day = all_day if all_day is not None else not was_timed
+    body: dict = {}
+    if title is not None:
+        if not title.strip():
+            raise ToolError("Give the event a title.")
+        body["summary"] = title.strip()
+    if start is not None:
+        if want_all_day:
+            sd = date.fromisoformat(start[:10])
+            ed = date.fromisoformat(end[:10]) if end else (sd + timedelta(days=1))
+            if ed <= sd:
+                ed = sd + timedelta(days=1)
+            body["start"] = {"date": sd.isoformat(), **({"dateTime": None} if was_timed else {})}
+            body["end"] = {"date": ed.isoformat(), **({"dateTime": None} if was_timed else {})}
+        else:
+            st = _aware(start, now)
+            et = _aware(end, now) if end else (st + timedelta(hours=1))
+            if et <= st:
+                et = st + timedelta(minutes=30)
+            body["start"] = {"dateTime": st.isoformat(), **({} if was_timed else {"date": None})}
+            body["end"] = {"dateTime": et.isoformat(), **({} if was_timed else {"date": None})}
+    if where is not None:
+        body["location"] = where.strip()
+    if description is not None:
+        body["description"] = description
+    if guests is not None:
+        body["attendees"] = [{"email": g.strip()} for g in guests if g.strip()]
+    if repeat is not None:
+        if repeat == "":
+            if cur.get("recurrence"):
+                body["recurrence"] = []
+        else:
+            ref_dt = date.fromisoformat(start[:10]) if (start and want_all_day) else (_aware(start, now) if start else now)
+            body["recurrence"] = [_rrule(repeat, ref_dt, now)]
+    r = await h.call("google.calendar.write", path=f"{CAL}/{id}", method="PATCH", body=body,
+                     params={"sendUpdates": "all" if (guests or cur.get("attendees")) else "none"}, account=account,
+                     what=f"Update {body.get('summary') or cur.get('summary', 'event')}")
+    return _panel_event(r, now)
+
+
+async def delete_panel_event(h, id: str, title: str = "", account: str | None = None) -> dict:
+    """Panel only: delete an event (or series master) by ID."""
+    await h.call("google.calendar.delete", path=f"{CAL}/{id}", account=account, what=f"Delete {title or id}")
+    return {"deleted": id}
 
 
 ACCOUNT = {"type": "string", "description": "which Google account; empty for the first"}
-WHEN = {"type": "string", "description": "the owner's words, like 'tomorrow 3pm' or 'friday 10:30'"}
+WHEN = {"type": "string", "description": "the owner's words, like 'tomorrow 3pm' or 'every monday at 9'"}
 
 APP = App(
     id="gcal",
@@ -190,16 +453,39 @@ APP = App(
         Tool("list_events", "List calendar events for a day or week.", list_events,
              {"day": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday or a date"}, "account": ACCOUNT},
              render=render_events),
-        Tool("create_event", "Create a calendar event.", create_event,
+        Tool("create_event", "Create a calendar event (one-off, all-day or repeating).", create_event,
              {"title": {"type": "string"}, "when": WHEN, "minutes": {"type": "integer", "description": "length, default 60"},
-              "guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses"}, "where": {"type": "string"}, "account": ACCOUNT},
+              "guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses"}, "where": {"type": "string"},
+              "description": {"type": "string"},
+              "repeat": {"type": "string", "description": "optional repeat: daily, weekly, weekdays, monthly, yearly"},
+              "all_day": {"type": "boolean", "description": "true for an all-day event"}, "account": ACCOUNT},
              ("title", "when")),
-        Tool("move_event", "Move a calendar event to a new time.", move_event,
-             {"event": {"type": "string", "description": "words from the event title"}, "when": WHEN, "account": ACCOUNT}, ("event", "when")),
+        Tool("move_event", "Move a calendar event to a new time or day.", move_event,
+             {"event": {"type": "string", "description": "words from the event title"}, "when": WHEN,
+              "minutes": {"type": "integer", "description": "optional duration when moving an all-day event to a time"},
+              "all_day": {"type": "boolean", "description": "true to make all-day, false to give a time"},
+              "all_repeats": {"type": "boolean", "description": "true to move every repeat, false for just one"}, "account": ACCOUNT},
+             ("event", "when")),
         Tool("delete_event", "Delete a calendar event.", delete_event,
-             {"event": {"type": "string", "description": "words from the event title"}, "account": ACCOUNT}, ("event",)),
+             {"event": {"type": "string", "description": "words from the event title"},
+              "all_repeats": {"type": "boolean", "description": "true to delete the whole repeating series"}, "account": ACCOUNT},
+             ("event",)),
         Tool("find_free_time", "Find free time in the calendar.", find_free_time,
              {"day": {"type": "string"}, "minutes": {"type": "integer"}, "account": ACCOUNT}, render=render_free),
-        Tool("week", "Events for the panel.", week, {"start": {"type": "string"}, "days": {"type": "integer"}, "account": ACCOUNT}, ("start",), model=False),
+        Tool("week", "Events for the panel.", week,
+             {"start": {"type": "string"}, "days": {"type": "integer"}, "account": ACCOUNT,
+              "accounts": {"type": "array", "items": {"type": "string"}}}, ("start",), model=False),
+        Tool("get_event", "Event details for the panel.", get_event, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
+        Tool("save_event", "Create event from panel.", save_event,
+             {"title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"}, "all_day": {"type": "boolean"},
+              "where": {"type": "string"}, "description": {"type": "string"}, "guests": {"type": "array", "items": {"type": "string"}},
+              "repeat": {"type": "string"}, "account": ACCOUNT}, ("title", "start"), model=False),
+        Tool("update_event", "Update event from panel.", update_event,
+             {"id": {"type": "string"}, "title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"},
+              "all_day": {"type": "boolean"}, "where": {"type": "string"}, "description": {"type": "string"},
+              "guests": {"type": "array", "items": {"type": "string"}}, "repeat": {"type": "string"}, "account": ACCOUNT},
+             ("id",), model=False),
+        Tool("delete_panel_event", "Delete event from panel.", delete_panel_event,
+             {"id": {"type": "string"}, "title": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
     ],
 )

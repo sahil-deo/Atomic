@@ -4,7 +4,7 @@
 
 Atomic is a personal assistant that runs on your own computer. It works with your mail, calendar, code, files, terminal and the web through **apps** and through any **MCP server** you add. It asks before doing anything that matters, and you can rearrange its whole interface by asking.
 
-It works with any model: a small local one through Ollama, any API with a key, or Claude Code as the backend. It is designed so that **a 4B local model is enough**, which keeps it fast and reliable everywhere. Larger models only make it better.
+It works with any model: a small local one through Ollama or any API with a key (with agent backends like Claude Code planned for v2). It is designed so that **a 4B local model is enough**, which keeps it fast and reliable everywhere. Larger models only make it better.
 
 The model **uses** apps and tools. It never writes app code. New apps are written by a capable coding agent working in this repository, reviewed by the owner, and shipped like any other code.
 
@@ -100,17 +100,15 @@ Each saved model has a **profile**: context size, whether it supports native too
 
 The owner chooses a default model, and can override it per project and per conversation.
 
-### 8.2 Agent backends: Claude Code
+### 8.2 Agent backends (v2)
 
-An agent backend is an outside agent that runs its own loop. The first is **Claude Code**:
+An agent backend is an outside agent that runs its own loop (such as **Claude Code** or agents speaking the Agent Client Protocol):
 
-- Atomic runs Claude Code headless (through the Claude Agent SDK or the CLI's streaming JSON mode; check the current docs for which fits best).
-- Atomic exposes its own tools (apps, MCP servers, project limits) to Claude Code through a **local MCP server**, one session per conversation.
-- Claude Code's own file and shell tools are limited to the project folder or turned off, so it acts through Atomic's tools.
-- Claude Code's permission requests are routed to Atomic's approval cards (the SDK provides a permission callback for this). The owner approves in one place, whatever the backend.
+- Atomic runs the backend headless (for Claude Code, through the Claude Agent SDK or the CLI's streaming JSON mode).
+- Atomic exposes its own tools (apps, MCP servers, project limits) through a **local MCP server**, one session per conversation.
+- Built-in file and shell tools are limited to the project folder or turned off, so it acts through Atomic's tools.
+- Permission requests are routed to Atomic's approval cards so the owner approves in one place, whatever the backend.
 - Its replies and tool calls stream into the normal chat.
-
-Other agents that speak the Agent Client Protocol (ACP) can be added the same way later.
 
 ### 8.3 Private data and cloud models
 
@@ -399,10 +397,9 @@ Each ends with tests green, the smoke check clean, and a short report of what wa
 10. **Google.** Connector with several accounts; Gmail (the completeness test), Calendar.
 11. **GitHub and Web.** GitHub connector and app; search connector and web research.
 12. **Scheduler.** Agentic and script jobs.
-13. **Claude Code backend.** Atomic's MCP server, headless Claude Code, approvals routed to Atomic's cards.
 
 ## 16. Later (v2)
 
+- **Claude Code backend** (moved from v1 Milestone 13) and other ACP agent backends: Atomic's local MCP server, headless runner, and permission routing to Atomic's approval cards.
 - Voice input and spoken replies. Voice never approves anything.
-- Other ACP agent backends.
 - Packaged installers for each OS.

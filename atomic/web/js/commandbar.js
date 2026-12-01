@@ -18,8 +18,8 @@ function score(q, text) {
 }
 
 /** Show a list and resolve with the chosen item (or null). items: [{label, hint?, value}] */
-export function pick(placeholder, items, { allowText = false } = {}) {
-  close();
+export function pick(placeholder, items, { allowText = false, textLabel = "Ask Atomic" } = {}) {
+  close(true);
   return new Promise((resolve) => {
     const input = h("input", { class: "bar-input", placeholder, "aria-label": placeholder });
     const ul = h("ul", { class: "bar-list", role: "listbox" });
@@ -29,7 +29,7 @@ export function pick(placeholder, items, { allowText = false } = {}) {
     const draw = () => {
       const q = input.value.trim();
       shown = items.map((it) => ({ it, s: score(q, `${it.label} ${it.hint || ""}`) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.it);
-      if (allowText && q) shown.push({ label: `Ask Atomic: ${q}`, value: { text: q }, hint: "Enter" });
+      if (allowText && q) shown.push({ label: `${textLabel}: ${q}`, value: { text: q }, hint: "Enter" });
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       clear(ul);
       shown.slice(0, 50).forEach((it, i) => ul.append(h("li", { class: i === sel ? "sel" : "", role: "option",
@@ -51,9 +51,14 @@ export function pick(placeholder, items, { allowText = false } = {}) {
   });
 }
 
-export function close() {
-  overlay?.remove();
+export function close(immediate = false) {
+  if (immediate) document.querySelectorAll(".bar-overlay").forEach((x) => x.remove());
+  if (!overlay) return;
+  const el = overlay;
   overlay = null;
+  if (immediate) { el.remove(); return; }
+  el.classList.add("closing");
+  setTimeout(() => el.remove(), 170);
 }
 
 export async function open() {

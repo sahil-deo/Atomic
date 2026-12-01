@@ -44,6 +44,7 @@ Settings, General, or give a project its own folders.
 uv pip install -e ".[dev]"
 .venv/bin/python -m pytest -q             # tests (no network, no real date or time zone)
 node scripts/smoke.mjs                    # starts a throwaway server, opens every panel in headless Chrome, fails on console errors
+node scripts/verify_ui.mjs                # exercises concurrent runs, replay, layout drag-and-drop, and settings in headless Chrome
 .venv/bin/python evals/routing.py         # routing eval against the real 4B model (needs Ollama, about 2 minutes)
 .venv/bin/python scripts/new_app.py <id>  # a new app from the commented reference app
 ```

@@ -16,6 +16,7 @@ and gmail.send is sensitive, so sharing the client with others needs Google's ve
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -31,6 +32,7 @@ from starlette.routing import Route
 
 from ..core.errors import ToolError
 from ..core.registry import CoreTool
+from ..core.text import extract_text
 
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN = "https://oauth2.googleapis.com/token"
@@ -60,6 +62,7 @@ class Google:
         self.srv = srv
         self.http = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=8))
         self.tokens: dict[str, tuple[str, float]] = {}   # email -> (access token, expiry)
+        self._token_locks: dict[str, asyncio.Lock] = {}
         self.pending: dict[str, dict] = {}                # state -> {verifier, redirect, scopes}
 
     # accounts
@@ -100,22 +103,27 @@ class Google:
         tok = self.tokens.get(email)
         if tok and tok[1] > time.time() + 60:
             return tok[0]
-        refresh = self.srv.core.secrets.get(f"google:{email}")
-        if not refresh:
-            raise ToolError(f"{email} needs to sign in again in Settings, Accounts.")
-        cid, csecret = self.client()
-        data = {"client_id": cid, "grant_type": "refresh_token", "refresh_token": refresh}
-        if csecret:
-            data["client_secret"] = csecret
-        r = await self.http.post(TOKEN, data=data)
-        if r.status_code != 200:
-            err = r.json().get("error", "") if r.headers.get("content-type", "").startswith("application/json") else ""
-            if err == "invalid_grant":
-                raise ToolError(f"Google ended the sign-in for {email} (apps in Testing mode expire after 7 days). Sign in again in Settings, Accounts.")
-            raise ToolError(f"Google refused to refresh the sign-in for {email} ({r.status_code}).")
-        d = r.json()
-        self.tokens[email] = (d["access_token"], time.time() + int(d.get("expires_in", 3600)))
-        return d["access_token"]
+        lock = self._token_locks.setdefault(email, asyncio.Lock())
+        async with lock:
+            tok = self.tokens.get(email)
+            if tok and tok[1] > time.time() + 60:
+                return tok[0]
+            refresh = self.srv.core.secrets.get(f"google:{email}")
+            if not refresh:
+                raise ToolError(f"{email} needs to sign in again in Settings, Accounts.")
+            cid, csecret = self.client()
+            data = {"client_id": cid, "grant_type": "refresh_token", "refresh_token": refresh}
+            if csecret:
+                data["client_secret"] = csecret
+            r = await self.http.post(TOKEN, data=data)
+            if r.status_code != 200:
+                err = r.json().get("error", "") if r.headers.get("content-type", "").startswith("application/json") else ""
+                if err == "invalid_grant":
+                    raise ToolError(f"Google ended the sign-in for {email} (apps in Testing mode expire after 7 days). Sign in again in Settings, Accounts.")
+                raise ToolError(f"Google refused to refresh the sign-in for {email} ({r.status_code}).")
+            d = r.json()
+            self.tokens[email] = (d["access_token"], time.time() + int(d.get("expires_in", 3600)))
+            return d["access_token"]
 
     async def request(self, entry: str, account: str | None, method: str, url: str, params: dict | None = None,
                       body: dict | None = None, raw: bool = False):
@@ -210,9 +218,10 @@ def setup(srv) -> None:
             raise ToolError("google.gmail.modify only changes labels or moves to the trash.")
         return await g.request("google.gmail.modify", account, "POST", _gmail_path(p), None, body or {})
 
-    async def gmail_draft(ctx, to: str, subject: str, body: str, account: str | None = None, cc: str = "",
-                          thread_id: str | None = None, in_reply_to: str | None = None):
-        raw = _mime(to, subject, body, cc, "", in_reply_to)
+    async def gmail_draft(ctx, to: str, subject: str, body: str = "", account: str | None = None, cc: str = "",
+                          thread_id: str | None = None, in_reply_to: str | None = None,
+                          html: str = "", attachments: list[dict] | None = None):
+        raw = _mime(to, subject, body, cc, "", in_reply_to, html=html, attachments=attachments)
         msg = {"raw": raw, **({"threadId": thread_id} if thread_id else {})}
         d = await g.request("google.gmail.draft", account, "POST", GMAIL + "drafts", None, {"message": msg})
 
@@ -222,9 +231,10 @@ def setup(srv) -> None:
         ctx.add_undo(f"Drafted {subject[:50]}", undo)
         return {"draft_id": d["id"], "thread_id": d.get("message", {}).get("threadId")}
 
-    async def gmail_send(ctx, to: str, subject: str, body: str, account: str | None = None, cc: str = "", bcc: str = "",
-                         thread_id: str | None = None, in_reply_to: str | None = None):
-        raw = _mime(to, subject, body, cc, bcc, in_reply_to)
+    async def gmail_send(ctx, to: str, subject: str, body: str = "", account: str | None = None, cc: str = "", bcc: str = "",
+                         thread_id: str | None = None, in_reply_to: str | None = None,
+                         html: str = "", attachments: list[dict] | None = None):
+        raw = _mime(to, subject, body, cc, bcc, in_reply_to, html=html, attachments=attachments)
         msg = {"raw": raw, **({"threadId": thread_id} if thread_id else {})}
         d = await g.request("google.gmail.send", account, "POST", GMAIL + "messages/send", None, msg)
         return {"sent": True, "id": d.get("id"), "thread_id": d.get("threadId")}
@@ -238,7 +248,12 @@ def setup(srv) -> None:
         fields["Subject"] = args.get("subject", "")
         if args.get("account"):
             fields["From"] = args["account"]
-        return {"fields": fields, "body": args.get("body", "")}
+        if args.get("html"):
+            fields["Format"] = "HTML"
+        if args.get("attachments"):
+            fields["Attachments"] = ", ".join(a.get("filename", "file") for a in args["attachments"])
+        body_text = args.get("body") or (extract_text(args["html"])[1] if args.get("html") else "")
+        return {"fields": fields, "body": body_text}
 
     async def modify_detail(args: dict) -> dict:
         return {"fields": {"Change": args.get("what") or args.get("path", ""), **({"Account": args["account"]} if args.get("account") else {})},
@@ -270,6 +285,8 @@ def setup(srv) -> None:
                 fields[label] = b[k].get("dateTime") or b[k].get("date")
         if b.get("attendees"):
             fields["Guests"] = ", ".join(a.get("email", "") for a in b["attendees"])
+        if b.get("recurrence"):
+            fields["Repeats"] = ", ".join(b["recurrence"])
         if (args.get("params") or {}).get("sendUpdates") not in (None, "none"):
             fields["Emails guests"] = "yes"
         return {"fields": fields or {"Change": args.get("path", "")}, "body": b.get("description", "")}
@@ -335,9 +352,12 @@ def _callback(g: Google):
     return handle
 
 
-def _mime(to: str, subject: str, body: str, cc: str = "", bcc: str = "", in_reply_to: str | None = None) -> str:
+def _mime(to: str, subject: str, body: str = "", cc: str = "", bcc: str = "", in_reply_to: str | None = None,
+          html: str = "", attachments: list[dict] | None = None) -> str:
     if not to.strip():
         raise ToolError("Say who to send it to.")
+    if not body and not html:
+        raise ToolError("Say what to write in the message.")
     m = EmailMessage()
     m["To"] = to
     if cc:
@@ -348,5 +368,19 @@ def _mime(to: str, subject: str, body: str, cc: str = "", bcc: str = "", in_repl
     if in_reply_to:
         m["In-Reply-To"] = in_reply_to
         m["References"] = in_reply_to
-    m.set_content(body)
+    plain = body or extract_text(html)[1]
+    m.set_content(plain)
+    if html:
+        m.add_alternative(html, subtype="html")
+    for att in attachments or []:
+        raw_b64 = att.get("data_b64", "")
+        if not raw_b64:
+            continue
+        if "-" in raw_b64 or "_" in raw_b64:
+            data = base64.urlsafe_b64decode(raw_b64 + "=" * (-len(raw_b64) % 4))
+        else:
+            data = base64.b64decode(raw_b64)
+        mt = att.get("mime_type") or "application/octet-stream"
+        maintype, _, subtype = mt.partition("/")
+        m.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=att.get("filename") or "attachment")
     return base64.urlsafe_b64encode(m.as_bytes()).decode()

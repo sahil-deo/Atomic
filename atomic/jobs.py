@@ -184,6 +184,30 @@ def setup(srv) -> None:
         asyncio.ensure_future(jobs.fire(row, False))
         return {"started": j["name"]}
 
+    async def update(ctx, job: str, name: str | None = None, does: str | None = None, schedule: dict | None = None):
+        j = jobs.find(job)
+        before = srv.core.timers.get(OWNER, j["id"])
+        spec = validate(schedule) if schedule is not None else before["schedule"]
+        key = "prompt" if j["kind"] == "agent" else "command"
+        new_does = (does.strip() if does is not None else "") or before["payload"][key]
+        if j["kind"] == "script" and does is not None:
+            c = classify(new_does)
+            if c["class"] == "refuse":
+                raise ToolError(c["reason"])
+        new_name = (name.strip() if name is not None else "") or j["name"]
+        payload = {**before["payload"], "name": new_name, key: new_does}
+        row = srv.core.timers.set(OWNER, j["id"], spec, payload, before["project"])
+        if before["paused"]:
+            srv.core.timers.pause(OWNER, j["id"], True)
+
+        async def undo():
+            srv.core.timers.restore(before)
+            srv.bus.publish("jobs")
+
+        ctx.add_undo(f"Updated {new_name}", undo)
+        srv.bus.publish("jobs")
+        return {"id": j["id"], "name": new_name, "when": row["describe"]}
+
     reg.add(CoreTool("schedule.task", "write", task, reversible=True, describe="Schedule {name}"))
     reg.add(CoreTool("schedule.script", "exec", script, describe="Schedule a script: {name}", detail=script_detail))
     reg.add(CoreTool("schedule.jobs", "read", listing))
@@ -191,3 +215,4 @@ def setup(srv) -> None:
     reg.add(CoreTool("schedule.job_delete", "write", delete, reversible=True, describe="Delete the job {job}"))
     reg.add(CoreTool("schedule.job_runs", "read", runs))
     reg.add(CoreTool("schedule.job_run_now", "exec", run_now, describe="Run {job} now"))
+    reg.add(CoreTool("schedule.job_update", "write", update, reversible=True, describe="Update {job}"))

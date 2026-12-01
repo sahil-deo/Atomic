@@ -1,6 +1,0 @@
-[
-  {"text": "search the web for the latest news on the James Webb telescope", "tool": "web_research", "args": {"question": "webb"}},
-  {"text": "look up how tall the Eiffel Tower is", "tool": "web_research", "args": {"question": "eiffel"}},
-  {"text": "read the page https://example.com/article", "tool": "web_read_page", "args": {"url": "example.com/article"}},
-  {"text": "what's on this website: news.ycombinator.com", "tool": "web_read_page", "args": {"url": "news.ycombinator.com"}}
-]

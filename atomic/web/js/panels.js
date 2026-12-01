@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import * as commands from "./commands.js";
-import { h, esc, icon, clear } from "./dom.js";
+import { h, esc, icon, clear, uiSelect, uiConfirm, uiPrompt } from "./dom.js";
 import { md } from "./markdown.js";
 import { state, on, emit, load, save } from "./store.js";
 
@@ -27,10 +27,11 @@ function makeCtx(leaf, inst) {
     app: leaf.app,
     get params() { return inst.params || {}; },
     state: st,
-    h, esc, md, icon, api,
+    h, esc, md, icon, api, uiSelect, uiConfirm, uiPrompt,
     /** Record what the panel shows, so saved layouts can restore it. */
     setParams(params) {
       inst.params = params;
+      inst.echoes.add(JSON.stringify(params || {}));
       api.post("/api/layout/op", { op: "params", args: { panel: leaf.id, params } }).catch(() => {});
     },
     /** Call one of this app's tools as the owner. */
@@ -65,7 +66,11 @@ async function mount(inst, leaf) {
 export function get(leaf) {
   let inst = instances.get(leaf.id);
   if (inst) {
-    if (JSON.stringify(inst.params || {}) !== JSON.stringify(leaf.params || {})) {
+    const cur = JSON.stringify(inst.params || {});
+    const next = JSON.stringify(leaf.params || {});
+    if (cur === next) {
+      inst.echoes.delete(next);
+    } else if (!inst.echoes.delete(next)) {
       inst.params = leaf.params;
       if (inst.exposed?.navigate) inst.exposed.navigate(leaf.params || {});
       else inst.mod?.navigate?.(leaf.params || {}, inst.ctx);
@@ -75,13 +80,25 @@ export function get(leaf) {
   const info = appInfo(leaf.app);
   const body = h("div", { class: "panel-body" });
   const head = h("div", { class: "panel-head" },
-    icon(info.icon, 14), h("span", { class: "panel-title" }, info.name),
+    h("span", { class: "panel-grip", title: `Drag ${info.name} panel` }, icon("grip", 13)),
+    h("span", { class: "tab active" }, icon(info.icon, 14), info.name,
+      leaf.app === "chat" ? null : h("span", {
+        class: "tab-x",
+        role: "button",
+        title: `Close ${info.name} tab`,
+        onpointerdown: (e) => e.stopPropagation(),
+        onclick: (e) => { e.stopPropagation(); commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message })); },
+      }, icon("x", 11))),
+    h("button", { class: "icon-btn split-tab-btn", title: "Open panel as a tab", onclick: () => commands.run("panel.split_tab", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
     h("span", { class: "grow" }),
+    h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)", onclick: () => commands.run("panel.split_right", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
+    h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)),
+    h("button", { class: "icon-btn dock-btn", title: "Dock panel", onclick: () => api.post("/api/layout/op", { op: "move", args: { panel: leaf.id, where: "right" } }) }, icon("dock", 14)),
     h("button", { class: "icon-btn", title: "Maximise", onclick: () => commands.run("panel.maximize", { panel: leaf.id }) }, icon("max", 14)),
-    leaf.app === "chat" ? null : h("button", { class: "icon-btn", title: "Close", onclick: () => commands.run("panel.close", { panel: leaf.id }) }, icon("x", 14)));
+    leaf.app === "chat" ? null : h("button", { class: "icon-btn panel-close-btn", title: "Close", onclick: () => commands.run("panel.close", { panel: leaf.id }) }, icon("x", 14)));
   const el = h("section", { class: `panel panel-${leaf.app}`, "data-panel": leaf.id }, head, body);
   el.addEventListener("pointerdown", () => emit("panel-focus", leaf.id), true);
-  inst = { el, body, app: leaf.app, params: leaf.params || {}, closers: [], mod: null };
+  inst = { el, body, app: leaf.app, params: leaf.params || {}, echoes: new Set(), closers: [], mod: null };
   inst.ctx = makeCtx(leaf, inst);
   instances.set(leaf.id, inst);
   mount(inst, leaf);
@@ -117,5 +134,5 @@ export function screen() {
   let describe = names ? `panels ${names}` : "";
   if (focus && focus.app !== "chat") describe += `; focused ${appInfo(focus.app).name}`;
   if (current) describe += `; "this" is ${current}`;
-  return { apps, focus: focus?.app || null, describe };
+  return { apps, focus: focus?.app || null, focus_id: state.focus || null, describe };
 }

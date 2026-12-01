@@ -20,7 +20,21 @@ export function keyName(e) {
 }
 
 function normalize(binding) {
-  return binding.replace("mod", isMac ? "meta" : "ctrl");
+  return String(binding || "").trim().toLowerCase().replace(/\bmod\b/g, isMac ? "meta" : "ctrl");
+}
+
+export function currentLeader() {
+  return state.prefs?.leader || LEADER;
+}
+
+export function effectiveKeys() {
+  const merged = { ...KEYS, ...(state.prefs?.keys || {}) };
+  return Object.fromEntries(Object.entries(merged).filter(([, v]) => !!v));
+}
+
+export function effectiveLeaderKeys() {
+  const merged = { ...LEADER_KEYS, ...(state.prefs?.leader_keys || {}) };
+  return Object.fromEntries(Object.entries(merged).filter(([, v]) => !!v));
 }
 
 let pending = null;   // leader sequence in progress
@@ -28,8 +42,13 @@ let pendingTimer = null;
 
 function bindings() {
   const out = {};
-  for (const [k, v] of Object.entries(KEYS)) out[normalize(k)] = v;
-  for (const [k, v] of Object.entries(state.prefs?.keys || {})) out[normalize(k)] = v;
+  for (const [k, v] of Object.entries(effectiveKeys())) out[normalize(k)] = v;
+  return out;
+}
+
+function leaderBindings() {
+  const out = {};
+  for (const [k, v] of Object.entries(effectiveLeaderKeys())) out[k.trim().toLowerCase().split(/\s+/).map(normalize).join(" ")] = v;
   return out;
 }
 
@@ -41,6 +60,7 @@ function endLeader() {
 
 export function install() {
   document.addEventListener("keydown", (e) => {
+    if (e.target.closest?.("[data-key-capture]")) return;
     const name = keyName(e);
     const inTerminal = e.target.closest?.(".xterm");
     if (pending !== null) {
@@ -48,14 +68,15 @@ export function install() {
       e.preventDefault();
       if (name === "escape") return endLeader();
       pending = pending ? `${pending} ${name}` : name;
-      const exact = LEADER_KEYS[pending];
-      const more = Object.keys(LEADER_KEYS).some((k) => k.startsWith(pending + " "));
+      const lmap = leaderBindings();
+      const exact = lmap[pending];
+      const more = Object.keys(lmap).some((k) => k.startsWith(pending + " "));
       if (exact && !more) { endLeader(); commands.run(exact).catch((err) => emit("toast", { text: err.message })); }
       else if (!more) endLeader();
       else emit("leader", pending);
       return;
     }
-    if (name === normalize(LEADER)) {
+    if (name === normalize(currentLeader())) {
       e.preventDefault();
       pending = "";
       emit("leader", "");
@@ -73,9 +94,9 @@ export function install() {
 }
 
 export function describe(id) {
-  const all = { ...KEYS, ...(state.prefs?.keys || {}) };
+  const all = effectiveKeys();
   const k = Object.entries(all).find(([, v]) => v === id)?.[0];
   if (k) return k.replace("mod", isMac ? "⌘" : "Ctrl").replace(/\+/g, " ");
-  const l = Object.entries(LEADER_KEYS).find(([, v]) => v === id)?.[0];
+  const l = Object.entries(effectiveLeaderKeys()).find(([, v]) => v === id)?.[0];
   return l ? `Leader ${l}` : "";
 }

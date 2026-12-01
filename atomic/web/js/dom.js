@@ -7,7 +7,13 @@ export function h(tag, attrs, ...children) {
     if (v == null || v === false) continue;
     if (k === "class") el.className = v;
     else if (k === "html") el.innerHTML = v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") {
+      for (const [sk, sv] of Object.entries(v)) {
+        if (sv == null) continue;
+        if (sk.startsWith("--")) el.style.setProperty(sk, sv);
+        else el.style[sk] = sv;
+      }
+    }
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else if (k === "value") el.value = v;
     else if (v === true) el.setAttribute(k, "");
@@ -43,6 +49,18 @@ const ICONS = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5", undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", stop: "M7 7h10v10H7z",
   max: "M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
   menu: "M4 6h16M4 12h16M4 18h16", send: "M4 12l16-8-6 16-2-7z", lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", cloud: "M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z",
+  dock: "M4 5h16v14H4zM14 5v14",
+  split_right: "M4 5h16v14H4zM12 5v14",
+  split_down: "M4 5h16v14H4zM4 12h16",
+  edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  chevron_down: "M6 9l6 6 6-6",
+  check: "M5 13l4 4L19 7",
+  grip: "M9 6v.01M9 12v.01M9 18v.01M15 6v.01M15 12v.01M15 18v.01",
+  refresh: "M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6",
+  apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  save: "M5 4h11l3 3v13H5zM9 4v5h6V4M8 20v-6h8v6",
+  layers: "M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 
 export function icon(name, size = 16) {
@@ -72,4 +90,251 @@ export function fill(el, ...children) {
   clear(el);
   for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c);
   return el;
+}
+
+let activeMenu = null;
+
+function closeMenu(immediate = false) {
+  if (immediate) document.querySelectorAll(".ui-menu:not(.layout-pop)").forEach((x) => x.remove());
+  if (!activeMenu) return;
+  const { menu, trigger, cleanup } = activeMenu;
+  activeMenu = null;
+  cleanup();
+  trigger.classList.remove("open");
+  trigger.setAttribute("aria-expanded", "false");
+  if (immediate) { menu.remove(); return; }
+  menu.classList.add("closing");
+  setTimeout(() => menu.remove(), 150);
+}
+
+export function closeMenus(immediate = false) {
+  closeMenu(immediate);
+}
+
+/**
+ * Custom frosted-glass dropdown menu replacing native browser <select>.
+ * Supports both stateful value selection and action-menu mode (`actionLabel`).
+ */
+export function uiSelect(opts = {}) {
+  let items = (opts.options || []).map((o) => (typeof o === "string" ? { value: o, label: o } : o));
+  let curVal = opts.value ?? (opts.actionLabel ? "" : (items[0]?.value ?? ""));
+  const actionLabel = opts.actionLabel || "";
+  const placeholder = opts.placeholder || "Select…";
+  const placement = opts.placement || "auto";
+
+  const iconEl = opts.icon ? icon(opts.icon, opts.iconSize || 14) : null;
+  const labelEl = opts.iconOnly ? null : h("span", { class: "ui-select-label" });
+  const chevEl = opts.iconOnly ? null : icon("chevron_down", 12);
+  if (chevEl) chevEl.classList.add("ui-select-chev");
+
+  const btn = h("button", {
+    type: "button",
+    class: `ui-select${opts.iconOnly ? " ui-select-icon" : ""}${opts.class ? ` ${opts.class}` : ""}`,
+    title: opts.title || undefined,
+    "aria-label": opts.ariaLabel || undefined,
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
+    disabled: !!opts.disabled,
+  }, iconEl, labelEl, chevEl);
+
+  const syncLabel = () => {
+    if (!labelEl) return;
+    if (actionLabel) {
+      labelEl.textContent = actionLabel;
+      return;
+    }
+    const match = items.find((o) => o.value === curVal);
+    labelEl.textContent = match ? match.label : (curVal || placeholder);
+  };
+  syncLabel();
+
+  Object.defineProperty(btn, "value", {
+    get() { return curVal; },
+    set(v) { curVal = v ?? ""; syncLabel(); },
+    configurable: true,
+  });
+
+  btn.setOptions = (nextOpts, nextVal) => {
+    items = (nextOpts || []).map((o) => (typeof o === "string" ? { value: o, label: o } : o));
+    if (nextVal !== undefined) curVal = nextVal ?? "";
+    else if (!actionLabel && items.length && !items.some((o) => o.value === curVal)) curVal = items[0].value;
+    syncLabel();
+  };
+
+  const openMenu = () => {
+    if (btn.disabled || !items.length) return;
+    if (activeMenu?.trigger === btn) { closeMenu(); return; }
+    closeMenu(true);
+
+    let hi = Math.max(0, items.findIndex((o) => o.value === curVal));
+    const menu = h("div", { class: "ui-menu", role: "listbox" });
+
+    const pick = (item) => {
+      if (!actionLabel) {
+        curVal = item.value;
+        syncLabel();
+      }
+      closeMenu();
+      btn.focus();
+      const ev = new Event("change", { bubbles: true });
+      btn.dispatchEvent(ev);
+      if (opts.onchange) opts.onchange({ target: btn, value: item.value, item });
+    };
+
+    const rowEls = items.map((item, idx) => {
+      const selected = !actionLabel && item.value === curVal;
+      const row = h("button", {
+        type: "button",
+        role: "option",
+        class: `ui-menu-item${selected ? " selected" : ""}${idx === hi ? " active" : ""}`,
+        "data-value": item.value,
+        "aria-selected": selected ? "true" : "false",
+        onpointerenter: () => {
+          hi = idx;
+          rowEls.forEach((r, i) => r.classList.toggle("active", i === hi));
+        },
+        onclick: (e) => { e.stopPropagation(); pick(item); },
+      },
+      item.icon ? icon(item.icon, 14) : null,
+      h("span", { class: "ui-menu-text" }, item.label),
+      item.hint ? h("span", { class: "ui-menu-hint" }, item.hint) : null,
+      selected ? icon("check", 13) : null);
+      return row;
+    });
+    menu.append(...rowEls);
+    document.body.append(menu);
+
+    const tr = btn.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const estH = Math.min(mr.height || items.length * 32 + 12, 320);
+    const spaceBelow = window.innerHeight - tr.bottom;
+    const spaceAbove = tr.top;
+    const openUp = placement === "top" || (placement === "auto" && spaceBelow < estH + 14 && spaceAbove > spaceBelow);
+
+    const maxW = window.innerWidth - 16;
+    const width = Math.min(maxW, Math.max(tr.width, mr.width, 160));
+    const left = Math.max(8, Math.min(tr.left, window.innerWidth - width - 8));
+    menu.style.minWidth = `${Math.min(maxW, Math.max(tr.width, 160))}px`;
+    menu.style.left = `${left}px`;
+    if (openUp) {
+      menu.classList.add("up");
+      menu.style.bottom = `${Math.max(8, window.innerHeight - tr.top + 6)}px`;
+      menu.style.maxHeight = `${Math.max(120, spaceAbove - 14)}px`;
+    } else {
+      menu.classList.add("down");
+      menu.style.top = `${Math.min(window.innerHeight - 120, tr.bottom + 6)}px`;
+      menu.style.maxHeight = `${Math.max(120, spaceBelow - 14)}px`;
+    }
+
+    btn.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+
+    const onDown = (e) => {
+      if (!menu.contains(e.target) && !btn.contains(e.target)) closeMenu();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(); btn.focus(); }
+      else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        hi = (hi + 1) % rowEls.length;
+        rowEls.forEach((r, i) => r.classList.toggle("active", i === hi));
+        rowEls[hi]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        hi = (hi - 1 + rowEls.length) % rowEls.length;
+        rowEls.forEach((r, i) => r.classList.toggle("active", i === hi));
+        rowEls[hi]?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (items[hi]) pick(items[hi]);
+      } else if (e.key === "Tab") {
+        closeMenu();
+      }
+    };
+    const onResize = () => closeMenu(true);
+
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onResize);
+    activeMenu = {
+      menu,
+      trigger: btn,
+      cleanup: () => {
+        document.removeEventListener("pointerdown", onDown, true);
+        document.removeEventListener("keydown", onKey, true);
+        window.removeEventListener("resize", onResize);
+      },
+    };
+  };
+
+  btn.addEventListener("click", (e) => { e.stopPropagation(); openMenu(); });
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (activeMenu?.trigger !== btn) openMenu();
+    }
+  });
+
+  return btn;
+}
+
+function showGlassDialog({ title, body, submitLabel = "OK", cancelLabel = "Cancel", danger = false, getValue = () => true, cancelValue = false, focusEl = null }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      overlay.classList.add("closing");
+      setTimeout(() => overlay.remove(), 170);
+      resolve(val);
+    };
+    const form = h("form", {
+      class: "ui-dialog",
+      role: "dialog",
+      "aria-modal": "true",
+      onsubmit: (e) => { e.preventDefault(); finish(getValue()); },
+    },
+    h("div", { class: "ui-dialog-head" },
+      h("strong", {}, title || "Confirm"),
+      h("button", { type: "button", class: "icon-btn", title: "Close", onclick: () => finish(cancelValue) }, icon("x", 14))),
+    body,
+    h("div", { class: "ui-dialog-actions" },
+      h("button", { type: "submit", class: danger ? "danger" : "primary" }, submitLabel),
+      h("button", { type: "button", onclick: () => finish(cancelValue) }, cancelLabel)));
+
+    const overlay = h("div", {
+      class: "ui-dialog-overlay",
+      onpointerdown: (e) => { if (e.target === overlay) finish(cancelValue); },
+    }, form);
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(cancelValue); }
+    });
+    document.body.append(overlay);
+    requestAnimationFrame(() => (focusEl || form.querySelector("button[type='submit']"))?.focus());
+  });
+}
+
+export function uiConfirm({ title = "Confirm", message = "", confirmLabel = "Confirm", cancelLabel = "Cancel", danger = false } = {}) {
+  return showGlassDialog({
+    title,
+    body: h("p", { class: "ui-dialog-msg" }, message),
+    submitLabel: confirmLabel,
+    cancelLabel,
+    danger,
+    getValue: () => true,
+    cancelValue: false,
+  });
+}
+
+export function uiPrompt({ title = "Input", message = "", value = "", placeholder = "", confirmLabel = "Save", cancelLabel = "Cancel" } = {}) {
+  const inp = h("input", { value, placeholder, class: "ui-dialog-input" });
+  return showGlassDialog({
+    title,
+    body: h("div", { class: "ui-dialog-body" }, message ? h("p", { class: "ui-dialog-msg" }, message) : null, inp),
+    submitLabel: confirmLabel,
+    cancelLabel,
+    getValue: () => inp.value,
+    cancelValue: null,
+    focusEl: inp,
+  });
 }

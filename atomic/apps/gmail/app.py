@@ -1,11 +1,14 @@
-"""Gmail: search, read, draft replies, send, archive and label mail, across several Google accounts.
+"""Gmail: search, read, draft replies, send (plain, HTML, attachments), save attachments, archive and label mail.
 
-Built only on the public core API (the completeness test): every request goes through the google.gmail.* entries.
+Built only on the public core API (the completeness test): every request goes through core tools.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+from email.utils import parsedate_to_datetime
 import re
+from pathlib import Path
 
 from atomic.core.api import App, Tool, ToolError, extract_text
 
@@ -19,69 +22,174 @@ def _hdr(msg: dict, name: str) -> str:
     return ""
 
 
+def _decode_b64url(data: str) -> bytes:
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+
+
 def _decode(data: str) -> str:
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", errors="replace")
+    return _decode_b64url(data).decode("utf-8", errors="replace")
 
 
-def _body(payload: dict) -> str:
-    """The plain-text body, or the text of the HTML body."""
+def _bodies(payload: dict) -> tuple[str, str]:
+    """Return (plain_text, raw_html) from a message payload."""
     plain, html = [], []
 
     def walk(p):
         mt = p.get("mimeType", "")
+        disp = "".join(h.get("value", "") for h in p.get("headers") or [] if h.get("name", "").lower() == "content-disposition").lower()
         data = (p.get("body") or {}).get("data")
-        if data and mt == "text/plain":
-            plain.append(_decode(data))
-        elif data and mt == "text/html":
-            html.append(_decode(data))
+        if data and "attachment" not in disp:
+            if mt == "text/plain":
+                plain.append(_decode(data))
+            elif mt == "text/html":
+                html.append(_decode(data))
         for c in p.get("parts") or []:
             walk(c)
 
     walk(payload)
+    raw_html = "\n".join(html)
     if plain:
-        return "\n".join(plain)
-    if html:
-        return extract_text("\n".join(html))[1]
-    return ""
+        return "\n".join(plain), raw_html
+    if raw_html:
+        return extract_text(raw_html)[1], raw_html
+    return "", ""
 
 
-def _summary(m: dict) -> dict:
-    return {"id": m["id"], "thread_id": m.get("threadId"), "from": _hdr(m, "From"), "subject": _hdr(m, "Subject") or "(no subject)",
-            "date": _hdr(m, "Date"), "snippet": m.get("snippet", ""), "unread": "UNREAD" in (m.get("labelIds") or []),
-            "labels": m.get("labelIds") or []}
+def _attachments_raw(payload: dict) -> list[dict]:
+    out = []
+
+    def walk(p):
+        body = p.get("body") or {}
+        fn = p.get("filename") or ""
+        att_id = body.get("attachmentId")
+        if fn or att_id:
+            out.append({
+                "id": att_id or f"inline-{len(out) + 1}",
+                "filename": fn or "attachment",
+                "mime_type": p.get("mimeType") or "application/octet-stream",
+                "size": body.get("size") or 0,
+                "_inline": body.get("data"),
+            })
+        for c in p.get("parts") or []:
+            walk(c)
+
+    walk(payload)
+    return out
+
+
+def _public_attachments(payload: dict) -> list[dict]:
+    return [{k: v for k, v in a.items() if k != "_inline"} for a in _attachments_raw(payload)]
+
+
+def _msg_ts(m: dict) -> int:
+    raw = m.get("internalDate")
+    if raw is not None:
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            pass
+    hdr = _hdr(m, "Date")
+    if hdr:
+        try:
+            return int(parsedate_to_datetime(hdr).timestamp() * 1000)
+        except Exception:
+            pass
+    return 0
+
+
+def _summary(m: dict, account: str | None = None) -> dict:
+    out = {"id": m["id"], "thread_id": m.get("threadId"), "from": _hdr(m, "From"), "subject": _hdr(m, "Subject") or "(no subject)",
+           "date": _hdr(m, "Date"), "ts": _msg_ts(m), "snippet": m.get("snippet", ""),
+           "unread": "UNREAD" in (m.get("labelIds") or []), "labels": m.get("labelIds") or []}
+    if account:
+        out["account"] = account
+    return out
 
 
 async def _list(h, query: str, account: str | None, limit: int = 10, page: str | None = None) -> dict:
     params = {"q": query, "maxResults": max(1, min(limit, 25))}
+    if any(tok in query.lower() for tok in ("in:spam", "in:trash", "in:anywhere")):
+        params["includeSpamTrash"] = "true"
     if page:
         params["pageToken"] = page
     r = await h.call("google.gmail.read", path="messages", params=params, account=account)
-    out = []
-    for ref in r.get("messages") or []:
-        m = await h.call("google.gmail.read", path=f"messages/{ref['id']}", params={"format": "metadata", "metadataHeaders": HEADERS},
-                         account=account)
-        out.append(_summary(m))
+    refs = r.get("messages") or []
+    if not refs:
+        return {"messages": [], "next_page": r.get("nextPageToken")}
+    sem = asyncio.Semaphore(8)
+    meta_params = {"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"],
+                   "fields": "id,threadId,internalDate,snippet,labelIds,payload/headers"}
+
+    async def fetch_one(ref: dict) -> dict:
+        async with sem:
+            m = await h.call("google.gmail.read", path=f"messages/{ref['id']}", params=meta_params, account=account)
+            return _summary(m, account)
+
+    out = list(await asyncio.gather(*(fetch_one(ref) for ref in refs)))
     return {"messages": out, "next_page": r.get("nextPageToken")}
 
 
-async def search_mail(h, query: str = "in:inbox", account: str | None = None, limit: int = 10) -> list[dict]:
-    """Gmail search syntax works: from:sam, is:unread, newer_than:2d, subject:invoice."""
-    return (await _list(h, query or "in:inbox", account, limit))["messages"]
+_WHEN_QUERY = {
+    "today": "newer_than:1d",
+    "yesterday": "newer_than:2d",
+    "week": "newer_than:7d",
+    "this week": "newer_than:7d",
+    "recent": "newer_than:3d",
+    "month": "newer_than:30d",
+}
 
 
-def render_search(result: list[dict], args: dict) -> str:
+def _gmail_query(query: str = "", when: str = "", unread: bool = False, sender: str = "") -> str:
+    parts = []
+    q = (query or "").strip()
+    if q:
+        parts.append(q)
+    w = (when or "").strip().lower()
+    if w:
+        op = _WHEN_QUERY.get(w) or (f"newer_than:{w}" if re.fullmatch(r"\d+[dmy]", w) else "")
+        if op and op not in q.lower():
+            parts.append(op)
+    if unread and "is:unread" not in q.lower():
+        parts.append("is:unread")
+    s = (sender or "").strip()
+    if s:
+        from_tok = s if s.lower().startswith("from:") else f"from:{s}"
+        if from_tok.lower() not in q.lower():
+            parts.append(from_tok)
+    joined = " ".join(parts).strip()
+    if not joined:
+        return "in:inbox"
+    if not any(tok in joined.lower() for tok in ("in:", "label:", "from:", "is:starred")):
+        return f"in:inbox {joined}"
+    return joined
+
+
+async def search_mail(h, query: str = "", when: str = "", unread: bool = False, sender: str = "",
+                      account: str | None = None, limit: int = 10) -> list[dict]:
+    """Search inbox mail using structured filters and/or raw Gmail query syntax."""
+    return (await _list(h, _gmail_query(query, when, unread, sender), account, limit))["messages"]
+
+
+def render_search(result: list[dict], args: dict) -> str | None:
     if not result:
-        return "No mail matches."
+        return None
     return "\n".join(f"- {'**' if m['unread'] else ''}{m['subject']}{'**' if m['unread'] else ''} from {re.sub(r' <.*>', '', m['from'])}"
                      f" ({m['date'][:16]}) [id {m['id']}]" for m in result)
 
 
 async def read_mail(h, id: str, account: str | None = None) -> dict:
     m = await h.call("google.gmail.read", path=f"messages/{id}", params={"format": "full"}, account=account)
-    body = _body(m.get("payload") or {})
+    payload = m.get("payload") or {}
+    body, html = _bodies(payload)
     if len(body) > 12000:
         body = body[:12000] + "\n[… the rest of this message is cut]"
-    return {**_summary(m), "to": _hdr(m, "To"), "cc": _hdr(m, "Cc"), "body": body}
+    out = {**_summary(m), "to": _hdr(m, "To"), "cc": _hdr(m, "Cc"), "body": body}
+    atts = _public_attachments(payload)
+    if atts:
+        out["attachments"] = atts
+    if html:
+        out["has_html"] = True
+    return out
 
 
 async def _original(h, id: str, account: str | None) -> dict:
@@ -91,25 +199,65 @@ async def _original(h, id: str, account: str | None) -> dict:
             "thread_id": m.get("threadId"), "in_reply_to": _hdr(m, "Message-ID")}
 
 
-async def draft_reply(h, id: str, body: str, account: str | None = None) -> dict:
+async def _read_file_attachments(h, paths: list[str] | None) -> list[dict]:
+    out = []
+    for p in paths or []:
+        r = await h.call("fs.read", path=p, encoding="base64")
+        out.append({"filename": Path(r["path"]).name, "mime_type": r["mime_type"], "data_b64": r["base64"]})
+    return out
+
+
+async def draft_reply(h, id: str, body: str = "", html: str = "", attachments: list[str] | None = None,
+                      account: str | None = None) -> dict:
+    if not body and not html:
+        raise ToolError("Say what to write in the draft reply.")
     o = await _original(h, id, account)
-    d = await h.call("google.gmail.draft", to=o["to"], subject=o["subject"], body=body, thread_id=o["thread_id"],
-                     in_reply_to=o["in_reply_to"], account=account)
+    atts = await _read_file_attachments(h, attachments)
+    d = await h.call("google.gmail.draft", to=o["to"], subject=o["subject"], body=body, html=html,
+                     attachments=atts or None, thread_id=o["thread_id"], in_reply_to=o["in_reply_to"], account=account)
     return {"drafted": True, "to": o["to"], "subject": o["subject"], "draft_id": d["draft_id"]}
 
 
 async def send_mail(h, to: str = "", subject: str = "", body: str = "", reply_to: str | None = None, cc: str = "",
-                    account: str | None = None) -> dict:
+                    html: str = "", attachments: list[str] | None = None, account: str | None = None) -> dict:
     """Send a new message, or a reply when reply_to is a message id."""
     thread = in_reply_to = None
     if reply_to:
         o = await _original(h, reply_to, account)
         to, subject = to or o["to"], subject or o["subject"]
         thread, in_reply_to = o["thread_id"], o["in_reply_to"]
-    if not to or not body:
+    if not to or (not body and not html):
         raise ToolError("Say who to send it to and what to say.")
-    r = await h.call("google.gmail.send", to=to, subject=subject, body=body, cc=cc, thread_id=thread, in_reply_to=in_reply_to, account=account)
+    atts = await _read_file_attachments(h, attachments)
+    r = await h.call("google.gmail.send", to=to, subject=subject, body=body, cc=cc, html=html,
+                     attachments=atts or None, thread_id=thread, in_reply_to=in_reply_to, account=account)
     return {"sent": True, "to": to, "subject": subject, "id": r.get("id")}
+
+
+async def _fetch_attachment(h, message_id: str, selector: str, account: str | None) -> tuple[dict, str]:
+    m = await h.call("google.gmail.read", path=f"messages/{message_id}", params={"format": "full"}, account=account)
+    atts = _attachments_raw(m.get("payload") or {})
+    if not atts:
+        raise ToolError("This message has no attachments.")
+    q = selector.lower().strip()
+    att = next((a for a in atts if a["id"] == selector or a["filename"].lower() == q), None) \
+        or next((a for a in atts if q and q in a["filename"].lower()), None)
+    if not att:
+        raise ToolError(f"No attachment matches {selector!r}. Attachments: {', '.join(a['filename'] for a in atts)}.")
+    raw_b64url = att.get("_inline")
+    if not raw_b64url:
+        res = await h.call("google.gmail.read", path=f"messages/{message_id}/attachments/{att['id']}", account=account)
+        raw_b64url = res.get("data", "")
+    b64_std = base64.b64encode(_decode_b64url(raw_b64url)).decode("ascii")
+    return att, b64_std
+
+
+async def save_attachment(h, message_id: str, attachment: str, folder: str = "", account: str | None = None) -> dict:
+    att, b64_std = await _fetch_attachment(h, message_id, attachment, account)
+    safe_name = Path(att["filename"]).name or "attachment"
+    dest = str(Path(folder) / safe_name) if folder else safe_name
+    r = await h.call("fs.write", path=dest, encoding="base64", base64_data=b64_std)
+    return {"saved": r["path"], "filename": safe_name, "size": r["size"]}
 
 
 async def archive_mail(h, id: str, account: str | None = None) -> dict:
@@ -131,16 +279,72 @@ async def label_mail(h, id: str, label: str, remove: bool = False, account: str 
 
 # panel only
 
-async def inbox(h, query: str = "in:inbox", account: str | None = None, page: str | None = None) -> dict:
-    return await _list(h, query, account, 20, page)
+async def inbox(h, query: str = "in:inbox", account: str | None = None, page: str | dict | None = None,
+                accounts: list[str] | None = None) -> dict:
+    target = list(dict.fromkeys(a for a in (accounts or []) if a))
+    if not target:
+        return await _list(h, query, account, 20, page if isinstance(page, str) else None)
+    page_map = page if isinstance(page, dict) else None
+    todo = [acc for acc in target if page_map is None or page_map.get(acc)]
+    if not todo:
+        return {"messages": [], "next_page": None}
+    per_limit = 20 if len(todo) == 1 else max(10, min(20, 30 // len(todo)))
+
+    async def fetch_acc(acc: str):
+        tok = page_map.get(acc) if page_map is not None else (page if isinstance(page, str) else None)
+        return await _list(h, query, acc, per_limit, tok)
+
+    results = await asyncio.gather(*(fetch_acc(acc) for acc in todo), return_exceptions=True)
+    messages: list[dict] = []
+    next_map: dict[str, str] = {}
+    errors: list[dict] = []
+    for acc, r in zip(todo, results):
+        if isinstance(r, Exception):
+            errors.append({"account": acc, "error": str(r)})
+            continue
+        for m in r.get("messages") or []:
+            m.setdefault("account", acc)
+            messages.append(m)
+        if r.get("next_page"):
+            next_map[acc] = r["next_page"]
+    if errors and not messages and not next_map:
+        first = errors[0]["error"]
+        raise ToolError(first)
+    messages.sort(key=lambda m: m.get("ts", 0), reverse=True)
+    out: dict = {"messages": messages, "next_page": next_map or None}
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 async def thread(h, id: str, account: str | None = None) -> dict:
     t = await h.call("google.gmail.read", path=f"threads/{id}", params={"format": "full"}, account=account)
     msgs = []
     for m in t.get("messages") or []:
-        msgs.append({**_summary(m), "to": _hdr(m, "To"), "body": _body(m.get("payload") or {})[:50000]})
+        payload = m.get("payload") or {}
+        plain, html = _bodies(payload)
+        msgs.append({**_summary(m), "to": _hdr(m, "To"), "cc": _hdr(m, "Cc"), "body": plain[:50000],
+                     "body_html": html[:200000] if html else "", "attachments": _public_attachments(payload)})
     return {"id": id, "messages": msgs}
+
+
+async def get_attachment(h, message_id: str, attachment_id: str, account: str | None = None) -> dict:
+    att, b64_std = await _fetch_attachment(h, message_id, attachment_id, account)
+    return {"filename": Path(att["filename"]).name or "attachment", "mime_type": att["mime_type"], "base64": b64_std}
+
+
+async def send_panel_mail(h, to: str = "", subject: str = "", body: str = "", reply_to: str | None = None, cc: str = "",
+                          html: str = "", attachments: list[dict] | None = None, account: str | None = None) -> dict:
+    thread_id = in_reply_to = None
+    if reply_to:
+        o = await _original(h, reply_to, account)
+        to, subject = to or o["to"], subject or o["subject"]
+        thread_id, in_reply_to = o["thread_id"], o["in_reply_to"]
+    if not to or (not body and not html):
+        raise ToolError("Say who to send it to and what to say.")
+    r = await h.call("google.gmail.send", to=to, subject=subject, body=body, cc=cc, html=html,
+                     attachments=attachments or None, thread_id=thread_id, in_reply_to=in_reply_to, account=account)
+    return {"sent": True, "to": to, "subject": subject, "id": r.get("id")}
 
 
 async def mark_read(h, id: str, account: str | None = None) -> dict:
@@ -149,29 +353,49 @@ async def mark_read(h, id: str, account: str | None = None) -> dict:
 
 
 ACCOUNT = {"type": "string", "description": "which Google account; empty for the first"}
+PATHS = {"type": "array", "items": {"type": "string"}, "description": "file paths to attach"}
 
 APP = App(
     id="gmail",
     name="Gmail",
     icon="mail",
-    description="Your Gmail: search, read, reply, send, archive and label mail.",
-    keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send"),
+    description="Your Gmail: search, read, reply, send, save attachments, archive and label mail.",
+    keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send", "attachment", "attachments", "html"),
     private=True,
-    uses={"google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {}},
+    uses={"google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {},
+          "fs.read": {}, "fs.write": {}},
     tools=[
-        Tool("search_mail", "Search mail with Gmail search words, like from:sam or is:unread.", search_mail,
-             {"query": {"type": "string"}, "account": ACCOUNT, "limit": {"type": "integer"}}, render=render_search),
-        Tool("read_mail", "Read one message by its id.", read_mail, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",)),
+        Tool("search_mail", "Find or search mail (recent, today, unread, or words).", search_mail,
+             {"when": {"type": "string", "description": "time range: today, yesterday, week, recent"},
+              "unread": {"type": "boolean", "description": "true if only unread mail requested"},
+              "sender": {"type": "string", "description": "sender email or name if specified"},
+              "query": {"type": "string", "description": "only specific subject/topic words requested"},
+              "account": ACCOUNT, "limit": {"type": "integer"}}, render=render_search),
+        Tool("read_mail", "Read one message and list its attachments by id.", read_mail, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",)),
         Tool("draft_reply", "Save a draft reply to a message.", draft_reply,
-             {"id": {"type": "string", "description": "the message id"}, "body": {"type": "string"}, "account": ACCOUNT}, ("id", "body")),
-        Tool("send_mail", "Send an email, or a reply when reply_to is a message id.", send_mail,
+             {"id": {"type": "string", "description": "the message id"}, "body": {"type": "string"},
+              "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT},
+             ("id",)),
+        Tool("send_mail", "Send an email (plain text or HTML, with optional file attachments), or a reply when reply_to is a message id.", send_mail,
              {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
-              "cc": {"type": "string"}, "account": ACCOUNT}, ("body",)),
+              "cc": {"type": "string"}, "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT}),
+        Tool("save_attachment", "Save an email attachment to your shared or project folder.", save_attachment,
+             {"message_id": {"type": "string"}, "attachment": {"type": "string", "description": "filename or attachment id"},
+              "folder": {"type": "string", "description": "destination folder, empty for default"}, "account": ACCOUNT},
+             ("message_id", "attachment")),
         Tool("archive_mail", "Archive a message out of the inbox.", archive_mail, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",)),
         Tool("label_mail", "Add or remove a label on a message.", label_mail,
              {"id": {"type": "string"}, "label": {"type": "string"}, "remove": {"type": "boolean"}, "account": ACCOUNT}, ("id", "label")),
-        Tool("inbox", "A page of the inbox.", inbox, {"query": {"type": "string"}, "account": ACCOUNT, "page": {"type": "string"}}, model=False),
+        Tool("inbox", "A page of the inbox.", inbox,
+             {"query": {"type": "string"}, "account": ACCOUNT, "page": {"type": ["string", "object", "null"]},
+              "accounts": {"type": "array", "items": {"type": "string"}}}, model=False),
         Tool("thread", "A whole thread.", thread, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
+        Tool("get_attachment", "Download an attachment.", get_attachment,
+             {"message_id": {"type": "string"}, "attachment_id": {"type": "string"}, "account": ACCOUNT}, ("message_id", "attachment_id"), model=False),
+        Tool("send_panel_mail", "Send mail with uploaded files from the panel.", send_panel_mail,
+             {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
+              "cc": {"type": "string"}, "html": {"type": "string"},
+              "attachments": {"type": "array", "items": {"type": "object"}}, "account": ACCOUNT}, model=False),
         Tool("mark_read", "Mark a message read.", mark_read, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
     ],
 )

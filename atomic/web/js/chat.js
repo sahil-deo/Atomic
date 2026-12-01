@@ -2,7 +2,7 @@
 
 import { api } from "./api.js";
 import * as commands from "./commands.js";
-import { h, clear, icon } from "./dom.js";
+import { h, clear, icon, uiSelect } from "./dom.js";
 import { md } from "./markdown.js";
 import * as panels from "./panels.js";
 import { state, emit } from "./store.js";
@@ -12,20 +12,124 @@ export function render(el, ctx) {
   let live = null;        // {bubble, text, tools: Map} for the run being streamed
   const list = h("div", { class: "chat-list" });
   const title = h("span", { class: "chat-title" }, "New conversation");
-  const modelSel = h("select", { class: "chat-model", title: "Model for this conversation", onchange: () => setModel(modelSel.value) });
+  const modelSel = uiSelect({
+    class: "chat-model",
+    title: "Model for this conversation",
+    ariaLabel: "Model for this conversation",
+    placeholder: "Model",
+    onchange: ({ value }) => setModel(value),
+  });
   const where = h("span", { class: "chat-where" });
   const input = h("textarea", { class: "chat-input", rows: 1, placeholder: "Ask Atomic…", "aria-label": "Message" });
   const sendBtn = h("button", { class: "send-btn", title: "Send (Enter)", onclick: () => send() }, icon("send", 16));
   const stopBtn = h("button", { class: "stop-btn", title: "Stop (Esc)", onclick: () => stop() }, icon("stop", 14), "Stop");
   const header = h("div", { class: "chat-header" }, title, h("span", { class: "grow" }), where, modelSel,
-    h("button", { class: "icon-btn", title: "New conversation", onclick: () => commands.run("chat.new") }, icon("plus", 16)));
+    h("button", { class: "ghost chat-new-btn", title: "New conversation", onclick: () => commands.run("chat.new") }, "New"),
+    h("button", { class: "icon-btn split-tab-btn", title: "Open panel as a tab", onclick: () => commands.run("panel.split_tab", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
+    h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)", onclick: () => commands.run("panel.split_right", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
+    h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)));
+  const promptBar = h("div", { class: "prompt-bar" });
   const composer = h("div", { class: "composer" }, input, stopBtn, sendBtn);
-  el.append(h("div", { class: "chat" }, header, list, composer));
+  el.append(h("div", { class: "chat" }, header, list, promptBar, composer));
+
+  function resizeInput() {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+  }
 
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  input.addEventListener("input", () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; });
+  input.addEventListener("input", resizeInput);
+
+  function loadPrompt(p) {
+    input.value = p.text;
+    resizeInput();
+    input.focus();
+    const pos = input.value.length;
+    input.setSelectionRange(pos, pos);
+    input.classList.remove("loaded-flash");
+    void input.offsetWidth;
+    input.classList.add("loaded-flash");
+  }
+
+  async function savePrompts(next) {
+    const updated = await api.put("/api/prefs", { prompts: next });
+    state.prefs = updated;
+    emit("prefs-changed");
+  }
+
+  function openPromptModal(existing = null) {
+    const editing = !!existing;
+    const prefill = existing ? existing.text : input.value.trim();
+    const titleInp = h("input", { class: "prompt-modal-title", value: existing ? existing.title : "", placeholder: "Button label (optional, e.g. Today's mail)" });
+    const textArea = h("textarea", { class: "prompt-modal-text", rows: 5, value: prefill, placeholder: "Prompt text to load into the message box…" });
+    const err = h("div", { class: "prompt-modal-err" });
+    const saveBtn = h("button", { type: "submit", class: "primary" }, editing ? "Save changes" : "Save prompt");
+    let modalOverlay = null;
+    const close = () => {
+      if (modalOverlay && !modalOverlay.classList.contains("closing")) {
+        modalOverlay.classList.add("closing");
+        const ov = modalOverlay;
+        setTimeout(() => ov.remove(), 170);
+      }
+      input.focus();
+    };
+    const submit = async (e) => {
+      e?.preventDefault();
+      const text = textArea.value.trim();
+      if (!text) { err.textContent = "Enter prompt text."; textArea.focus(); return; }
+      const title = titleInp.value.trim();
+      const cur = state.prefs?.prompts || [];
+      const next = editing ? cur.map((x) => (x.id === existing.id ? { ...x, title, text } : x)) : [...cur, { title, text }];
+      saveBtn.disabled = true;
+      err.textContent = "";
+      try {
+        await savePrompts(next);
+        close();
+      } catch (ex) {
+        err.textContent = ex.message;
+        saveBtn.disabled = false;
+      }
+    };
+    const form = h("form", { class: "prompt-modal", onsubmit: submit },
+      h("div", { class: "prompt-modal-head" },
+        h("strong", {}, editing ? "Edit saved prompt" : "Save prompt"),
+        h("button", { type: "button", class: "icon-btn", title: "Close", onclick: close }, icon("x", 14))),
+      h("label", {}, "Label", titleInp),
+      h("label", {}, "Prompt", textArea),
+      err,
+      h("div", { class: "prompt-modal-actions" },
+        saveBtn,
+        h("button", { type: "button", onclick: close }, "Cancel")));
+    form.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+      else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submit(); }
+    });
+    document.querySelectorAll(".bar-overlay.closing").forEach((x) => x.remove());
+    modalOverlay = h("div", { class: "bar-overlay", onpointerdown: (e) => { if (e.target === modalOverlay) close(); } }, form);
+    document.body.append(modalOverlay);
+    (prefill ? titleInp : textArea).focus();
+  }
+
+  function drawPrompts() {
+    const saved = state.prefs?.prompts || [];
+    clear(promptBar);
+    for (const p of saved) {
+      promptBar.append(
+        h("span", { class: "prompt-chip", "data-prompt": p.id },
+          h("button", { type: "button", class: "prompt-load", title: p.text, onclick: () => loadPrompt(p) }, p.title),
+          h("button", { type: "button", class: "prompt-action prompt-edit", title: "Edit saved prompt", "aria-label": "Edit saved prompt",
+            onclick: () => openPromptModal(p) }, icon("edit", 11)),
+          h("button", { type: "button", class: "prompt-action prompt-del", title: "Remove saved prompt", "aria-label": "Remove saved prompt",
+            onclick: () => savePrompts(saved.filter((x) => x.id !== p.id)).catch((e) => emit("toast", { text: e.message })) }, icon("x", 11))),
+      );
+    }
+    promptBar.append(
+      h("button", { type: "button", class: "prompt-add", title: "Save a prompt above the send box", onclick: () => openPromptModal() },
+        icon("plus", 12), "Save prompt"),
+    );
+  }
 
   function running() {
     return !!(conv && state.running[conv.id]);
@@ -41,12 +145,16 @@ export function render(el, ctx) {
   }
 
   function fillModels() {
-    clear(modelSel);
     const saved = state.models.saved || {};
-    const eff = conv?.effective_model;
-    for (const [id, m] of Object.entries(saved)) {
-      modelSel.append(h("option", { value: id, selected: id === eff }, `${id}${m.local ? "" : " (cloud)"}`));
-    }
+    const eff = conv?.effective_model || state.models.default || "";
+    modelSel.setOptions(
+      Object.entries(saved).map(([id, m]) => ({
+        value: id,
+        label: id,
+        hint: m.local ? "local" : "cloud",
+      })),
+      eff,
+    );
     const cloud = conv && !conv.local;
     where.replaceChildren(cloud ? h("span", { class: "cloud-badge", title: "This conversation uses a cloud model or agent backend" }, icon("cloud", 13), "cloud") : "");
     const proj = state.projects.find((p) => p.id === (conv?.project ?? state.project));
@@ -230,7 +338,7 @@ export function render(el, ctx) {
       list.querySelector(".chat-empty")?.remove();
       list.append(msgEl("user", text));
       input.value = "";
-      input.style.height = "auto";
+      resizeInput();
       state.running[conv.id] = { run: null };
       setBusy();
       live = null;
@@ -267,9 +375,17 @@ export function render(el, ctx) {
   });
   ctx.on("conversation-changed", (id) => load(id));
   ctx.on("models-changed", fillModels);
+  ctx.on("prefs-changed", drawPrompts);
+  ctx.on("server:prefs", (m) => { if (m?.prefs) state.prefs = m.prefs; drawPrompts(); });
   ctx.on("chat-focus", () => input.focus());
   ctx.on("chat-stop", () => stop());
 
+  ctx.expose({
+    current: () => "",
+    sendText: (text) => { input.value = text; send(); },
+  });
+
+  drawPrompts();
   load(state.conversation);
   setTimeout(() => input.focus(), 50);
 }

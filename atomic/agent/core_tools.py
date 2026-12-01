@@ -30,25 +30,59 @@ def ui_group(srv) -> Group:
         return {"above": "top", "below": "bottom", "under": "bottom", "up": "top", "down": "bottom", "float": "floating",
                 "beside": "right", "next": "right", "tabs": "tab", "with": "tab"}.get(w, w)
 
+    def resolve_ref(ref: str | None) -> str | None:
+        if not ref:
+            return None
+        try:
+            return L.find(ui.layout, ref, ui.names())["id"]
+        except ToolError:
+            try:
+                return ui.check_app(ref)
+            except ToolError:
+                return ref
+
     async def open_panel(run, args):
         try:
             app = ui.check_app(args["panel"])
             lay = ui.layout
             existing = [p for p in L.panels(lay) if p["app"] == app]
-            if existing and not args.get("where"):
-                return _ok(f"{ui.names()[app]} is already open.", None, {"focus": existing[0]["id"]}, "read")
-            of = ui.check_app(args["of"]) if args.get("of") else None
-            new, leaf = L.open_panel(lay, app, norm_where(args.get("where")), of, args.get("size"), args.get("params"), ui.names())
-            return apply(run, new, f"Opened {ui.names()[app]}")
+            raw_where = args.get("where")
+            where = norm_where(raw_where)
+            if existing and (not raw_where or (where == "tab" and not args.get("of"))):
+                new, leaf, changed = L.focus_panel(lay, existing[0]["id"], ui.names(), args.get("params"))
+                undo = ui.set_layout(new, f"Focused {ui.names()[app]}", conv(run)) if changed else None
+                srv.core.bus.publish("focus", panel=leaf["id"])
+                msg = f"Switched to {ui.names()[app]}." if changed else f"Focused {ui.names()[app]}."
+                return _ok(msg, undo, {"layout": changed, "focus": leaf["id"]}, "write" if changed else "read")
+            of = resolve_ref(args.get("of"))
+            if existing and app not in ("files", "terminal") and of != existing[0]["id"]:
+                new = L.move_panel(lay, existing[0]["id"], where, of, args.get("size"), ui.names())
+                if args.get("params"):
+                    new = L.set_params(new, existing[0]["id"], {**existing[0].get("params", {}), **args["params"]})
+                res = apply(run, new, f"Moved {ui.names()[app]} {where}")
+                srv.core.bus.publish("focus", panel=existing[0]["id"])
+                return res
+            new, leaf = L.open_panel(lay, app, where, of, args.get("size"), args.get("params"), ui.names())
+            res = apply(run, new, f"Opened {ui.names()[app]}")
+            srv.core.bus.publish("focus", panel=leaf["id"])
+            return res
         except ToolError as e:
             return ToolResult(False, str(e))
 
+    async def focus_panel(run, args):
+        return await open_panel(run, {"panel": args["panel"], "params": args.get("params")})
+
     async def move_panel(run, args):
         try:
-            if not any(p["app"] == ui.check_app(args["panel"]) for p in L.panels(ui.layout)):
+            app = ui.check_app(args["panel"])
+            if not any(p["app"] == app for p in L.panels(ui.layout)):
                 return await open_panel(run, {**args, "where": args.get("where") or "right"})   # not open yet: open it there
-            new = L.move_panel(ui.layout, args["panel"], norm_where(args.get("where")), args.get("of"), args.get("size"), ui.names())
-            return apply(run, new, f"Moved {args['panel']} {norm_where(args.get('where'))}" + (f" of {args['of']}" if args.get("of") else ""))
+            pid = resolve_ref(args["panel"])
+            of = resolve_ref(args.get("of"))
+            new = L.move_panel(ui.layout, pid, norm_where(args.get("where")), of, args.get("size"), ui.names())
+            res = apply(run, new, f"Moved {args['panel']} {norm_where(args.get('where'))}" + (f" of {args['of']}" if args.get("of") else ""))
+            srv.core.bus.publish("focus", panel=L.find(new, pid, ui.names())["id"])
+            return res
         except ToolError as e:
             return ToolResult(False, str(e))
 
@@ -57,27 +91,70 @@ def ui_group(srv) -> Group:
             size = float(args["size"])
             if size > 1:
                 size = size / 100
-            return apply(run, L.resize_panel(ui.layout, args["panel"], size, ui.names()), f"Resized {args['panel']} to {round(size * 100)}%")
+            ref = resolve_ref(args["panel"])
+            return apply(run, L.resize_panel(ui.layout, ref, size, ui.names()), f"Resized {args['panel']} to {round(size * 100)}%")
         except (ToolError, ValueError) as e:
             return ToolResult(False, str(e))
 
     async def swap_panels(run, args):
         try:
-            return apply(run, L.swap_panels(ui.layout, args["panel"], args["other"], ui.names()), f"Swapped {args['panel']} and {args['other']}")
+            a, b = resolve_ref(args["panel"]), resolve_ref(args["other"])
+            return apply(run, L.swap_panels(ui.layout, a, b, ui.names()), f"Swapped {args['panel']} and {args['other']}")
         except ToolError as e:
             return ToolResult(False, str(e))
 
     async def close_panel(run, args):
         try:
-            return apply(run, L.close_panel(ui.layout, args["panel"], ui.names()), f"Closed {args['panel']}")
+            ref = resolve_ref(args["panel"])
+            if args.get("all_tabs"):
+                return apply(run, L.close_group(ui.layout, ref, ui.names()), f"Closed {args['panel']} panel")
+            return apply(run, L.close_panel(ui.layout, ref, ui.names()), f"Closed {args['panel']}")
+        except ToolError as e:
+            return ToolResult(False, str(e))
+
+    async def close_other_panels(run, args):
+        try:
+            keep = args["keep"]
+            app_id = ui.check_app(keep)
+            ref = resolve_ref(keep)
+            new, kept, closed = L.close_others(ui.layout, ref, ui.names(), app_id=app_id)
+            kname = ui.names()[kept["app"]]
+            if not closed:
+                srv.core.bus.publish("focus", panel=kept["id"])
+                return _ok(f"Only {kname}" + (" and Chat" if kept["app"] != "chat" else "") + " open.", None, {"focus": kept["id"]}, "read")
+            note = " (kept Chat open)" if kept["app"] != "chat" else ""
+            res = apply(run, new, f"Closed {', '.join(closed)}; kept {kname}{note}")
+            srv.core.bus.publish("focus", panel=kept["id"])
+            return res
         except ToolError as e:
             return ToolResult(False, str(e))
 
     async def maximize_panel(run, args):
         try:
-            target = None if args.get("restore") else args.get("panel")
-            label = "Restored the layout" if target is None else f"Maximised {target}"
-            return apply(run, L.maximize_panel(ui.layout, target, ui.names()), label)
+            lay = ui.layout
+            if args.get("restore"):
+                return apply(run, L.maximize_panel(lay, None, ui.names()), "Restored the layout")
+            raw = args.get("panel")
+            if raw:
+                ref = resolve_ref(raw)
+                try:
+                    leaf = L.find(lay, ref, ui.names())
+                except ToolError:
+                    app = ui.check_app(raw)
+                    lay, leaf = L.open_panel(lay, app, "right", None, None, None, ui.names())
+                new = L.maximize_panel(lay, leaf["id"], ui.names())
+                res = apply(run, new, f"Maximised {ui.names()[leaf['app']]}")
+                srv.core.bus.publish("focus", panel=leaf["id"])
+                return res
+            if lay.get("maximized"):
+                return apply(run, L.maximize_panel(lay, None, ui.names()), "Restored the layout")
+            focus_ref = getattr(run, "focus_panel", None)
+            if focus_ref:
+                leaf = L.find(lay, resolve_ref(focus_ref), ui.names())
+                res = apply(run, L.maximize_panel(lay, leaf["id"], ui.names()), f"Maximised {ui.names()[leaf['app']]}")
+                srv.core.bus.publish("focus", panel=leaf["id"])
+                return res
+            return ToolResult(False, "Say which panel to maximise, or set restore=true.")
         except ToolError as e:
             return ToolResult(False, str(e))
 
@@ -101,6 +178,13 @@ def ui_group(srv) -> Group:
         except ToolError as e:
             return ToolResult(False, str(e))
         return apply(run, v["layout"], f"Opened the {v['name']} layout")
+
+    async def delete_layout(run, args):
+        try:
+            v = ui.delete_layout(args["name"])
+        except ToolError as e:
+            return ToolResult(False, str(e))
+        return _ok(f"Deleted the {v['name']} layout.", None)
 
     async def theme(run, args):
         try:
@@ -128,8 +212,13 @@ def ui_group(srv) -> Group:
         if cmd not in srv.commands:
             return ToolResult(False, f"There is no command {cmd!r}. Some commands: {', '.join(sorted(srv.commands)[:30])}.")
         prefs = ui.prefs
-        prefs["keys"][args["key"]] = cmd
-        return _ok(f"Bound {args['key']} to {cmd}.", ui.set_prefs(prefs, f"Bound {args['key']} to {cmd}", conv(run)))
+        k = args["key"].strip()
+        if k.lower().startswith("leader "):
+            seq = k.split(None, 1)[1].strip()
+            prefs.setdefault("leader_keys", {})[seq] = cmd
+        else:
+            prefs["keys"][k] = cmd
+        return _ok(f"Bound {k} to {cmd}.", ui.set_prefs(prefs, f"Bound {k} to {cmd}", conv(run)))
 
     async def pins(run, args):
         cmd = args["command"]
@@ -143,26 +232,39 @@ def ui_group(srv) -> Group:
         verb = "Pinned" if args.get("add", True) else "Unpinned"
         return _ok(f"{verb} {cmd}.", ui.set_prefs(prefs, f"{verb} {cmd}", conv(run)))
 
-    panel = {"type": "string", "description": "panel name, like chat, reminders, files"}
+    panel = {"type": "string", "description": "panel/app name, like chat, calendar, gmail, files"}
     t = [
-        ModelTool("ui_open_panel", "Open a panel or put it in a place, like left of the chat.",
-                  {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "the panel to place it next to"},
-                                  "size": {"type": "number", "description": "share of the space, 0.1 to 0.9"}}, "required": ["panel"]}, "ui", open_panel),
-        ModelTool("ui_move_panel", "Move an open panel to a new place.",
-                  {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "the panel to move it next to; omit for the whole screen"},
-                                  "size": {"type": "number", "description": "share of the space, 0.1 to 0.9"}}, "required": ["panel", "where"]}, "ui", move_panel),
-        ModelTool("ui_close_panel", "Close an open panel.", {"properties": {"panel": panel}, "required": ["panel"]}, "ui", close_panel),
+        ModelTool("ui_open_panel", "Open, put, or place a panel (left, right, top, bottom, tab, float).",
+                  {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to place it next to or tab with"},
+                                  "size": {"type": "number", "description": "share of space, 0.1 to 0.9"},
+                                  "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},
+                   "required": ["panel"]}, "ui", open_panel),
+        ModelTool("ui_focus_panel", "Focus an open panel or switch to its tab (opens it if closed).",
+                  {"properties": {"panel": panel,
+                                  "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},
+                   "required": ["panel"]}, "ui", focus_panel),
+        ModelTool("ui_move_panel", "Move or dock an open panel into a split, tab, or floating window.",
+                  {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to move next to; omit for whole screen"},
+                                  "size": {"type": "number", "description": "share of space, 0.1 to 0.9"}}, "required": ["panel", "where"]}, "ui", move_panel),
+        ModelTool("ui_close_panel", "Close an open panel (all_tabs closes its whole group).",
+                  {"properties": {"panel": panel, "all_tabs": {"type": "boolean", "description": "true to close the panel and all its tabs"}},
+                   "required": ["panel"]}, "ui", close_panel),
+        ModelTool("ui_close_other_panels", "Close all other panels except one app to keep open.",
+                  {"properties": {"keep": {"type": "string", "description": "panel or app name to keep open"}}, "required": ["keep"]},
+                  "ui", close_other_panels),
         ModelTool("ui_resize_panel", "Set how much space a panel takes, as a share from 0.1 to 0.9.",
                   {"properties": {"panel": panel, "size": {"type": "number"}}, "required": ["panel", "size"]}, "ui", resize_panel),
         ModelTool("ui_swap_panels", "Swap the places of two panels that are both open.",
                   {"properties": {"panel": panel, "other": panel}, "required": ["panel", "other"]}, "ui", swap_panels),
-        ModelTool("ui_maximize_panel", "Maximise a panel, or restore the layout.",
-                  {"properties": {"panel": panel, "restore": {"type": "boolean"}}}, "ui", maximize_panel),
+        ModelTool("ui_maximize_panel", "Maximise or fullscreen a panel (opens it if closed), or restore layout.",
+                  {"properties": {"panel": panel, "restore": {"type": "boolean", "description": "true to exit maximized mode and restore splits"}}},
+                  "ui", maximize_panel),
         ModelTool("ui_set_layout", "Replace the whole layout with a tree of splits and panels.",
                   {"properties": {"root": {"type": "object", "description": 'like {"type":"split","dir":"row","children":[{"type":"panel","app":"chat"},{"type":"panel","app":"files"}]}'}},
                    "required": ["root"]}, "ui", set_layout),
         ModelTool("ui_save_layout", "Save the current layout under a name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", save_layout),
         ModelTool("ui_open_layout", "Open a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", open_layout),
+        ModelTool("ui_delete_layout", "Delete a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", delete_layout),
         ModelTool("ui_theme", "Change colours, font, text size, density, corners or light and dark mode.",
                   {"properties": {"mode": {"type": "string", "enum": list(MODES)}, "accent": {"type": "string", "enum": list(ACCENTS)},
                                   "font": {"type": "string", "enum": list(FONTS)}, "font_size": {"type": "integer"},
@@ -176,9 +278,11 @@ def ui_group(srv) -> Group:
     ]
     for i, x in enumerate(t):
         x.order = i
-    kw = ("panel", "panels", "layout", "open", "close", "move", "left", "right", "top", "bottom", "side", "split", "tab", "maximize",
-          "maximise", "fullscreen", "theme", "dark", "light", "mode", "colour", "color", "accent", "font", "bigger", "smaller",
-          "sidebar", "status", "bar", "hide", "show", "pin", "key", "shortcut", "bind", "swap", "resize", "wider", "narrower", "half", "screen", "save", "restore")
+    kw = ("panel", "panels", "layout", "layouts", "open", "close", "put", "place", "focus", "switch", "activate", "bring", "move", "left", "right", "top", "bottom",
+          "side", "split", "tab", "tabs", "except", "others", "float", "floating", "dock", "undock", "maximize", "maximise", "unmaximize",
+          "unmaximise", "minimize", "minimise", "fullscreen", "full screen", "theme", "dark", "light", "mode", "colour", "color", "accent",
+          "font", "bigger", "smaller", "sidebar", "status", "bar", "hide", "show", "pin", "key", "shortcut", "bind", "swap", "resize",
+          "wider", "narrower", "half", "screen", "save", "restore", "arrange", "tile", "workspace", "window", "windows")
     return Group("ui", "Interface", "Arrange panels, layouts and the look of Atomic.", kw, t)
 
 
