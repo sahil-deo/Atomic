@@ -1,52 +1,87 @@
 # Atomic
 
-A personal assistant that runs on your own computer. It works with your reminders, files, terminal, mail, calendar,
-GitHub and the web through apps, and with any MCP server you add. It asks before doing anything that matters, and you
-can rearrange its whole interface by asking. It is built so that a 4B local model (`qwen3:4b-instruct` on Ollama) is enough.
+A personal assistant that runs on your own computer—built to work well even on a **4B local model** (`qwen3:4b-instruct` via Ollama).
 
-The design is in `Docs/requirements.md`. What is left is in `todo.md`.
+Atomic pairs an agentic chat assistant with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **Reminders**, **Scheduler**, **Terminal**, and **GitHub**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the assistant.
 
-## Install
+---
 
-You need [uv](https://docs.astral.sh/uv/) and, for the local model, [Ollama](https://ollama.com) with the reference model:
+## Highlights
 
-```
-ollama pull qwen3:4b-instruct
-```
+- **Local-first & model-flexible**: Works out of the box with Ollama (`qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini.
+- **Built-in Apps**:
+  - **Notes**: Notion-style pages with seamless text, headings (`H1`/`H2`), bullet/numbered/checklist (`toggle`) lists, tables, and drag-and-drop block reordering.
+  - **Gmail**: Combined multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** views, thread reader, and compose.
+  - **Calendar**: Day, week, month, and agenda views across Google accounts.
+  - **Files**: Browse project and shared folders with search and previews.
+  - **Reminders**: One-off and repeating reminders with system notifications and snooze.
+  - **Scheduler**: Recurring cron or interval tasks and scripts with run history.
+  - **Terminal**: Live interactive shell over WebSocket.
+  - **GitHub**: Repository browser, issues, pull requests, and README viewer.
+- **MCP Support**: Connect `stdio` or Streamable HTTP (with optional OAuth2) MCP servers, toggle individual tools, and edit server configs right in Settings.
+- **Customizable Workspace**: Split, tab, float, maximize, and drag-and-drop panels; save and switch named layouts; use the Command Bar (`Cmd/Ctrl+K` or `Commands` button) for quick actions.
+- **Safe by Default**: Approval cards for external writes, OS credential store for secrets, project-level sandboxing, and one-click Undo for local changes.
 
-Then, in this folder:
+---
 
-| | macOS and Linux | Windows (PowerShell) |
+## Quick Start
+
+### Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) (Python 3.12+)
+- [Ollama](https://ollama.com) (for running the local reference model):
+  ```bash
+  ollama pull qwen3:4b-instruct
+  ```
+
+### Install & Run
+
+| Platform | Install | Run |
 |---|---|---|
-| Install | `uv venv --python 3.12 && uv pip install -e .` | `uv venv --python 3.12; uv pip install -e .` |
-| Run | `.venv/bin/atomic` | `.venv\Scripts\atomic` |
+| **macOS & Linux** | `uv venv --python 3.12 && uv pip install -e .` | `.venv/bin/atomic` |
+| **Windows (PowerShell)** | `uv venv --python 3.12; uv pip install -e .` | `.venv\Scripts\atomic` |
 
-Atomic opens in your browser at http://127.0.0.1:5080. Options: `--port`, `--host`, `--no-browser`.
+Atomic starts at **http://127.0.0.1:5080** and opens in your browser.
 
-Data (settings, conversations, app data) lives in your system's standard data folder
-(macOS `~/Library/Application Support/atomic`, Linux `~/.local/share/atomic`, Windows `%LOCALAPPDATA%\atomic`).
-Set `ATOMIC_HOME` to use another folder. Secrets go to the system credential store.
+CLI options:
+- `--host <addr>` — address to listen on (default from `server.host` setting)
+- `--port <port>` — port to listen on (default `5080`)
+- `--no-browser` — start the server without opening a browser tab
 
-Out of the box Files, the terminal and the agent can reach `~/Documents`. Change the shared folders in
-Settings, General, or give a project its own folders.
+### Data & Secrets
 
-## Set up
+- **Data folder** (settings, conversations, app data):
+  - macOS: `~/Library/Application Support/atomic`
+  - Linux: `~/.local/share/atomic`
+  - Windows: `%LOCALAPPDATA%\atomic`
+  - Override with `ATOMIC_HOME=/path/to/dir`
+- **Secrets** (API keys, OAuth tokens, MCP secrets) are stored in your OS credential store via `keyring`.
+- **Shared folders**: Files, Terminal, and the agent can access `~/Documents` by default (configurable in **Settings → General** or per project).
 
-- **Models:** Settings, Models. Ollama works with no setup. Add an OpenAI-compatible server (OpenAI, Groq, OpenRouter,
-  LM Studio, llama.cpp, vLLM), Anthropic or Gemini with an API key.
-- **Google (Gmail, Calendar):** Settings, Accounts explains how to create your own OAuth client (Desktop app).
-- **GitHub:** Settings, Accounts, with a fine-grained personal access token.
-- **MCP servers:** Settings, MCP servers, or a `mcp.json` in the data folder (`{"mcpServers": {"name": {"command": ..., "args": [...]}}}`).
+---
 
-## Develop
+## Documentation
 
-```
+Detailed guides live in [`Docs/`](Docs/):
+
+- **[Getting Started](Docs/getting-started.md)** — Setup for models, Google (Gmail & Calendar), GitHub, MCP servers, and projects.
+- **[Apps & Workspace UI](Docs/apps-and-ui.md)** — Using the built-in apps, layouts, command bar, and shortcuts.
+- **[Building Apps](Docs/building-apps.md)** — How to scaffold, build, test, and evaluate a new Atomic app.
+- **[Architecture](Docs/architecture.md)** — Core, agent loop, connectors, MCP client, server, and security model.
+- **[Requirements & Design](Docs/requirements.md)** — Original product design and specification.
+
+---
+
+## Development
+
+```bash
 uv pip install -e ".[dev]"
-.venv/bin/python -m pytest -q             # tests (no network, no real date or time zone)
-node scripts/smoke.mjs                    # starts a throwaway server, opens every panel in headless Chrome, fails on console errors
-node scripts/verify_ui.mjs                # exercises concurrent runs, replay, layout drag-and-drop, and settings in headless Chrome
-.venv/bin/python evals/routing.py         # routing eval against the real 4B model (needs Ollama, about 2 minutes)
-.venv/bin/python scripts/new_app.py <id>  # a new app from the commented reference app
+
+.venv/bin/python -m pytest -q             # run unit & integration tests
+node scripts/smoke.mjs                    # headless Chrome smoke test across panels
+node scripts/verify_ui.mjs                # end-to-end UI, layout drag-and-drop & replay checks
+.venv/bin/python evals/routing.py         # routing eval against local 4B model (requires Ollama)
+.venv/bin/python scripts/new_app.py <id>  # scaffold a new app in atomic/apps/<id>/
 ```
 
-Apps live in `atomic/apps/<id>/` and use only `atomic.core.api`.
+Apps live in `atomic/apps/<id>/` and interact with the system exclusively through `atomic.core.api`.
