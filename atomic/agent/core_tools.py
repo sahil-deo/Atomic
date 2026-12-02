@@ -232,21 +232,21 @@ def ui_group(srv) -> Group:
         verb = "Pinned" if args.get("add", True) else "Unpinned"
         return _ok(f"{verb} {cmd}.", ui.set_prefs(prefs, f"{verb} {cmd}", conv(run)))
 
-    panel = {"type": "string", "description": "panel/app name, like chat, calendar, gmail, files"}
+    panel = {"type": "string", "description": "app or panel name, like settings, chat, gcal, gmail, files"}
     t = [
-        ModelTool("ui_open_panel", "Open, put, or place a panel (left, right, top, bottom, tab, float).",
+        ModelTool("ui_open_panel", "Open an app or panel (settings, chat, files, gcal, etc.) in a split, tab, or float.",
                   {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to place it next to or tab with"},
                                   "size": {"type": "number", "description": "share of space, 0.1 to 0.9"},
                                   "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},
                    "required": ["panel"]}, "ui", open_panel),
-        ModelTool("ui_focus_panel", "Focus an open panel or switch to its tab (opens it if closed).",
+        ModelTool("ui_focus_panel", "Focus an open app or panel, or switch to its tab (opens it if closed).",
                   {"properties": {"panel": panel,
                                   "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},
                    "required": ["panel"]}, "ui", focus_panel),
         ModelTool("ui_move_panel", "Move or dock an open panel into a split, tab, or floating window.",
                   {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to move next to; omit for whole screen"},
                                   "size": {"type": "number", "description": "share of space, 0.1 to 0.9"}}, "required": ["panel", "where"]}, "ui", move_panel),
-        ModelTool("ui_close_panel", "Close an open panel (all_tabs closes its whole group).",
+        ModelTool("ui_close_panel", "Close an open app or panel (all_tabs closes its whole group).",
                   {"properties": {"panel": panel, "all_tabs": {"type": "boolean", "description": "true to close the panel and all its tabs"}},
                    "required": ["panel"]}, "ui", close_panel),
         ModelTool("ui_close_other_panels", "Close all other panels except one app to keep open.",
@@ -278,12 +278,13 @@ def ui_group(srv) -> Group:
     ]
     for i, x in enumerate(t):
         x.order = i
-    kw = ("panel", "panels", "layout", "layouts", "open", "close", "put", "place", "focus", "switch", "activate", "bring", "move", "left", "right", "top", "bottom",
+    kw = ("panel", "panels", "app", "apps", "settings", "preferences", "config", "launch", "chat",
+          "layout", "layouts", "open", "close", "put", "place", "focus", "switch", "activate", "bring", "move", "left", "right", "top", "bottom",
           "side", "split", "tab", "tabs", "except", "others", "float", "floating", "dock", "undock", "maximize", "maximise", "unmaximize",
           "unmaximise", "minimize", "minimise", "fullscreen", "full screen", "theme", "dark", "light", "mode", "colour", "color", "accent",
           "font", "bigger", "smaller", "sidebar", "status", "bar", "hide", "show", "pin", "key", "shortcut", "bind", "swap", "resize",
           "wider", "narrower", "half", "screen", "save", "restore", "arrange", "tile", "workspace", "window", "windows")
-    return Group("ui", "Interface", "Arrange panels, layouts and the look of Atomic.", kw, t)
+    return Group("ui", "Interface", "Open, close, focus, move, and resize apps and panels (settings, chat, files, etc.), layouts, and theme.", kw, t)
 
 
 def memory_group(srv) -> Group:

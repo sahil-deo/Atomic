@@ -286,6 +286,7 @@ export function render(el, ctx) {
       const endpoint = h("input", { placeholder: "base URL (Ollama or OpenAI-compatible)" });
       const profile = uiSelect({ options: ["small", "medium", "large"], value: "small", ariaLabel: "Profile" });
       const key = h("input", { type: "password", placeholder: "API key (kept in the credential store)" });
+      const flags = h("input", { placeholder: "e.g. --thinking=false --keep-alive=10m" });
       const overrideInputs = {};
       const ovGrid = h("div", { class: "grid2" }, ...OVERRIDE_KEYS.map(([k, label, step]) => {
         const inp = h("input", { type: "number", step, "data-override": k });
@@ -318,6 +319,7 @@ export function render(el, ctx) {
         profile.value = m?.profile || "small";
         key.value = "";
         key.placeholder = id ? "leave blank to keep existing key" : "API key (kept in the credential store)";
+        flags.value = m?.flags || "";
         const ov = m?.overrides || {};
         for (const [k] of OVERRIDE_KEYS) overrideInputs[k].value = ov[k] != null ? String(ov[k]) : "";
         ovDetails.open = Object.keys(ov).length > 0;
@@ -330,6 +332,7 @@ export function render(el, ctx) {
         if (!id) return toast("Give the model a name.");
         const cfg = { provider: provider.value, model: model.value.trim(), profile: profile.value };
         if (endpoint.value.trim()) cfg.endpoint = endpoint.value.trim();
+        if (flags.value.trim()) cfg.flags = flags.value.trim();
         const ov = {};
         for (const [k, , step] of OVERRIDE_KEYS) {
           const raw = overrideInputs[k].value.trim();
@@ -360,7 +363,8 @@ export function render(el, ctx) {
         }));
       body.append(h("h3", {}, "Saved models"), table, formTitle,
         h("div", { class: "grid2" }, field("Name", name), field("Provider", provider, "openai means any OpenAI-compatible server: OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM"), field("Model", model), field("Endpoint", endpoint),
-          field("Profile", profile, "small for 4B-class models, large for big cloud models"), field("API key", key)),
+          field("Profile", profile, "small for 4B-class models, large for big cloud models"), field("API key", key),
+          field("Flags", flags, "optional Ollama flags, e.g. --thinking=false")),
         ovDetails, h("div", { class: "row" }, saveBtn, cancelBtn));
     },
 
@@ -677,9 +681,27 @@ export function render(el, ctx) {
         const acctBlock = (a.id === "gmail" || a.id === "gcal")
           ? accountTogglesBlock(a.id, a.id === "gmail" ? "Combined inbox accounts" : "Combined calendar accounts", googleEmails)
           : null;
+        const off = new Set(((settings.tools_off || {})[a.id]) || []);
+        const toolBoxes = (a.tools || []).map((t) => {
+          const cb = h("input", {
+            type: "checkbox",
+            checked: !off.has(t.name),
+            onchange: async () => {
+              cb.checked ? off.delete(t.name) : off.add(t.name);
+              const next = { ...(settings.tools_off || {}) };
+              if (off.size) next[a.id] = [...off];
+              else delete next[a.id];
+              await save({ tools_off: next });
+            },
+          });
+          return h("label", { class: "check", title: t.description }, cb, t.name);
+        });
+        const toolsBlock = toolBoxes.length
+          ? h("div", { class: "set-app-tools" }, h("span", { class: "field-label" }, "Tools"), h("div", { class: "checks" }, ...toolBoxes))
+          : null;
         const localOnly = h("input", { type: "checkbox", checked: (settings.local_only_apps || []).includes(a.id) });
         body.append(h("details", { class: "proj" }, h("summary", {}, a.name, a.private ? h("span", { class: "badge" }, "private data") : null),
-          h("p", { class: "help" }, a.description), acctBlock, ...fields,
+          h("p", { class: "help" }, a.description), acctBlock, ...fields, toolsBlock,
           h("label", { class: "check" }, localOnly, "Local models only"),
           h("button", { onclick: async () => {
             const out = {};

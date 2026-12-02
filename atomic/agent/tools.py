@@ -77,10 +77,64 @@ def _app_invoker(core: Core, app_id: str, tool):
 class ToolSet:
     """The tools offered to one model call, executed with their own invokers."""
 
-    def __init__(self, tools: list[ModelTool], desc_chars: int):
-        self.tools = tools
-        self.by_name = {t.name: t for t in tools}
+    def __init__(self, tools: list[ModelTool], desc_chars: int, groups: list[Group] | None = None,
+                 tools_off: set[str] | list[str] | None = None):
+        self.tools = list(tools)
+        self.by_name = {t.name: t for t in self.tools}
         self.desc_chars = desc_chars
+        self.groups = [g for g in (groups or []) if g.tools]
+        off = set(tools_off or ())
+        if self.groups:
+            for meta in (self._list_categories_tool(), self._load_category_tool()):
+                short = meta.name.removeprefix("tools_")
+                if meta.name not in self.by_name and short not in off and meta.name not in off:
+                    self.tools.append(meta)
+                    self.by_name[meta.name] = meta
+
+    def _list_categories_tool(self) -> ModelTool:
+        async def invoke(run, args: dict) -> ToolResult:
+            lines = [f"- {g.id} ({g.name}): {g.description} [tools: {', '.join(t.name for t in g.tools)}]" for g in self.groups]
+            return ToolResult(True, "Available tool categories:\n" + "\n".join(lines))
+
+        return ModelTool(
+            name="tools_list_categories",
+            description="List all available tool categories and their tool names.",
+            parameters={"type": "object", "properties": {}, "required": []},
+            group="tools",
+            invoke=invoke,
+            order=900,
+        )
+
+    def _load_category_tool(self) -> ModelTool:
+        async def invoke(run, args: dict) -> ToolResult:
+            cat = str(args.get("category") or "").strip().lower()
+            match = next(
+                (g for g in self.groups if g.id.lower() == cat or g.name.lower() == cat or cat in [k.lower() for k in g.keywords]),
+                None,
+            )
+            if not match:
+                known = ", ".join(g.id for g in self.groups)
+                return ToolResult(False, f"Unknown category {cat!r}. Available categories: {known}.")
+            added = []
+            for t in match.tools:
+                if t.name not in self.by_name:
+                    self.tools.append(t)
+                    self.by_name[t.name] = t
+                added.append(t.name)
+            return ToolResult(True, f"Loaded {match.id} tools: {', '.join(added)}.")
+
+        return ModelTool(
+            name="tools_load_category",
+            description="Load all tools for a category (e.g. ui, gcal, gmail, notes).",
+            parameters={
+                "type": "object",
+                "properties": {"category": {"type": "string", "description": "Category id from tools_list_categories."}},
+                "required": ["category"],
+            },
+            group="tools",
+            invoke=invoke,
+            order=901,
+        )
 
     def schemas(self) -> list[dict]:
         return [t.schema(self.desc_chars) for t in self.tools]

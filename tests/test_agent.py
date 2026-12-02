@@ -4,7 +4,7 @@ from __future__ import annotations
 from atomic.agent import guards
 from atomic.agent.loop import ToolResult, run_agent
 from atomic.agent.router import route
-from atomic.agent.tools import Group, ModelTool
+from atomic.agent.tools import Group, ModelTool, ToolSet
 from conftest import FakeProvider, make_run
 
 
@@ -137,6 +137,59 @@ def test_routing_offers_only_the_named_app_and_plain_chat_gets_nothing():
 def test_routing_includes_the_app_on_screen_when_the_request_is_about_it():
     names = [t.name for t in route("list them", _groups(), on_screen=["files"])]
     assert names == ["files_list_files"]
+
+
+def test_routing_ranks_all_groups_without_used_blocking_new_groups():
+    groups = [
+        *_groups(),
+        Group("gcal", "Calendar", "Google Calendar.", ("calendar", "event"),
+              [ModelTool("gcal_list_events", "List events on a day.", {"properties": {}}, "gcal", None, 0)]),
+    ]
+    names = [t.name for t in route("list upcoming events", groups, on_screen=["reminders"], used=["files"], max_tools=4)]
+    assert "gcal_list_events" in names
+
+
+async def test_category_discovery_tools_load_on_demand(srv):
+    async def list_events(run, args):
+        return ToolResult(True, '{"events":["Dentist 10am"]}')
+
+    gcal = Group(
+        "gcal",
+        "Calendar",
+        "Google Calendar events.",
+        ("calendar",),
+        [ModelTool("gcal_list_events", "List events on a day.", {"properties": {"day": {"type": "string"}}}, "gcal", list_events, 0)],
+    )
+    toolset = ToolSet([], 200, groups=[gcal])
+    turn, run, prov = await go(
+        srv,
+        [
+            [("tools_list_categories", {})],
+            [("tools_load_category", {"category": "gcal"})],
+            [("gcal_list_events", {"day": "2026-12-12"})],
+            "You have Dentist at 10am.",
+        ],
+        toolset,
+        "for 12th dec",
+    )
+    assert turn.answer == "You have Dentist at 10am."
+    assert "gcal" in run.calls[0]["content"]
+    assert "gcal_list_events" in [t["name"] for t in prov.calls[2]["tools"]]
+    assert run.calls[2]["ok"] is True
+
+
+def test_app_tools_off_setting_filters_groups_and_state_lists_tools(srv):
+    apps_state = {a["id"]: a for a in srv.state()["apps"]}
+    assert "files" in apps_state and any(t["name"] == "read_file" for t in apps_state["files"]["tools"])
+    srv.settings.set({"files": ["read_file"]}, "tools_off")
+    file_tools = [t.name for g in srv.groups(None, True) if g.id == "files" for t in g.tools]
+    assert "files_read_file" not in file_tools
+    assert "files_list_files" in file_tools
+    assert "tools" in apps_state and [t["name"] for t in apps_state["tools"]["tools"]] == ["list_categories", "load_category"]
+    g = Group("gcal", "Calendar", "Google Calendar.", ("calendar",), [ModelTool("gcal_list_events", "List events.", {"properties": {}}, "gcal", None, 0)])
+    ts = ToolSet([], 200, groups=[g], tools_off={"list_categories"})
+    assert [t.name for t in ts.tools] == ["tools_load_category"]
+    assert guards.refuses("I can't open the 'settings' app as it's not a recognized app.")
 
 
 def test_tool_order_is_stable_between_turns():

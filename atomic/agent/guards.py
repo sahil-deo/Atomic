@@ -36,8 +36,8 @@ _NARRATE = re.compile(r"\b(i'll|i will|let me|i'm going to|i am going to|i can n
 
 
 _REFUSE = re.compile(
-    r"\b(i\s+(?:cannot|can't|do not|don't|am unable to)\b.{0,90}\b(tool|tools|available|access|search|web|research|browse|look up|fetch))\b"
-    r"|\bnot available to me\b",
+    r"\b(i\s+(?:cannot|can't|do not|don't|am unable to)\b.{0,90}\b(tool|tools|available|access|search|web|research|browse|look up|fetch|open|app|panel))\b"
+    r"|\b(?:not available to me|not a recognized app|no (?:specific )?(?:app|panel|tool))\b",
     re.I | re.S,
 )
 

@@ -83,13 +83,15 @@ class Server:
     def groups(self, project: str | None, local: bool) -> list[Group]:
         proj = self.core.projects.get(project)
         local_only_apps = set(self.settings.get("local_only_apps") or [])
+        tools_off = self.settings.get("tools_off") or {}
         out = []
         for g in app_groups(self.core) + [ui_group(self), memory_group(self)] + [g for g in self.extra_groups_for(project)]:
             if g.id in self.core.apps and not self.core.projects.app_on(project, g.id):
                 continue
             if not local and (g.id in local_only_apps or (proj and proj.get("local_only"))):
                 continue
-            g.tools = [t for t in g.tools if self.core.projects.tool_on(project, t.name)]
+            off = set(tools_off.get(g.id) or [])
+            g.tools = [t for t in g.tools if self.core.projects.tool_on(project, t.name) and t.name.removeprefix(f"{g.id}_") not in off]
             if g.tools:
                 out.append(g)
         return out
@@ -143,7 +145,13 @@ class Server:
         s = self.settings
         return {
             "apps": [{"id": a.id, "name": a.name, "icon": a.icon, "description": a.description, "panel": a.panel, "private": a.private,
-                      "settings": [vars(x) | {"choices": list(x.choices)} for x in a.settings]} for a in self.core.apps.values()],
+                      "settings": [vars(x) | {"choices": list(x.choices)} for x in a.settings],
+                      "tools": [{"name": t.name, "description": t.description} for t in a.tools if t.model]} for a in self.core.apps.values()] + [
+                {"id": "tools", "name": "Tool discovery", "icon": "", "description": "On-demand tool category discovery for the model.",
+                 "panel": False, "private": False, "settings": [],
+                 "tools": [{"name": "list_categories", "description": "List all available tool categories so you can load the ones it needs."},
+                           {"name": "load_category", "description": "Fetch and enable all tools for a category (e.g. gcal, gmail, notes, reminders)."}]}
+            ],
             "panels": self.ui.names(),
             "layout": self.ui.layout,
             "layouts": list(self.ui.saved().values()),
@@ -381,7 +389,7 @@ def create_app(srv: Server | None = None) -> Starlette:
     async def settings(req):
         if req.method == "PUT":
             data = await body(req)
-            for k in ("models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "mcp_servers", "google", "github"):
+            for k in ("models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github"):
                 if k in data:
                     srv.settings.set(data[k], k)
             srv.runs.providers.clear()

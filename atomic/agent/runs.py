@@ -114,23 +114,21 @@ class Runs:
         local = self.is_local(mid)
         groups = srv.groups(run.project, local)
         rows = core.db.messages(cid)[:-1]   # history before this message
-        used = []
-        for r in rows:
-            g = (r.get("data") or {}).get("group")
-            if r["role"] == "tool" and g and g not in used:
-                used.append(g)
         on_screen = [a for a in screen.get("apps", []) if a != "chat"]
-        tools = route(text, groups, on_screen=on_screen, used=used[-3:], max_tools=profile["max_tools"])
+        tools = route(text, groups, on_screen=on_screen, max_tools=profile["max_tools"])
         proj_text = core.projects.instructions(run.project)
         system = P.system_prompt(proj_text, srv.memory.block(run.project))
         hist = P.history_messages(rows, profile["context"] * 3 // 2)
         drop = rank_for_dropping(tools, text, groups)
         hist, tools = P.fit(system, hist, model_text, tools, lambda t: t.schema(profile["desc_chars"]), profile, drop)
-        run.emit("tools", names=[t.name for t in tools])
-        toolset = ToolSet(tools, profile["desc_chars"])
+        meta_off = set((srv.settings.get("tools_off") or {}).get("tools") or [])
+        if not local and "tools" in (srv.settings.get("local_only_apps") or []):
+            meta_off.update(("list_categories", "load_category"))
+        toolset = ToolSet(tools, profile["desc_chars"], groups=groups, tools_off=meta_off)
+        run.emit("tools", names=[t.name for t in toolset.tools])
         messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
-        turn = await run_agent(run, provider, messages, toolset if tools else None, text, db=core.db)
-        group_of = {t.name: t.group for t in tools}
+        turn = await run_agent(run, provider, messages, toolset if toolset.tools else None, text, db=core.db)
+        group_of = {t.name: t.group for t in toolset.tools}
         for m in turn.messages:
             if m["role"] == "assistant":
                 core.db.add_message(cid, "assistant", m.get("content", ""), {"tool_calls": m["tool_calls"]})

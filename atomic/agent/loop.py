@@ -125,6 +125,7 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
     try:
         while True:
             run.check()
+            tools = toolbox.schemas() if toolbox else []
             t_model = time.monotonic()
             try:
                 text, calls, notice = await _call_model(run, provider, convo, tools)
@@ -169,8 +170,11 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                     is_refusal = guards.refuses(text)
                     nudged = True
                     run.emit("discard", reason="refusal" if is_refusal else "narration")
+                    names = [t.get("name", "") for t in tools[:6]]
+                    has_disc = any(t.get("name") == "tools_list_categories" for t in tools)
+                    extra_hint = " If the tool you need is not listed yet, call tools_list_categories and tools_load_category." if has_disc else ""
                     nudge = (
-                        f"You DO have tools available in this request ({', '.join(t.get('name', '') for t in tools[:6])}). "
+                        f"You DO have tools available in this request ({', '.join(names)}).{extra_hint} "
                         "Call the right tool now instead of saying it is not available."
                         if is_refusal else NUDGE_NARRATION
                     )

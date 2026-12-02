@@ -2,10 +2,69 @@
 from __future__ import annotations
 
 import json
+import shlex
 
 import httpx
 
 from .base import Provider, ProviderError
+
+_TOP_LEVEL_KEYS = {"think", "keep_alive", "format"}
+
+
+def _parse_scalar(val):
+    if not isinstance(val, str):
+        return val
+    low = val.strip().lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    try:
+        return int(val)
+    except ValueError:
+        pass
+    try:
+        return float(val)
+    except ValueError:
+        pass
+    return val
+
+
+def _parse_flags(raw) -> tuple[dict, dict]:
+    """Parse CLI-style flags (e.g. '--thinking=false') or a dict into (top_level, options)."""
+    top, opts = {}, {}
+    if not raw:
+        return top, opts
+    if isinstance(raw, dict):
+        items = raw.items()
+    else:
+        try:
+            tokens = shlex.split(raw) if isinstance(raw, str) else [str(x) for x in raw]
+        except ValueError:
+            tokens = raw.split()
+        tokens = [t.rstrip(",") for t in tokens if t.rstrip(",")]
+        items = []
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            key = tok.lstrip("-") if tok.startswith("-") else tok
+            if "=" in key:
+                k, v = key.split("=", 1)
+                items.append((k, _parse_scalar(v)))
+            elif key.lower().replace("-", "_") in ("no_think", "no_thinking"):
+                items.append(("think", False))
+            elif i + 1 < len(tokens) and not tokens[i + 1].startswith("-") and "=" not in tokens[i + 1]:
+                items.append((key, _parse_scalar(tokens[i + 1])))
+                i += 1
+            else:
+                items.append((key, True))
+            i += 1
+    for k, v in items:
+        norm = str(k).strip().lower().replace("-", "_")
+        if norm == "thinking":
+            norm = "think"
+        (top if norm in _TOP_LEVEL_KEYS else opts)[norm] = v
+    return top, opts
 
 
 class OllamaProvider(Provider):
@@ -35,8 +94,9 @@ class OllamaProvider(Provider):
         return out
 
     async def stream(self, messages, tools=None, options=None):
+        top_flags, opt_flags = _parse_flags(self.cfg.get("flags"))
         body = {"model": self.cfg["model"], "messages": self._messages(messages), "stream": True, "keep_alive": "30m",
-                "options": self._options(options)}
+                "options": self._options({**opt_flags, **(options or {})}), **top_flags}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         try:

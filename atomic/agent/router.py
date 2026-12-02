@@ -68,33 +68,29 @@ def score_tools(text: str, groups: list[Group], with_group: bool = True) -> dict
 
 def route(text: str, groups: list[Group], *, on_screen: list[str] = (), used: list[str] = (), max_tools: int = 8,
           threshold: float = 1.2, few: int = 4, strong: float = 3.0) -> list[ModelTool]:
-    """Pick tools for one request. Returns them in a stable order (by group, then tool order)."""
-    prio: dict[str, int] = {}
-    for g in groups:
-        if named(g, text):
-            prio[g.id] = 3
-    for gid in on_screen:
-        prio.setdefault(gid, 2)
-    for gid in used:
-        prio.setdefault(gid, 1)
+    """Pick tools for one request across all groups. Returns them in a stable order (by group, then tool order)."""
+    named_groups = [g for g in groups if named(g, text)]
     scores = score_tools(text, groups)
     own = score_tools(text, groups, with_group=False)   # within an app, what tells its tools apart
-    if prio:
-        cands = [(prio[g.id], own.get(t.name, 0), t) for g in groups if g.id in prio for t in g.tools]
-        # A group only on screen or used earlier contributes tools the request is actually about;
-        # if nothing matched at all, fall back to the tools on screen so short titles ("General Todo") still work.
-        cands = [c for c in cands if c[0] == 3 or c[1] > 0]
-        if not cands:
-            cands = _best(groups, scores, threshold, few)
-        if not cands:
-            cands = [(prio[g.id], 0, t) for g in groups if prio.get(g.id) == 2 for t in g.tools]
+    if named_groups:
+        cands = [(3, own.get(t.name, 0), t) for g in named_groups for t in g.tools]
     else:
-        cands = _best(groups, scores, threshold, few)
+        best = _best(groups, scores, threshold, max_tools)
+        on_set = set(on_screen)
+        on_cands = [(2, max(scores.get(t.name, 0), own.get(t.name, 0)), t)
+                    for g in groups if g.id in on_set for t in g.tools if own.get(t.name, 0) > 0]
+        if on_cands:
+            best_on = max(c[1] for c in on_cands)
+            cands = on_cands + [(1, c[1], c[2]) for c in best if c[1] > best_on * 1.5 and c[2].group not in on_set]
+        elif best:
+            cands = [(1, c[1], c[2]) for c in best]
+        else:
+            cands = [(2, 0, t) for g in groups if g.id in on_set for t in g.tools]
     cands.sort(key=lambda c: (-c[0], -c[1], c[2].order))
     # A request that clearly names one action ("snooze", "delete") drops the clearly weaker tools: fewer choices, better picks.
-    best = max((c[1] for c in cands), default=0)
-    if best >= strong:
-        cands = [c for c in cands if c[1] >= best * 0.5]
+    top = max((c[1] for c in cands), default=0)
+    if top >= strong:
+        cands = [c for c in cands if c[1] >= top * 0.5]
     picked = [c[2] for c in cands[:max_tools]]
     gorder = {g.id: i for i, g in enumerate(groups)}
     picked.sort(key=lambda t: (gorder.get(t.group, 99), t.order))

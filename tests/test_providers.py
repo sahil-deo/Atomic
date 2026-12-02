@@ -101,3 +101,27 @@ async def test_profile_overrides_flow_to_providers():
                       http=_client(body, seen), secret="k")
     await _collect(p)
     assert seen[0]["temperature"] == 0.75 and seen[0]["max_tokens"] == 512 and p.profile["max_tools"] == 4
+
+
+async def test_ollama_think_and_flags_flow_to_chat_body():
+    seen = []
+    body = json.dumps({"message": {"content": "Ok"}, "done": True}) + "\n"
+    p = make_provider(
+        {"provider": "ollama", "model": "qwen3.5:4b", "flags": "--thinking=false --keep-alive=10m --seed=42"},
+        http=_client(body, seen),
+    )
+    chunks = await _collect(p)
+    assert chunks[0]["content"] == "Ok"
+    sent = seen[0]
+    assert sent["think"] is False
+    assert sent["keep_alive"] == "10m"
+    assert sent["options"]["seed"] == 42
+
+    seen2 = []
+    p2 = make_provider(
+        {"provider": "ollama", "model": "qwen3.5:4b", "flags": "--no-think --num-gpu=1"},
+        http=_client(body, seen2),
+    )
+    await _collect(p2)
+    assert seen2[0]["think"] is False
+    assert seen2[0]["options"]["num_gpu"] == 1
