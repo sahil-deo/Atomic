@@ -8,8 +8,10 @@ import asyncio
 
 from ..core.errors import ToolError
 from . import prompt as P
+from . import skills
 from .loop import run_agent
 from .providers import ProviderError, make_provider, profile_for
+from .providers.fallback import FallbackProvider
 from .router import rank_for_dropping, route
 from .run import Run
 from .tools import ToolSet
@@ -25,9 +27,11 @@ class Runs:
 
     def model_id(self, conversation: dict) -> str:
         proj = self.srv.core.projects.get(conversation.get("project"))
-        return conversation.get("model") or (proj and proj.get("model")) or self.srv.settings.get("models", "default")
+        return conversation.get("model") or (proj and proj.get("model")) or self.srv.settings.get("models", "default") or ""
 
     def model_cfg(self, mid: str) -> dict:
+        if not mid:
+            raise ProviderError("No model is set up yet. Add one in Settings → Models.")
         cfg = self.srv.settings.get("models", "saved", mid)
         if not cfg:
             raise ProviderError(f"There is no saved model called {mid}. Choose one in settings.")
@@ -48,6 +52,21 @@ class Runs:
         ep = str(cfg.get("endpoint", ""))
         return cfg.get("provider") == "openai" and any(h in ep for h in ("localhost", "127.0.0.1", "[::1]"))
 
+    def fallbacks(self, mid: str, project: str | None = None) -> list[str]:
+        """The owner's fallback models that may stand in for this one, in order."""
+        saved = self.srv.settings.get("models", "saved") or {}
+        proj = self.srv.core.projects.get(project)
+        # Data meant to stay on this computer must not leave it because a model was down.
+        stay_local = bool(proj and proj.get("local_only")) or (self.is_local(mid) and bool(self.srv.settings.get("local_only_apps")))
+        return [m for m in self.srv.settings.get("models", "fallbacks", default=[]) or []
+                if m != mid and m in saved and saved[m].get("provider") != "claude-code" and (not stay_local or self.is_local(m))]
+
+    def provider_with_fallbacks(self, mid: str, project: str | None = None, on_switch=None):
+        others = self.fallbacks(mid, project)
+        if not others:
+            return self.provider(mid)
+        return FallbackProvider([(m, lambda m=m: self.provider(m)) for m in (mid, *others)], on_switch)
+
     # runs
 
     def start(self, conversation: dict, text: str, screen: dict | None = None, origin: str = "agent") -> Run:
@@ -57,16 +76,18 @@ class Runs:
         core = self.srv.core
         now = core.now()
         on_screen = (screen or {}).get("describe", "")
-        model_text = P.user_prefix(now, on_screen) + text
+        asked, skill = skills.expand(text, self.srv.settings.get("skills") or {})
+        model_text = P.user_prefix(now, on_screen) + asked
         core.db.add_message(cid, "user", text, {"model": model_text})
         if not conversation.get("title"):
             core.db.update_conversation(cid, title=text.strip().splitlines()[0][:60])
         run = Run(cid, self.srv.bus, dict(self.srv.settings.get("budgets")), conversation.get("project"))
         run.origin = origin
+        run.skill = skill
         run.focus_panel = (screen or {}).get("focus_id") or (screen or {}).get("focus")
         self.active[cid] = run
         self.srv.bus.publish("run_started", conversation=cid, run=run.id)
-        run.task = asyncio.ensure_future(self._go(run, conversation, text, model_text, screen or {}))
+        run.task = asyncio.ensure_future(self._go(run, conversation, asked, model_text, screen or {}))
         return run
 
     def stop(self, cid: str) -> bool:
@@ -103,13 +124,15 @@ class Runs:
         run.status = "done"
         run.emit("done", answer=answer, notice=notice)
         self.srv.bus.publish("run_done", conversation=cid, run=run.id)
-        if getattr(run, "origin", "agent") == "job" and srv.on_job_done:
-            await srv.on_job_done(run, answer, notice)
 
     async def _local_loop(self, run, conversation, text, model_text, screen, mid, cfg):
         core, srv = self.srv.core, self.srv
         cid = conversation["id"]
-        provider = self.provider(mid)
+        def switched(failed, using, why):
+            run.emit("model", id=using, local=self.is_local(using))
+            run.emit("notice", text=f"{failed} could not answer ({why.rstrip('.')}). Using {using} instead.")
+
+        provider = self.provider_with_fallbacks(mid, run.project, switched)
         profile = profile_for(cfg)
         local = self.is_local(mid)
         groups = srv.groups(run.project, local)

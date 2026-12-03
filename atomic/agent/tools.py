@@ -40,6 +40,7 @@ class Group:
     keywords: tuple[str, ...] = ()
     tools: list[ModelTool] = field(default_factory=list)
     private: bool = False
+    named_only: bool = False   # offered only when the request names the group
 
 
 def worst(effects: list[str]) -> str:
@@ -94,7 +95,8 @@ class ToolSet:
     def _list_categories_tool(self) -> ModelTool:
         async def invoke(run, args: dict) -> ToolResult:
             lines = [f"- {g.id} ({g.name}): {g.description} [tools: {', '.join(t.name for t in g.tools)}]" for g in self.groups]
-            return ToolResult(True, "Available tool categories:\n" + "\n".join(lines))
+            return ToolResult(True, "Available tool categories:\n" + "\n".join(lines)
+                              + "\nNow call tools_load_category with one category id.")
 
         return ModelTool(
             name="tools_list_categories",

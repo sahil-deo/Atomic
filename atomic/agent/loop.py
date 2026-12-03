@@ -111,6 +111,10 @@ _FOLLOWUP_RE = re.compile(
 )
 
 
+# Some servers (Groq) refuse the whole reply when the model calls a tool it was not given.
+_UNKNOWN_TOOL = re.compile(r"attempted to call tool '([^']*)' which was not in request\.tools")
+
+
 def _key(name: str, args: dict) -> str:
     return name + json.dumps(args, sort_keys=True)
 
@@ -119,7 +123,7 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
     turn = Turn()
     tools = toolbox.schemas() if toolbox else []
     convo = list(messages)
-    nudged = checked = False
+    nudged = checked = corrected = False
     done_keys: dict[str, ToolResult] = {}
     call_n = 0
     try:
@@ -161,7 +165,15 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                         duration_ms=(time.monotonic() - t_model) * 1000,
                         detail=f"{type(exc).__name__}: {exc}",
                     )
-                raise
+                invented = _UNKNOWN_TOOL.search(str(exc)) if isinstance(exc, ProviderError) else None
+                if not invented or corrected:
+                    raise
+                corrected = True
+                run.emit("discard", reason="unknown_tool")
+                names = ", ".join(t["name"] for t in tools)
+                convo.append({"role": "user", "content": f"There is no tool called {invented.group(1)}. Use only these: {names}. "
+                              "For anything else, call tools_list_categories, then tools_load_category."})
+                continue
             if notice and not calls:
                 turn.answer, turn.notice = text, notice
                 break
@@ -193,7 +205,8 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                 call_n += 1
                 ids.append(f"call_{call_n}")
             amsg = {"role": "assistant", "content": text,
-                    "tool_calls": [{"id": i, "name": c["name"], "arguments": c.get("arguments") or {}} for i, c in zip(ids, calls)]}
+                    "tool_calls": [{"id": i, "name": c["name"], "arguments": c.get("arguments") or {},
+                                    **({"extra": c["extra"]} if c.get("extra") else {})} for i, c in zip(ids, calls)]}
             convo.append(amsg)
             turn.messages.append(amsg)
             single_render = None
@@ -210,7 +223,9 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                 if key in done_keys:
                     prev = done_keys[key]
                     if prev.effect == "read":
-                        res = prev
+                        # Say so, or a small model asks again until it runs out of calls.
+                        res = ToolResult(prev.ok, "You already made this call. Do not repeat it: use this result and take the next step.\n"
+                                         + prev.content, effect=prev.effect, data=prev.data)
                     else:
                         res = ToolResult(False, "You already made this exact call in this request. Do not repeat it.", effect=prev.effect)
                 else:
@@ -242,7 +257,8 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                 tmsg = {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo}
                 convo.append(tmsg)
                 turn.messages.append(tmsg)
-                single_render = res.render if (len(calls) == 1 and res.ok and run.model_calls == 1 and not _FOLLOWUP_RE.search(user_text)) else None
+                single_render = res.render if (len(calls) == 1 and res.ok and run.model_calls == 1 and not getattr(run, "skill", None)
+                                                and not _FOLLOWUP_RE.search(user_text)) else None
             if single_render is not None:
                 # A plain lookup: the tool's own rendering is the answer.
                 turn.answer = single_render

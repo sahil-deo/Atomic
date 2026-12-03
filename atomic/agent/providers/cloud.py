@@ -5,6 +5,7 @@ Each converts the neutral message shape (see agent/loop.py) to its API and strea
 from __future__ import annotations
 
 import json
+import re
 
 import httpx
 
@@ -53,16 +54,39 @@ def _args(raw) -> dict:
         return {"_raw": raw}
 
 
+async def _get_json(http: httpx.AsyncClient, url: str, headers: dict, who: str) -> dict:
+    try:
+        r = await http.get(url, headers=headers, timeout=10)
+    except httpx.HTTPError:
+        raise ProviderError(f"Cannot reach {who}.")
+    await _check(r, who)
+    try:
+        return r.json()
+    except ValueError:
+        raise ProviderError(f"{who} did not answer with a model list.")
+
+
+# Listed by model servers, but not for chat.
+_NOT_CHAT = re.compile(r"whisper|tts|embed|dall-e|moderation|guard|transcribe|realtime|orpheus|image", re.I)
+
+
 class OpenAIProvider(Provider):
     """Any API with a base URL and key: OpenAI, Groq, OpenRouter, LM Studio, llama.cpp server, vLLM and others."""
 
     @property
     def base(self) -> str:
-        return (self.cfg.get("endpoint") or "https://api.openai.com/v1").rstrip("/")
+        return (self.cfg.get("endpoint") or "https://api.openai.com/v1").rstrip("/").removesuffix("/chat/completions")
 
     @property
     def local(self) -> bool:
         return any(h in self.base for h in ("localhost", "127.0.0.1", "[::1]"))
+
+    async def list_models(self) -> list[str]:
+        headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
+        headers.update(self.cfg.get("headers") or {})
+        data = await _get_json(self.http, f"{self.base}/models", headers, "The model server")
+        ids = (str(m.get("id", "")).removeprefix("models/") for m in data.get("data") or [])
+        return sorted(i for i in ids if i and not _NOT_CHAT.search(i))
 
     @staticmethod
     def _messages(messages: list[dict]) -> list[dict]:
@@ -123,13 +147,27 @@ class OpenAIProvider(Provider):
             r = await self.http.get(f"{self.base}/models", headers=headers, timeout=6)
             if r.status_code in (401, 403):
                 return {"ok": False, "error": "The API key was refused."}
-            return {"ok": r.status_code < 400, "error": None if r.status_code < 400 else f"The server answered {r.status_code}."}
+            if r.status_code >= 400:
+                return {"ok": False, "error": f"The server answered {r.status_code}."}
+            try:
+                ids = {str(m["id"]).removeprefix("models/") for m in r.json()["data"]}
+            except Exception:   # a server that does not list its models in the usual shape
+                return {"ok": True, "error": None}
+            want = self.cfg["model"].removeprefix("models/")
+            if ids and want not in ids and f"{want}:latest" not in ids:
+                return {"ok": False, "error": f"The server has no model called {want}."}
+            return {"ok": True, "error": None}
         except Exception:
             return {"ok": False, "error": f"Cannot reach {self.base}."}
 
 
 class AnthropicProvider(Provider):
     URL = "https://api.anthropic.com/v1/messages"
+
+    async def list_models(self) -> list[str]:
+        url = (self.cfg.get("endpoint") or self.URL).removesuffix("/messages") + "/models?limit=1000"
+        data = await _get_json(self.http, url, {"x-api-key": self.secret or "", "anthropic-version": "2023-06-01"}, "Anthropic")
+        return [m["id"] for m in data.get("data") or []]
 
     @staticmethod
     def _convert(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -194,28 +232,72 @@ class AnthropicProvider(Provider):
         return {"ok": bool(self.secret), "error": None if self.secret else "No API key saved."}
 
 
-_GEMINI_KEYS = {"type", "description", "enum", "properties", "required", "items", "nullable", "format"}
+_GEMINI_KEYS = {"type", "description", "enum", "properties", "required", "items", "nullable", "format", "anyOf"}
 
 
-def _gemini_schema(s):
-    if isinstance(s, dict):
-        out = {k: _gemini_schema(v) if k in ("properties", "items") else v for k, v in s.items() if k in _GEMINI_KEYS}
-        if "properties" in out:
-            out["properties"] = {k: _gemini_schema(v) for k, v in s["properties"].items()}
-            if not out["properties"]:
-                out.pop("properties")
-                out.pop("required", None)
-        if out.get("type") == "object" and "properties" not in out and "required" in out:
-            out.pop("required")
-        return out
-    return s
+def _gemini_schema(s, defs: dict | None = None, depth: int = 0):
+    """Gemini takes a subset of JSON Schema and refuses the whole request over anything else."""
+    if not isinstance(s, dict):
+        return s
+    defs = {**(defs or {}), **s.get("$defs", {}), **s.get("definitions", {})}
+    if "$ref" in s:
+        target = defs.get(s["$ref"].rsplit("/", 1)[-1]) if depth < 4 else None
+        s = {**(target or {"type": "string"}), **{k: v for k, v in s.items() if k != "$ref"}}
+        depth += 1
+    out = {k: v for k, v in s.items() if k in _GEMINI_KEYS}
+    if isinstance(out.get("type"), list):
+        kinds = [t for t in out["type"] if t != "null"]
+        out["nullable"] = len(kinds) < len(out["type"]) or out.get("nullable", False)
+        out["type"] = kinds[0] if kinds else "string"
+    if "anyOf" in out:
+        options = [o for o in out["anyOf"] if o.get("type") != "null"]
+        if len(options) < len(out["anyOf"]):
+            out["nullable"] = True
+        out.pop("anyOf")
+        if len(options) == 1:
+            out = {**_gemini_schema(options[0], defs, depth), **out}
+        elif options:
+            return {**{k: out[k] for k in ("description", "nullable") if k in out},
+                    "anyOf": [_gemini_schema(o, defs, depth) for o in options]}
+    if "enum" in out and not all(isinstance(v, str) for v in out["enum"]):
+        out.pop("enum")
+    if out.get("format") not in (None, "enum", "date-time", "int32", "int64", "float", "double"):
+        out.pop("format")
+    if isinstance(out.get("items"), dict):
+        out["items"] = _gemini_schema(out["items"], defs, depth)
+    if "properties" in out:
+        out["properties"] = {k: _gemini_schema(v, defs, depth) for k, v in out["properties"].items()}
+        if not out["properties"]:
+            out.pop("properties")
+    if out.get("type") == "object" and "properties" not in out:
+        out.pop("required", None)
+    return out
+
+
+# Gemini 3 and later refuse a replayed tool call with no signature. This value is Google's documented
+# stand-in for calls that never had one, such as history written by another model.
+_NO_SIGNATURE = "skip_thought_signature_validator"
+_NEEDS_SIGNATURE = re.compile(r"gemini-(?:[3-9]|\d\d)|latest")
 
 
 class GeminiProvider(Provider):
     BASE = "https://generativelanguage.googleapis.com/v1beta"
 
-    @staticmethod
-    def _convert(messages: list[dict]) -> tuple[str, list[dict]]:
+    @property
+    def model(self) -> str:
+        return self.cfg["model"].strip().removeprefix("models/")
+
+    @property
+    def base(self) -> str:
+        return (self.cfg.get("endpoint") or self.BASE).rstrip("/")
+
+    async def list_models(self) -> list[str]:
+        data = await _get_json(self.http, f"{self.base}/models?pageSize=1000", {"x-goog-api-key": self.secret or ""}, "Gemini")
+        ids = (m["name"].removeprefix("models/") for m in data.get("models") or []
+               if "generateContent" in m.get("supportedGenerationMethods", []))
+        return sorted(i for i in ids if not _NOT_CHAT.search(i))
+
+    def _convert(self, messages: list[dict]) -> tuple[str, list[dict]]:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         out: list[dict] = []
         for m in messages:
@@ -229,7 +311,14 @@ class GeminiProvider(Provider):
                     out.append({"role": "user", "parts": [part]})
             elif m["role"] == "assistant":
                 parts = [{"text": m["content"]}] if m.get("content") else []
-                parts += [{"functionCall": {"name": c["name"], "args": c["arguments"]}} for c in m.get("tool_calls") or []]
+                for i, c in enumerate(m.get("tool_calls") or []):
+                    part = {"functionCall": {"name": c["name"], "args": c["arguments"]}}
+                    sig = (c.get("extra") or {}).get("thoughtSignature")
+                    if not sig and i == 0 and _NEEDS_SIGNATURE.search(self.model):
+                        sig = _NO_SIGNATURE
+                    if sig:
+                        part["thoughtSignature"] = sig
+                    parts.append(part)
                 out.append({"role": "model", "parts": parts or [{"text": "(no reply)"}]})
             else:
                 out.append({"role": "user", "parts": [{"text": m["content"]}]})
@@ -246,7 +335,7 @@ class GeminiProvider(Provider):
             body["tools"] = [{"functionDeclarations": [{"name": t["name"], "description": t["description"],
                                                         **({"parameters": _gemini_schema(t["parameters"])} if t["parameters"].get("properties") else {})}
                                                        for t in tools]}]
-        url = f"{(self.cfg.get('endpoint') or self.BASE).rstrip('/')}/models/{self.cfg['model']}:streamGenerateContent?alt=sse"
+        url = f"{self.base}/models/{self.model}:streamGenerateContent?alt=sse"
         try:
             async with self.http.stream("POST", url, json=body, headers={"x-goog-api-key": self.secret or ""}) as r:
                 await _check(r, "Gemini")
@@ -258,7 +347,10 @@ class GeminiProvider(Provider):
                             if part.get("text") and not part.get("thought"):
                                 yield {"content": part["text"]}
                             if part.get("functionCall"):
-                                calls.append({"name": part["functionCall"]["name"], "arguments": part["functionCall"].get("args") or {}})
+                                call = {"name": part["functionCall"]["name"], "arguments": part["functionCall"].get("args") or {}}
+                                if part.get("thoughtSignature"):
+                                    call["extra"] = {"thoughtSignature": part["thoughtSignature"]}
+                                calls.append(call)
                         if calls:
                             yield {"tool_calls": calls}
                         if cand.get("finishReason"):
@@ -267,4 +359,16 @@ class GeminiProvider(Provider):
             raise ProviderError("Cannot reach Gemini.")
 
     async def health(self) -> dict:
-        return {"ok": bool(self.secret), "error": None if self.secret else "No API key saved."}
+        if not self.secret:
+            return {"ok": False, "error": "No API key saved."}
+        try:
+            r = await self.http.get(f"{self.base}/models/{self.model}", headers={"x-goog-api-key": self.secret}, timeout=6)
+        except Exception:
+            return {"ok": False, "error": "Cannot reach Gemini."}
+        if r.status_code == 200:
+            return {"ok": True, "error": None}
+        if r.status_code == 404:
+            return {"ok": False, "error": f"Gemini has no model called {self.model}."}
+        if r.status_code in (400, 401, 403):
+            return {"ok": False, "error": "The API key was refused."}
+        return {"ok": False, "error": f"Gemini answered {r.status_code}."}

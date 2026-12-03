@@ -4,5 +4,7 @@
   {"text": "schedule a meeting called Design review tomorrow at 3pm for 45 minutes", "tool": "gcal_create_event", "args": {"title": "Design review", "when": "3", "minutes": 45}},
   {"text": "move the dentist appointment to friday 10am", "tool": "gcal_move_event", "args": {"event": "dentist", "when": "friday"}},
   {"text": "cancel the lunch with Sam event", "tool": "gcal_delete_event", "args": {"event": "lunch"}},
-  {"text": "when am I free tomorrow for an hour?", "tool": "gcal_find_free_time", "args": {"day": "tomorrow", "minutes": 60}}
+  {"text": "when am I free tomorrow for an hour?", "tool": "gcal_find_free_time", "args": {"day": "tomorrow", "minutes": 60}},
+  {"text": "schedule a meet tomorrow at 4pm with someone@gmail.com", "tool": "gcal_create_event", "args": {"when": "4", "guests": "someone@gmail.com"}},
+  {"text": "set up a google meet on friday at 11am with priya@example.com", "tool": "gcal_create_event", "args": {"when": "11", "guests": "priya@example.com"}}
 ]

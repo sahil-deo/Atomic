@@ -38,6 +38,18 @@ def _strip_volatile_params(tree: dict) -> dict:
     return out
 
 
+MOVED = {"agents": "automations", "scheduler": "automations"}   # panels that are now part of another
+
+
+def _moved(tree: dict) -> dict:
+    """A layout saved with a panel that has since moved, pointed at where it is now."""
+    out = copy.deepcopy(tree)
+    for p in L.panels(out):
+        if p.get("app") in MOVED:
+            p["app"], p["params"] = MOVED[p["app"]], {}
+    return out
+
+
 class UI:
     def __init__(self, core):
         self.core = core
@@ -58,11 +70,11 @@ class UI:
         if not lay:
             lay = L.default_layout()
             self.core.db.kv_set("layout", lay)
-        return lay
+        return _moved(lay)
 
     def set_layout(self, lay: dict, label: str | None = None, conversation: str | None = None, undoable: bool = True) -> str | None:
         before = copy.deepcopy(self.layout)
-        lay = L.validate(copy.deepcopy(lay), self.panel_apps())
+        lay = L.validate(_moved(lay), self.panel_apps())
         self.core.db.kv_set("layout", lay)
         self.core.bus.publish("layout", layout=lay)
         if not undoable:
@@ -86,9 +98,10 @@ class UI:
             "email": "gmail", "mail": "gmail", "inbox": "gmail",
             "cal": "gcal", "calendar": "gcal", "agenda": "gcal",
             "shell": "terminal", "bash": "terminal", "zsh": "terminal", "console": "terminal",
-            "cron": "scheduler", "jobs": "scheduler", "schedule": "scheduler",
+            "automation": "automations", "workflows": "automations", "agent": "automations", "agents": "automations",
+            "scheduler": "automations", "cron": "automations", "jobs": "automations", "schedule": "automations",
             "repos": "github", "git": "github",
-            "todo": "reminders", "tasks": "reminders", "prefs": "settings", "preferences": "settings", "config": "settings",
+            "todo": "reminders", "todos": "reminders", "to-do": "reminders", "to-dos": "reminders", "tasks": "reminders", "prefs": "settings", "preferences": "settings", "config": "settings",
         }
         if aliases.get(app) in names:
             return aliases[app]
@@ -117,7 +130,7 @@ class UI:
         for k, v in allv.items():
             if k.lower() == name.strip().lower():
                 out = {k2: v2 for k2, v2 in v.items() if k2 != "conversation"}
-                out["layout"] = _strip_volatile_params(v["layout"])
+                out["layout"] = _moved(_strip_volatile_params(v["layout"]))
                 return out
         raise ToolError(f"No saved layout called {name!r}. Saved: {', '.join(allv) or 'none'}.")
 

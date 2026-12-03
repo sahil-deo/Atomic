@@ -62,7 +62,7 @@ export function close(immediate = false) {
 }
 
 export async function open() {
-  const items = commands.list().map((c) => ({ label: c.title, hint: describe(c.id), value: { id: c.id } }));
+  const items = commands.list().filter((c) => c.id !== "bar.open").map((c) => ({ label: c.title, hint: describe(c.id), value: { id: c.id } }));
   const v = await pick("Type a command, or a question for Atomic", items, { allowText: true });
   if (!v) return;
   try {

@@ -1,4 +1,4 @@
-"""Time parsing, timer schedules, missed runs and the Reminders app."""
+"""Time parsing, timer schedules, missed runs and the To-dos app."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -60,39 +60,59 @@ async def test_a_missed_recurring_run_fires_once_on_start(srv):
     assert await srv.core.timers.tick() == 0
 
 
-async def test_reminders_add_list_snooze_delete(srv):
+async def test_todos_add_list_snooze_complete_delete(srv):
     from conftest import make_run
     core = srv.core
-    r, _ = await core.call_app_tool("reminders", "add_reminder", {"text": "call Sam", "when": "at 4"}, run=make_run(srv))
+
+    async def call(tool, **args):
+        return (await core.call_app_tool("reminders", tool, args, run=make_run(srv)))[0]
+
+    r = await call("add_todo", text="call Sam", when="at 4")
     assert r["when"] == "today 16:00"
-    await core.call_app_tool("reminders", "add_reminder", {"text": "stand-up", "when": "every weekday at 9"}, run=make_run(srv))
-    items, _ = await core.call_app_tool("reminders", "list_reminders", {}, run=make_run(srv))
-    assert [i["text"] for i in items] == ["call Sam", "stand-up"]   # today 16:00, then Wednesday 9:00
+    milk = await call("add_todo", text="buy milk")
+    assert "when" not in milk and core.timers.get("app:reminders", milk["id"]) is None
+    await call("add_todo", text="stand-up", when="every weekday at 9")
+    items = await call("list_todos")
+    assert [i["text"] for i in items] == ["call Sam", "stand-up", "buy milk"]   # by reminder time, then the rest
     from atomic.apps.reminders.app import render_list
-    assert "**today 16:00**: call Sam" in render_list(items, {})
-    s, _ = await core.call_app_tool("reminders", "snooze_reminder", {"reminder": "sam", "minutes": 30}, run=make_run(srv))
-    assert s["when"] == "today 11:00"
-    d, _ = await core.call_app_tool("reminders", "delete_reminder", {"reminder": "Sam"}, run=make_run(srv))
-    assert d == {"deleted": "call Sam"}
+    assert "- call Sam (**today 16:00**)" in render_list(items, {})
+    assert (await call("snooze_reminder", todo="sam", minutes=30))["when"] == "today 11:00"
+
+    assert (await call("complete_todo", todo="sam"))["status"] == "done"
+    assert core.timers.get("app:reminders", r["id"]) is None
+    assert [i["text"] for i in await call("list_todos", show="done")] == ["call Sam"]
+    assert (await call("reopen_todo", todo="sam"))["status"] == "open"
+    assert core.timers.get("app:reminders", r["id"])
+
+    assert (await call("change_reminder", todo="milk", when="at 5pm"))["when"] == "today 17:00"
+    assert "when" not in await call("change_reminder", todo="milk", when="none")
+    assert core.timers.get("app:reminders", milk["id"]) is None
+
+    assert await call("delete_todo", todo="Sam") == {"deleted": "call Sam"}
     assert core.timers.get("app:reminders", r["id"]) is None
 
 
-async def test_a_reminder_notifies_at_its_time_and_is_marked_done(srv, monkeypatch):
+async def test_a_reminder_saved_before_todos_is_open(srv):
+    srv.db.app_put("reminders", "reminders", "r1", {"id": "r1", "text": "old", "at": "2026-12-02T09:00:00+01:00", "repeat": None, "status": "upcoming"})
+    items, _ = await srv.core.call_app_tool("reminders", "list_todos", {}, origin="owner")
+    assert [(i["text"], i["status"]) for i in items] == [("old", "open")]
+
+
+async def test_a_reminder_notifies_at_its_time_and_stays_open(srv, monkeypatch):
     import asyncio
-    from atomic.core import builtin
     sent = []
 
     async def fake_notify(title, text):
         sent.append((title, text))
         return True
 
-    monkeypatch.setattr(builtin, "send_notification", fake_notify)
-    r, _ = await srv.core.call_app_tool("reminders", "add_reminder", {"text": "tea", "when": "in 5 minutes"}, origin="owner")
+    monkeypatch.setattr("atomic.core.notify.send_notification", fake_notify)
+    r, _ = await srv.core.call_app_tool("reminders", "add_todo", {"text": "tea", "when": "in 5 minutes"}, origin="owner")
     undo_before = len(srv.core.undo.order)
     srv.clock["now"] = NOW + timedelta(minutes=6)
     await srv.core.timers.tick()
     for _ in range(20):
         await asyncio.sleep(0.01)
     assert sent == [("Reminder", "tea")]
-    assert srv.db.app_get("reminders", "reminders", r["id"])["status"] == "done"
+    assert srv.db.app_get("reminders", "reminders", r["id"])["status"] == "open"   # only the owner completes it
     assert len(srv.core.undo.order) == undo_before   # scheduled work leaves nothing for Undo to take back

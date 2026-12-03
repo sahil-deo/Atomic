@@ -25,7 +25,6 @@ export function render(el, ctx) {
   const saveBtn = h("button", { type: "button", class: "gh-save-btn", title: "Save repo to Saved tab", onclick: () => toggleSave(repo) });
   const addBtn = h("button", { type: "button", class: "gh-add-btn", title: "Save a repository by owner/name", onclick: () => addRepoPrompt() }, "+ Add");
   const tabs = h("div", { class: "cal-seg gh-tabs", role: "group", "aria-label": "GitHub view" });
-  const refreshBtn = h("button", { type: "button", class: "gh-refresh-btn", onclick: () => refreshAll() }, "Refresh");
   const bodyBox = h("div", { class: "gh-body" });
   const modalBox = h("div", { class: "cal-modal-wrap" });
 
@@ -35,8 +34,7 @@ export function render(el, ctx) {
       saveBtn,
       addBtn,
       h("span", { class: "grow" }),
-      tabs,
-      refreshBtn),
+      tabs),
     bodyBox,
     modalBox));
 
@@ -137,12 +135,14 @@ export function render(el, ctx) {
     } catch (e) { ctx.toast(e.message); }
   }
 
-  async function toggleSave(name) {
+  // Takes "owner/name", or a repo object from a list (its details are saved with it).
+  async function toggleSave(r) {
+    const name = typeof r === "string" ? r : r?.name;
     if (!name) return;
     try {
       if (isSaved(name)) await unsave(name);
       else {
-        await saveRepoObj(name);
+        await saveRepoObj(r);
         if (kind === "saved" || kind === "starred") load();
       }
     } catch (e) { ctx.toast(e.message); }
@@ -209,7 +209,7 @@ export function render(el, ctx) {
   }
 
   async function renderReadmeInto(container, targetRepo, { showOpenBtns = false, onBack = null } = {}) {
-    container.replaceChildren(h("div", { class: "app-empty" }, "Loading README…"));
+    container.replaceChildren(ctx.skeleton("div", 4));
     if (!targetRepo) {
       container.replaceChildren(h("div", { class: "mail-empty-pane" },
         h("div", { class: "mail-empty-title" }, authErr ? "GitHub not connected" : "No repository selected"),
@@ -303,7 +303,7 @@ export function render(el, ctx) {
       h("span", { class: "grow" }),
       kind === "issues" ? h("button", { type: "button", class: "primary sched-mini-btn", onclick: openNewIssueModal }, "+ New issue") : null);
 
-    list.replaceChildren(headItem, h("li", { class: "app-empty" }, "Loading…"));
+    list.replaceChildren(headItem, ctx.skeleton("li"));
     try {
       const r = kind === "issues"
         ? (await ctx.call("list_issues", { repo, state: issueState })).issues
@@ -336,7 +336,7 @@ export function render(el, ctx) {
     list.querySelectorAll("li.gh-row").forEach((li) => {
       li.classList.toggle("sel", li.firstChild?.textContent === `#${n}`);
     });
-    view.replaceChildren(h("div", { class: "app-empty" }, "Loading…"));
+    view.replaceChildren(ctx.skeleton("div", 4));
     try {
       item = kind === "issues" ? await ctx.call("read_issue", { repo, number: n }) : await ctx.call("read_pr", { repo, number: n });
       const commentInp = h("textarea", { rows: 3, placeholder: "Write a comment…" });
@@ -453,6 +453,7 @@ export function render(el, ctx) {
   }
 
   ctx.expose({
+    refresh: () => refreshAll(),
     current: () => {
       if (item) return `${kind === "issues" ? "issue" : "pull request"} #${item.number} "${item.title}" in ${repo}`;
       if (kind === "readme" && repo) return `README of ${repo}`;

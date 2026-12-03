@@ -93,10 +93,13 @@ export function install() {
   }, true);
 }
 
+const SYMBOLS = isMac ? { mod: "⌘", meta: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" } : { mod: "Ctrl", meta: "Win", ctrl: "Ctrl", alt: "Alt", shift: "Shift" };
+const NAMED = { enter: "↵", backspace: "⌫", escape: "Esc", space: "Space" };
+const pretty = (binding) => String(binding).split("+").map((k) => SYMBOLS[k.toLowerCase()] || NAMED[k.toLowerCase()] || (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))).join(" ");
+
 export function describe(id) {
-  const all = effectiveKeys();
-  const k = Object.entries(all).find(([, v]) => v === id)?.[0];
-  if (k) return k.replace("mod", isMac ? "⌘" : "Ctrl").replace(/\+/g, " ");
+  const k = Object.entries(effectiveKeys()).find(([, v]) => v === id)?.[0];
+  if (k) return pretty(k);
   const l = Object.entries(effectiveLeaderKeys()).find(([, v]) => v === id)?.[0];
-  return l ? `Leader ${l}` : "";
+  return l ? `${pretty(currentLeader())}, ${l.split(" ").map(pretty).join(" ")}` : "";
 }

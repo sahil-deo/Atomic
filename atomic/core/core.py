@@ -150,6 +150,8 @@ class Core:
             return False
         if ctx.origin == "owner":
             return False           # the owner clicked it in a panel
+        if ctx.run is not None and ctx.run.granted:
+            return False           # the owner approved this exact automation step beforehand
         if ctx.run is not None and ctx.run.untrusted:
             return True            # after untrusted content, nothing changes without a card
         if self.always_allowed(tool.name, ctx.model_tool):

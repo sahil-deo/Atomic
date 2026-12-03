@@ -130,6 +130,13 @@ class OllamaProvider(Provider):
         except httpx.ConnectError:
             raise ProviderError(f"Cannot reach Ollama at {self.base}. Start it with `ollama serve` or open the Ollama app.")
 
+    async def list_models(self) -> list[str]:
+        try:
+            r = await self.http.get(f"{self.base}/api/tags", timeout=5)
+            return sorted(m["name"] for m in r.json().get("models", []))
+        except Exception:
+            raise ProviderError(f"Cannot reach Ollama at {self.base}. Start it with `ollama serve` or open the Ollama app.")
+
     async def health(self) -> dict:
         try:
             r = await self.http.get(f"{self.base}/api/tags", timeout=3)

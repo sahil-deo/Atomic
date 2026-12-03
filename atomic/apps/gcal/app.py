@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import uuid
 from datetime import date, datetime, timedelta
 
 from atomic.core.api import App, Tool, ToolError, human, parse_when
@@ -49,6 +50,11 @@ def _start(e: dict) -> str:
     return s.get("dateTime") or s.get("date") or ""
 
 
+def _new_meet() -> dict:
+    """conferenceData asking Google to make a Meet link; the request also needs conferenceDataVersion=1."""
+    return {"createRequest": {"requestId": uuid.uuid4().hex, "conferenceSolutionKey": {"type": "hangoutsMeet"}}}
+
+
 def _view(e: dict, now: datetime) -> dict:
     s, en = e.get("start") or {}, e.get("end") or {}
     if s.get("dateTime"):
@@ -59,6 +65,8 @@ def _view(e: dict, now: datetime) -> dict:
     out: dict = {"id": e["id"], "title": e.get("summary") or "(no title)", "when": when}
     if e.get("location"):
         out["where"] = e["location"]
+    if e.get("hangoutLink"):
+        out["meet_link"] = e["hangoutLink"]
     if e.get("attendees"):
         out["guests"] = [a.get("email") for a in e["attendees"]][:10]
     if e.get("recurringEventId") or e.get("recurrence"):
@@ -90,6 +98,7 @@ def render_events(result: dict, args: dict) -> str:
             else f"Nothing on your calendar on {result['range']}."
     lines = [
         f"- **{e['when']}** {e['title']}" + (" (recurring)" if e.get("recurring") else "") + (f" ({e['where']})" if e.get("where") else "")
+        + (f" [Meet]({e['meet_link']})" if e.get("meet_link") else "")
         for e in result["events"]
     ]
     return f"Your calendar {result['range']}:\n" + "\n".join(lines)
@@ -181,8 +190,8 @@ def _times(when: str, minutes: int, now: datetime) -> tuple[datetime, datetime, 
     return st, st + timedelta(minutes=minutes), [rule]
 
 
-async def create_event(h, title: str, when: str, minutes: int = 60, guests: list[str] | None = None, where: str = "",
-                       description: str = "", repeat: str = "", all_day: bool = False, account: str | None = None) -> dict:
+async def create_event(h, when: str, title: str = "Meeting", minutes: int = 60, guests: list[str] | None = None, where: str = "",
+                       description: str = "", repeat: str = "", all_day: bool = False, meet: bool | None = None, account: str | None = None) -> dict:
     now = h.now()
     is_date_only = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", (when or "").strip()))
     if all_day or (is_date_only and not _HAS_TIME.search(when or "")):
@@ -206,8 +215,14 @@ async def create_event(h, title: str, when: str, minutes: int = 60, guests: list
         body["description"] = description
     if guests:
         body["attendees"] = [{"email": g} for g in guests]
-    e = await h.call("google.calendar.write", path=CAL, body=body, params={"sendUpdates": "all" if guests else "none"}, account=account,
-                     what=what)
+    params = {"sendUpdates": "all" if guests else "none"}
+    if meet is None:   # inviting someone to a timed event with no place means a video call
+        meet = bool(guests) and not where and "dateTime" in body["start"]
+    if meet:
+        body["conferenceData"] = _new_meet()
+        params["conferenceDataVersion"] = 1
+        what += " with Google Meet"
+    e = await h.call("google.calendar.write", path=CAL, body=body, params=params, account=account, what=what)
     return _view(e, now)
 
 
@@ -351,7 +366,7 @@ async def get_event(h, id: str, account: str | None = None) -> dict:
 
 async def save_event(h, title: str, start: str, end: str = "", all_day: bool = False, where: str = "",
                      description: str = "", guests: list[str] | None = None, repeat: str = "",
-                     account: str | None = None) -> dict:
+                     meet: bool = False, account: str | None = None) -> dict:
     """Panel only: create an event from exact form fields."""
     if not title.strip():
         raise ToolError("Give the event a title.")
@@ -379,7 +394,11 @@ async def save_event(h, title: str, start: str, end: str = "", all_day: bool = F
     clean_guests = [g.strip() for g in (guests or []) if g.strip()]
     if clean_guests:
         body["attendees"] = [{"email": g} for g in clean_guests]
-    e = await h.call("google.calendar.write", path=CAL, body=body, params={"sendUpdates": "all" if clean_guests else "none"},
+    params = {"sendUpdates": "all" if clean_guests else "none"}
+    if meet:
+        body["conferenceData"] = _new_meet()
+        params["conferenceDataVersion"] = 1
+    e = await h.call("google.calendar.write", path=CAL, body=body, params=params,
                      account=account, what=f"Add {title.strip()}")
     return _panel_event(e, now)
 
@@ -387,7 +406,7 @@ async def save_event(h, title: str, start: str, end: str = "", all_day: bool = F
 async def update_event(h, id: str, title: str | None = None, start: str | None = None, end: str | None = None,
                        all_day: bool | None = None, where: str | None = None, description: str | None = None,
                        guests: list[str] | None = None, repeat: str | None = None,
-                       account: str | None = None) -> dict:
+                       meet: bool | None = None, account: str | None = None) -> dict:
     """Panel only: edit an existing event (or series master) by ID."""
     now = h.now()
     cur = await h.call("google.calendar.read", path=f"{CAL}/{id}", account=account)
@@ -426,8 +445,11 @@ async def update_event(h, id: str, title: str | None = None, start: str | None =
         else:
             ref_dt = date.fromisoformat(start[:10]) if (start and want_all_day) else (_aware(start, now) if start else now)
             body["recurrence"] = [_rrule(repeat, ref_dt, now)]
-    r = await h.call("google.calendar.write", path=f"{CAL}/{id}", method="PATCH", body=body,
-                     params={"sendUpdates": "all" if (guests or cur.get("attendees")) else "none"}, account=account,
+    params = {"sendUpdates": "all" if (guests or cur.get("attendees")) else "none"}
+    if meet is not None and meet != bool(cur.get("hangoutLink")):
+        body["conferenceData"] = _new_meet() if meet else None
+        params["conferenceDataVersion"] = 1
+    r = await h.call("google.calendar.write", path=f"{CAL}/{id}", method="PATCH", body=body, params=params, account=account,
                      what=f"Update {body.get('summary') or cur.get('summary', 'event')}")
     return _panel_event(r, now)
 
@@ -446,20 +468,23 @@ APP = App(
     name="Calendar",
     icon="calendar",
     description="Your Google Calendar: events, meetings and free time.",
-    keywords=("calendar", "event", "events", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda"),
+    keywords=("calendar", "event", "events", "meet", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda"),
     private=True,
     uses={"google.calendar.read": {}, "google.calendar.write": {}, "google.calendar.delete": {}},
     tools=[
-        Tool("list_events", "List calendar events for a day or week.", list_events,
+        Tool("list_events", "List calendar events and meetings I have on a day or week.", list_events,
              {"day": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday or a date"}, "account": ACCOUNT},
              render=render_events),
-        Tool("create_event", "Create a calendar event (one-off, all-day or repeating).", create_event,
-             {"title": {"type": "string"}, "when": WHEN, "minutes": {"type": "integer", "description": "length, default 60"},
+        Tool("create_event", "Create a new event; to schedule a meet with someone, this adds a Google Meet link.", create_event,
+             {"title": {"type": "string", "description": "default Meeting"}, "when": WHEN,
+              "minutes": {"type": "integer", "description": "length, default 60"},
               "guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses"}, "where": {"type": "string"},
               "description": {"type": "string"},
               "repeat": {"type": "string", "description": "optional repeat: daily, weekly, weekdays, monthly, yearly"},
-              "all_day": {"type": "boolean", "description": "true for an all-day event"}, "account": ACCOUNT},
-             ("title", "when")),
+              "all_day": {"type": "boolean", "description": "true for an all-day event"},
+              "meet": {"type": "boolean", "description": "true for a meet or video call; on by default with guests"},
+              "account": ACCOUNT},
+             ("when",)),
         Tool("move_event", "Move a calendar event to a new time or day.", move_event,
              {"event": {"type": "string", "description": "words from the event title"}, "when": WHEN,
               "minutes": {"type": "integer", "description": "optional duration when moving an all-day event to a time"},
@@ -479,11 +504,12 @@ APP = App(
         Tool("save_event", "Create event from panel.", save_event,
              {"title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"}, "all_day": {"type": "boolean"},
               "where": {"type": "string"}, "description": {"type": "string"}, "guests": {"type": "array", "items": {"type": "string"}},
-              "repeat": {"type": "string"}, "account": ACCOUNT}, ("title", "start"), model=False),
+              "repeat": {"type": "string"}, "meet": {"type": "boolean"}, "account": ACCOUNT}, ("title", "start"), model=False),
         Tool("update_event", "Update event from panel.", update_event,
              {"id": {"type": "string"}, "title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"},
               "all_day": {"type": "boolean"}, "where": {"type": "string"}, "description": {"type": "string"},
-              "guests": {"type": "array", "items": {"type": "string"}}, "repeat": {"type": "string"}, "account": ACCOUNT},
+              "guests": {"type": "array", "items": {"type": "string"}}, "repeat": {"type": "string"}, "meet": {"type": "boolean"},
+              "account": ACCOUNT},
              ("id",), model=False),
         Tool("delete_panel_event", "Delete event from panel.", delete_panel_event,
              {"id": {"type": "string"}, "title": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),

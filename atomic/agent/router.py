@@ -7,6 +7,7 @@ import re
 from .tools import Group, ModelTool
 
 _WORD = re.compile(r"[a-z0-9]+")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 STOP = set("a an as the to of in on at for and or is are be me my i you it this that with from by can could would please "
            "what whats do does how should will just some any all up out about into over your our we us".split())
 
@@ -38,6 +39,12 @@ def named(group: Group, text: str) -> bool:
     return False
 
 
+def web_search(group: Group) -> bool:
+    """A server that searches the web: where to look when no app is about the request."""
+    toks = set(words(f"{group.name} {group.description} {' '.join(group.keywords)}"))
+    return {"web", "search"} <= toks
+
+
 def _doc(t: ModelTool, g: Group, with_group: bool) -> list[str]:
     own = f"{t.name.split('_', 1)[-1]} {t.description}"
     return words(f"{own} {g.name} {' '.join(g.keywords)}" if with_group else own)
@@ -66,9 +73,15 @@ def score_tools(text: str, groups: list[Group], with_group: bool = True) -> dict
     return out
 
 
+# A command written out in the request ("cd x && python3 y.py"): the terminal must be offered, whatever else matches.
+_COMMAND = re.compile(r"^\s*(?:\$ |cd |\./|~/|(?:python3?|pip3?|node|npm|npx|uv|git|bash|sh|make|docker|cargo|brew|curl) \S)|\S && \S", re.M)
+
+
 def route(text: str, groups: list[Group], *, on_screen: list[str] = (), used: list[str] = (), max_tools: int = 8,
           threshold: float = 1.2, few: int = 4, strong: float = 3.0) -> list[ModelTool]:
     """Pick tools for one request across all groups. Returns them in a stable order (by group, then tool order)."""
+    text = _EMAIL.sub(" ", text)   # "sam@gmail.com" names a person, not the Gmail app
+    groups = [g for g in groups if not g.named_only or named(g, text)]
     named_groups = [g for g in groups if named(g, text)]
     scores = score_tools(text, groups)
     own = score_tools(text, groups, with_group=False)   # within an app, what tells its tools apart
@@ -85,13 +98,17 @@ def route(text: str, groups: list[Group], *, on_screen: list[str] = (), used: li
         elif best:
             cands = [(1, c[1], c[2]) for c in best]
         else:
-            cands = [(2, 0, t) for g in groups if g.id in on_set for t in g.tools]
+            cands = [(3, 0, t) for g in groups if web_search(g) for t in g.tools]
+            cands += [(2, 0, t) for g in groups if g.id in on_set and not web_search(g) for t in g.tools]
     cands.sort(key=lambda c: (-c[0], -c[1], c[2].order))
     # A request that clearly names one action ("snooze", "delete") drops the clearly weaker tools: fewer choices, better picks.
     top = max((c[1] for c in cands), default=0)
     if top >= strong:
         cands = [c for c in cands if c[1] >= top * 0.5]
     picked = [c[2] for c in cands[:max_tools]]
+    if _COMMAND.search(text):
+        shell = [t for g in groups if g.id == "terminal" for t in g.tools if t not in picked]
+        picked = shell + picked[:max_tools - len(shell)]
     gorder = {g.id: i for i, g in enumerate(groups)}
     picked.sort(key=lambda t: (gorder.get(t.group, 99), t.order))
     return picked

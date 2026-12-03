@@ -16,7 +16,7 @@ import httpx
 
 from .. import config
 from .errors import ToolError
-from .notify import send_notification
+from .notify import notify_owner
 from .registry import CoreTool
 
 _STARTED_MONO = time.monotonic()
@@ -266,8 +266,9 @@ async def net_fetch(ctx, url: str, method: str = "GET", headers: dict | None = N
 # notify
 
 async def notify(ctx, title: str, text: str = "") -> dict:
-    sent = await send_notification(title, text)
-    ctx.core.bus.publish("notification", title=title, text=text, app=ctx.app.id if ctx.app else None)
+    app = ctx.app.id if ctx.app else None
+    sent = await notify_owner(ctx.core.bus, title, text, app=app)
+    ctx.core.bus.publish("notification", title=title, text=text, app=app)
     return {"system": sent}
 
 

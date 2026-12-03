@@ -42,11 +42,11 @@ def test_moving_a_panel_keeps_its_identity_and_cleans_up():
     assert apps_in(lay) == ["chat", "reminders"]
 
 
-def test_the_chat_cannot_be_closed_but_other_panels_can():
+def test_the_chat_closes_like_any_panel_and_an_empty_screen_gets_it_back():
     lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
-    with pytest.raises(ToolError, match="chat cannot be closed"):
-        L.close_panel(lay, "chat", NAMES)
+    assert apps_in(L.close_panel(lay, "chat", NAMES)) == ["files"]
     assert apps_in(L.close_panel(lay, "files", NAMES)) == ["chat"]
+    assert apps_in(L.close_panel(L.default_layout(), "chat", NAMES)) == ["chat"]
 
 
 def test_resize_swap_and_maximize():
@@ -74,8 +74,7 @@ def test_a_whole_layout_is_validated_and_normalized():
     assert [c["app"] for c in lay["root"]["children"]] == ["chat", "files", "reminders"]   # same-direction splits flatten
     with pytest.raises(ToolError, match="no panel called"):
         L.validate({"root": {"type": "panel", "app": "nope"}}, APPS)
-    with pytest.raises(ToolError, match="chat must stay open"):
-        L.validate({"root": {"type": "panel", "app": "files"}}, APPS)
+    assert apps_in(L.validate({"root": {"type": "panel", "app": "files"}}, APPS)) == ["files"]
 
 
 async def test_agent_layout_changes_can_be_undone(srv):
@@ -158,7 +157,7 @@ def test_open_panel_clears_maximized_state():
     assert lay["maximized"] is None and apps_in(lay) == ["chat", "settings"]
 
 
-def test_close_group_closes_all_tabs_while_protecting_sole_chat():
+def test_close_group_closes_all_tabs_including_the_chats():
     lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
     lay, _ = L.open_panel(lay, "reminders", "tab", "files", names=NAMES)
     lay, _ = L.open_panel(lay, "settings", "tab", "files", names=NAMES)
@@ -169,10 +168,10 @@ def test_close_group_closes_all_tabs_while_protecting_sole_chat():
     # Closing the panel group closes all tabs on it.
     closed = L.close_group(lay, "files", NAMES)
     assert apps_in(closed) == ["chat"]
-    # A tab group holding the only chat cannot be closed whole.
-    with_chat, _ = L.open_panel(L.default_layout(), "files", "tab", "chat", names=NAMES)
-    with pytest.raises(ToolError, match="chat cannot be closed"):
-        L.close_group(with_chat, "files", NAMES)
+    # A tab group holding the chat closes too.
+    lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
+    lay, _ = L.open_panel(lay, "reminders", "tab", "chat", names=NAMES)
+    assert apps_in(L.close_group(lay, "reminders", NAMES)) == ["files"]
 
 
 def test_maximizing_and_closing_tabs_keeps_tab_group_consistent():

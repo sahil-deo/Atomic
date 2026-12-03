@@ -12,8 +12,8 @@ Atomic pairs an agent harness with interactive app panels in a flexible, frosted
 | **Gmail** | `gmail` | Multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** filters, search, thread reader, and compose. |
 | **Calendar** | `gcal` | Day, week, month, and agenda views across connected Google accounts, plus event creation. |
 | **Files** | `files` | Browse project and shared folders, search filenames/contents, and preview files. |
-| **Reminders** | `reminders` | One-off and repeating reminders with system notifications and 10-minute snooze. |
-| **Scheduler** | `scheduler` | Create and monitor recurring cron/interval tasks and scripts with run logs. |
+| **To-dos** | `reminders` | To-do list with optional one-off or repeating reminders, system notifications and 10-minute snooze. |
+| **Automations** | `automations` | Rules, [agents](agents.md) and scheduled scripts in one list, with one run history. |
 | **Terminal** | `terminal` | Live interactive shell session over WebSocket. |
 | **GitHub** | `github` | Browse repositories, issues, pull requests, and READMEs. |
 
@@ -34,7 +34,11 @@ Atomic pairs an agent harness with interactive app panels in a flexible, frosted
 ### Top Bar & Bottom Bar
 - **Top bar**: Sidebar toggle, project switcher, pinned commands, **Commands** button (`Cmd/Ctrl+K`), and **Refresh data** button.
 - **Bottom status bar**: Connection status, running task count, **Open panel**, **Layouts**, and **Settings** (`gear` icon).
+- **Today**: coming events, open to-dos, unread mail, waiting approvals and a box to ask the assistant. Open it from **Open panel**, or use the **Today** layout preset.
 
 ### Undo & Approvals
 - **Approval cards**: External writes (sending email, creating calendar events, running commands, etc.) prompt you for confirmation before executing.
+- **Model list**: The chat lists only models that answer a health check. While a conversation's model is down, the first working fallback is shown, and the model itself returns once it answers again. With no working fallback, it stays listed as not available.
+- **Notifications**: The bell in the top bar counts unread notifications and lists the last 50, including ones that arrived while no page was open. Waiting approvals appear at the top and can be approved or denied there.
+- **Desktop notifications**: Choose **Turn on desktop notifications** in the bell's list to have the browser show them; clicking one opens the app or conversation it came from. With no allowed page open, the operating system's own mechanism is used (on macOS, AppleScript).
 - **Undo**: Local writes (adding/editing notes, reminders, layout changes) can be undone directly from the chat UI.

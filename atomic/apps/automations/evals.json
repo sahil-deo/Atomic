@@ -1,0 +1,7 @@
+[
+  {"text": "whenever a new email arrives from priya, notify me", "tool": "automations_create_automation", "args": {"sender": "priya"}},
+  {"text": "create an automation that posts new github issues in acme/site to the dev slack channel", "tool": "automations_create_automation", "args": {"repo": "acme/site"}},
+  {"text": "show my automations", "tool": "automations_list_automations"},
+  {"text": "run the client intake automation now", "tool": "automations_run_automation", "args": {"automation": "intake"}},
+  {"text": "turn off the invoice automation", "tool": "automations_disable_automation", "args": {"automation": "invoice"}}
+]

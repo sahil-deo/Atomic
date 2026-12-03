@@ -1,4 +1,4 @@
-"""Gmail: search, read, draft replies, send (plain, HTML, attachments), save attachments, archive and label mail.
+"""Gmail: search, read, draft, send (plain, HTML, attachments), save attachments, archive and label mail.
 
 Built only on the public core API (the completeness test): every request goes through core tools.
 """
@@ -218,6 +218,16 @@ async def draft_reply(h, id: str, body: str = "", html: str = "", attachments: l
     return {"drafted": True, "to": o["to"], "subject": o["subject"], "draft_id": d["draft_id"]}
 
 
+async def draft_mail(h, to: str = "", subject: str = "", body: str = "", cc: str = "", html: str = "",
+                     attachments: list[str] | None = None, account: str | None = None) -> dict:
+    if not to or (not body and not html):
+        raise ToolError("Say who the draft is for and what to write.")
+    atts = await _read_file_attachments(h, attachments)
+    d = await h.call("google.gmail.draft", to=to, subject=subject, body=body, cc=cc, html=html,
+                     attachments=atts or None, account=account)
+    return {"drafted": True, "to": to, "subject": subject, "draft_id": d["draft_id"]}
+
+
 async def send_mail(h, to: str = "", subject: str = "", body: str = "", reply_to: str | None = None, cc: str = "",
                     html: str = "", attachments: list[str] | None = None, account: str | None = None) -> dict:
     """Send a new message, or a reply when reply_to is a message id."""
@@ -376,6 +386,10 @@ APP = App(
              {"id": {"type": "string", "description": "the message id"}, "body": {"type": "string"},
               "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT},
              ("id",)),
+        Tool("draft_mail", "Save a new email as a draft without sending it.", draft_mail,
+             {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "cc": {"type": "string"},
+              "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT},
+             ("to",)),
         Tool("send_mail", "Send an email (plain text or HTML, with optional file attachments), or a reply when reply_to is a message id.", send_mail,
              {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
               "cc": {"type": "string"}, "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT}),

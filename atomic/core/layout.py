@@ -159,8 +159,6 @@ def validate(layout: dict, known_apps: set[str]) -> dict:
     check(layout["root"])
     for f in layout.get("floating", []):
         check(f["panel"])
-    if not any(p["app"] == "chat" for p in panels(layout)):
-        raise ToolError("The chat must stay open somewhere.")
     return normalize(layout)
 
 
@@ -309,8 +307,6 @@ def move_group(layout: dict, panel: str, where: str, of: str | None = None, size
 def close_panel(layout: dict, panel: str, names: dict | None = None) -> dict:
     lay = copy.deepcopy(layout)
     leaf = find(lay, panel, names)
-    if leaf["app"] == "chat" and sum(p["app"] == "chat" for p in panels(lay)) == 1:
-        raise ToolError("The chat cannot be closed. Move it instead.")
     r = _parent(lay["root"], leaf["id"])
     was_max = lay.get("maximized") == leaf["id"]
     _detach(lay, leaf["id"])
@@ -328,10 +324,6 @@ def close_group(layout: dict, panel: str, names: dict | None = None) -> dict:
     r = _parent(lay["root"], leaf["id"])
     if r and r[0]["type"] == "tabs":
         tabs = r[0]
-        group_chats = sum(p["app"] == "chat" for p in tabs["children"])
-        total_chats = sum(p["app"] == "chat" for p in panels(lay))
-        if group_chats and total_chats == group_chats:
-            raise ToolError("The chat cannot be closed. Close the other tabs instead.")
         pr = _parent_of_node(lay["root"], tabs)
         if pr:
             parent, idx = pr

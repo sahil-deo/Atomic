@@ -3,8 +3,10 @@
 import { api } from "./api.js";
 import * as commands from "./commands.js";
 import { h, clear, icon, uiSelect } from "./dom.js";
+import { googleSetup } from "./google-setup.js";
 import { LEADER, KEYS, LEADER_KEYS } from "./keymap-defaults.js";
 import { keyName, currentLeader, effectiveKeys, effectiveLeaderKeys } from "./keys.js";
+import { modelForm } from "./model-form.js";
 import { state, on, emit } from "./store.js";
 import { applyPrefs } from "./theme.js";
 
@@ -15,7 +17,7 @@ const ACCENTS = [
 ];
 
 const SECTIONS = [
-  ["general", "General"], ["models", "Models"], ["projects", "Projects"], ["mcp", "MCP servers"], ["accounts", "Accounts"],
+  ["general", "General"], ["models", "Models"], ["skills", "Skills"], ["projects", "Projects"], ["mcp", "MCP servers"], ["accounts", "Accounts"],
   ["approvals", "Approvals"], ["memory", "Memory"], ["keys", "Shortcuts"], ["apps", "Apps"],
 ];
 
@@ -32,7 +34,11 @@ export function render(el, ctx) {
     try { settings = await api.put("/api/settings", patch); toast("Saved."); } catch (e) { toast(e.message); }
   };
 
-  async function draw() {
+  // One redraw at a time: two together (a click and a live update) would both append to the page.
+  let drawing = Promise.resolve();
+  const draw = () => (drawing = drawing.then(drawNow, drawNow));
+
+  async function drawNow() {
     if (!DRAW[current]) current = "general";
     ctx.state.section = current;
     clear(nav).append(...SECTIONS.map(([id, name]) => h("button", { class: id === current ? "active" : "", onclick: () => { current = id; draw(); } }, name)));
@@ -95,7 +101,7 @@ export function render(el, ctx) {
         } catch (e) { toast(e.message); }
       };
       const modeSel = uiSelect({
-        options: ["auto", "light", "dark"],
+        options: [{ value: "auto", label: "Auto" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }],
         value: t.mode || "auto",
         ariaLabel: "Theme mode",
         onchange: ({ value }) => saveTheme({ mode: value }),
@@ -159,13 +165,13 @@ export function render(el, ctx) {
         onchange: ({ value }) => saveTheme({ chrome: value }),
       });
       const fontSel = uiSelect({
-        options: ["system", "serif", "mono", "rounded"],
+        options: [{ value: "system", label: "System" }, { value: "serif", label: "Serif" }, { value: "mono", label: "Mono" }, { value: "rounded", label: "Rounded" }],
         value: t.font || "system",
         ariaLabel: "Font",
         onchange: ({ value }) => saveTheme({ font: value }),
       });
       const densSel = uiSelect({
-        options: ["compact", "normal", "comfortable"],
+        options: [{ value: "compact", label: "Compact" }, { value: "normal", label: "Normal" }, { value: "comfortable", label: "Comfortable" }],
         value: t.density || "normal",
         ariaLabel: "Density",
         onchange: ({ value }) => saveTheme({ density: value }),
@@ -244,18 +250,21 @@ export function render(el, ctx) {
         h("h3", {}, "Appearance"),
         h("div", { class: "grid2" },
           field("Mode", modeSel),
-          field("Glass effect", glassSel),
-          field("Surface tint", surfaceSel),
-          field("Backdrop", backdropSel),
-          field("Panel gap", gapSel),
-          field("Panel headers", chromeSel),
-          field("Sidebar width", sideSel),
-          field("Font", fontSel),
           field("Density", densSel),
           field("Font size (px)", fontSize),
-          field("Corner radius (px)", radiusInp)),
+          field("Font", fontSel)),
         field("Accent color", swatches),
-        field("Interface bars", barChecks),
+        h("details", { class: "proj set-advanced" },
+          h("summary", {}, "Advanced appearance"),
+          h("div", { class: "grid2" },
+            field("Glass effect", glassSel),
+            field("Surface tint", surfaceSel),
+            field("Backdrop", backdropSel),
+            field("Panel gap", gapSel),
+            field("Panel headers", chromeSel),
+            field("Sidebar width", sideSel),
+            field("Corner radius (px)", radiusInp)),
+          field("Interface bars", barChecks)),
         h("h3", {}, "Shared folders"),
         field("Folders Files, the terminal and the agent can reach outside projects (one per line)", folders),
         h("button", { onclick: () => save({ folders: folders.value.split("\n").map((s) => s.trim()).filter(Boolean) }) }, "Save folders"),
@@ -268,104 +277,68 @@ export function render(el, ctx) {
     async models() {
       const health = await api.get("/api/models/health").catch(() => ({}));
       const saved = settings.models.saved;
-      const profiles = settings.profiles || {};
-      const OVERRIDE_KEYS = [
-        ["context", "Context tokens", "1"],
-        ["max_tools", "Max tools", "1"],
-        ["reply_tokens", "Reply tokens", "1"],
-        ["desc_chars", "Description chars", "1"],
-        ["temperature", "Temperature", "0.05"],
-        ["top_p", "Top P", "0.05"],
-        ["top_k", "Top K", "1"],
-        ["repeat_penalty", "Repeat penalty", "0.05"],
-      ];
-      let editingId = null;
-      const name = h("input", { placeholder: "a short name, like gpt-4o" });
-      const provider = uiSelect({ options: ["ollama", "openai", "anthropic", "gemini"], value: "ollama", ariaLabel: "Provider" });
-      const model = h("input", { placeholder: "model id, like qwen3:4b-instruct" });
-      const endpoint = h("input", { placeholder: "base URL (Ollama or OpenAI-compatible)" });
-      const profile = uiSelect({ options: ["small", "medium", "large"], value: "small", ariaLabel: "Profile" });
-      const key = h("input", { type: "password", placeholder: "API key (kept in the credential store)" });
-      const flags = h("input", { placeholder: "e.g. --thinking=false --keep-alive=10m" });
-      const overrideInputs = {};
-      const ovGrid = h("div", { class: "grid2" }, ...OVERRIDE_KEYS.map(([k, label, step]) => {
-        const inp = h("input", { type: "number", step, "data-override": k });
-        overrideInputs[k] = inp;
-        return field(label, inp);
-      }));
-      const ovDetails = h("details", { class: "proj" }, h("summary", {}, "Profile overrides (optional)"),
-        h("p", { class: "help" }, "Leave blank to inherit from the selected profile."), ovGrid);
+      const holder = h("div");
       const formTitle = h("h3", {}, "Add a model");
-      const saveBtn = h("button", { class: "primary" }, "Add model");
-      const cancelBtn = h("button", { style: { display: "none" }, onclick: () => loadForm(null) }, "Cancel");
-
-      function syncPlaceholders() {
-        const base = profiles[profile.value] || {};
-        for (const [k] of OVERRIDE_KEYS) overrideInputs[k].placeholder = base[k] != null ? String(base[k]) : "";
-      }
-      profile.onchange = syncPlaceholders;
-
       function loadForm(id) {
-        editingId = id;
-        const m = id ? saved[id] : null;
         formTitle.textContent = id ? `Edit ${id}` : "Add a model";
-        saveBtn.textContent = id ? "Save model" : "Add model";
-        cancelBtn.style.display = id ? "" : "none";
-        name.value = id || "";
-        name.disabled = !!id;
-        provider.value = m?.provider || "ollama";
-        model.value = m?.model || "";
-        endpoint.value = m?.endpoint || "";
-        profile.value = m?.profile || "small";
-        key.value = "";
-        key.placeholder = id ? "leave blank to keep existing key" : "API key (kept in the credential store)";
-        flags.value = m?.flags || "";
-        const ov = m?.overrides || {};
-        for (const [k] of OVERRIDE_KEYS) overrideInputs[k].value = ov[k] != null ? String(ov[k]) : "";
-        ovDetails.open = Object.keys(ov).length > 0;
-        syncPlaceholders();
+        holder.replaceChildren(modelForm({ settings, id, onError: toast, onSaved: () => { toast("Saved."); draw(); } }),
+          ...(id ? [h("button", { onclick: () => loadForm(null) }, "Cancel")] : []));
       }
-      syncPlaceholders();
+      loadForm(null);
 
-      saveBtn.onclick = async () => {
-        const id = editingId || name.value.trim();
-        if (!id) return toast("Give the model a name.");
-        const cfg = { provider: provider.value, model: model.value.trim(), profile: profile.value };
-        if (endpoint.value.trim()) cfg.endpoint = endpoint.value.trim();
-        if (flags.value.trim()) cfg.flags = flags.value.trim();
-        const ov = {};
-        for (const [k, , step] of OVERRIDE_KEYS) {
-          const raw = overrideInputs[k].value.trim();
-          if (raw !== "") {
-            const num = Number(raw);
-            if (!Number.isFinite(num)) return toast(`Invalid number for ${k}.`);
-            ov[k] = step === "1" ? Math.round(num) : num;
-          }
-        }
-        if (Object.keys(ov).length) cfg.overrides = ov;
-        if (key.value) await api.post("/api/secrets", { name: `model:${id}`, value: key.value });
-        await save({ models: { ...settings.models, saved: { ...saved, [id]: cfg } } });
-        draw();
-      };
-
-      const table = h("table", { class: "set-table" }, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Provider"), h("th", {}, "Model"), h("th", {}, "Profile"), h("th", {}, "Status"), h("th", {})),
+      const fallbacks = (settings.models.fallbacks || []).filter((id) => saved[id]);
+      const setFallbacks = (list) => save({ models: { ...settings.models, fallbacks: list } }).then(draw);
+      // One block per model: a table of these columns does not fit the dialog.
+      const list = h("ul", { class: "model-list" },
         ...Object.entries(saved).map(([id, m]) => {
           const hasOv = m.overrides && Object.keys(m.overrides).length > 0;
-          return h("tr", {},
-            h("td", {}, id, settings.models.default === id ? h("span", { class: "badge" }, "default") : null),
-            h("td", {}, m.provider), h("td", {}, m.model || ""),
-            h("td", {}, m.profile || "small", hasOv ? h("span", { class: "badge" }, "custom") : null),
-            h("td", { class: health[id]?.ok ? "ok" : "bad" }, health[id] ? (health[id].ok ? "ready" : health[id].error) : "…"),
-            h("td", {},
+          const isDefault = settings.models.default === id;
+          return h("li", {},
+            h("div", { class: "model-head" }, h("strong", {}, id), isDefault ? h("span", { class: "badge" }, "default") : null,
+              fallbacks.includes(id) ? h("span", { class: "badge" }, `fallback ${fallbacks.indexOf(id) + 1}`) : null,
+              hasOv ? h("span", { class: "badge" }, "custom") : null),
+            h("div", { class: "help" }, [m.provider, m.model, `${m.profile || "small"} profile`].filter(Boolean).join(" · ")),
+            h("div", { class: `model-status ${health[id] ? (health[id].ok ? "ok" : "bad") : "help"}` }, health[id] ? (health[id].ok ? "ready" : health[id].error) : "…"),
+            h("div", { class: "model-actions" },
               h("button", { onclick: () => loadForm(id) }, "Edit"),
-              h("button", { onclick: () => save({ models: { ...settings.models, default: id } }).then(draw) }, "Make default"),
+              isDefault ? null : h("button", { onclick: () => save({ models: { ...settings.models, default: id } }).then(draw) }, "Make default"),
+              fallbacks.includes(id)
+                ? h("button", { onclick: () => setFallbacks(fallbacks.filter((x) => x !== id)) }, "Remove fallback")
+                : h("button", { onclick: () => setFallbacks([...fallbacks, id]) }, "Use as fallback"),
               h("button", { class: "danger", onclick: () => { const s = { ...saved }; delete s[id]; save({ models: { ...settings.models, saved: s } }).then(draw); } }, "Remove")));
         }));
-      body.append(h("h3", {}, "Saved models"), table, formTitle,
-        h("div", { class: "grid2" }, field("Name", name), field("Provider", provider, "openai means any OpenAI-compatible server: OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM"), field("Model", model), field("Endpoint", endpoint),
-          field("Profile", profile, "small for 4B-class models, large for big cloud models"), field("API key", key),
-          field("Flags", flags, "optional Ollama flags, e.g. --thinking=false")),
-        ovDetails, h("div", { class: "row" }, saveBtn, cancelBtn));
+      const none = Object.keys(saved).length ? null : h("p", { class: "help" }, "No models yet. Add one below to start chatting.");
+      const fallbackHelp = h("p", { class: "help" }, "If a model cannot be reached or returns an error, the fallbacks are tried in the numbered order. A local model only falls back to local ones while any app is set to local models only, and so do local-only projects.");
+      body.append(h("h3", {}, "Saved models"), none || list, none ? "" : fallbackHelp, formTitle, holder);
+    },
+
+    async skills() {
+      const saved = settings.skills || {};
+      const editor = (old) => {
+        const s = old ? saved[old] : {};
+        const name = h("input", { value: old || "", placeholder: "like standup", "aria-label": "Skill name" });
+        const desc = h("input", { value: s.description || "", placeholder: "one line, shown in the / menu", "aria-label": "Skill description" });
+        const body = h("textarea", { rows: 6, placeholder: "What the agent should do when you type /name", "aria-label": "Skill instructions" }, s.instructions || "");
+        // Apply to what is saved now, not when the page was drawn: the agent may have changed skills since.
+        const put = async (change) => {
+          try { await api.put("/api/settings", { skills: change((await api.get("/api/settings")).skills || {}) }); toast("Saved."); draw(); } catch (e) { toast(e.message); }
+        };
+        const rest = (all) => Object.fromEntries(Object.entries(all).filter(([n]) => n !== old));
+        return h("div", { class: "proj-edit" },
+          field("Name", name, "lower-case letters, digits and dashes"), field("Description", desc), field("Instructions", body),
+          h("div", { class: "row" },
+            h("button", { class: "primary", onclick: () => {
+              const n = name.value.trim().replace(/^\//, "");
+              if (!n) return toast("Give the skill a name.");
+              if (n !== old && saved[n]) return toast(`There is already a skill called ${n}.`);
+              put((all) => ({ ...rest(all), [n]: { description: desc.value, instructions: body.value } }));
+            } }, old ? "Save skill" : "Create skill"),
+            old ? h("button", { class: "danger", onclick: () => put(rest) }, "Delete") : null));
+      };
+      body.append(h("h3", {}, "Skills"), h("p", { class: "help" },
+        "Instructions you use often. Type / in chat to pick one; anything after the name is added to the request."));
+      for (const n of Object.keys(saved).sort()) body.append(h("details", { class: "proj" }, h("summary", {}, `/${n}`), editor(n)));
+      body.append(h("details", { class: "proj", open: !Object.keys(saved).length }, h("summary", {}, "New skill"), editor(null)));
     },
 
     async projects() {
@@ -512,14 +485,11 @@ export function render(el, ctx) {
     async accounts() {
       const acc = await api.get("/api/accounts").catch(() => null);
       if (!acc) return body.append(h("p", {}, "Accounts are not available."));
-      body.append(h("h3", {}, "Google"), h("p", { class: "help", html: acc.google.help }));
-      const cid = h("input", { placeholder: "OAuth client ID", value: acc.google.client_id || "" });
-      const secret = h("input", { type: "password", placeholder: acc.google.has_secret ? "client secret saved" : "OAuth client secret" });
-      body.append(h("div", { class: "grid2" }, field("Client ID", cid), field("Client secret", secret)),
-        h("button", { onclick: async () => { await api.post("/api/accounts/google/client", { client_id: cid.value.trim(), client_secret: secret.value }); toast("Saved."); draw(); } }, "Save client"));
+      const ready = !!(acc.google.client_id && acc.google.has_secret);
+      body.append(h("h3", {}, "Google"), googleSetup({ done: ready, onSaved: draw, toast }));
       body.append(h("ul", { class: "acct-list" }, ...acc.google.accounts.map((a) => h("li", {}, a.email, h("span", { class: "help" }, ` ${a.scopes.length} permissions`),
         h("button", { class: "danger", onclick: async () => { await api.del(`/api/accounts/google/${encodeURIComponent(a.email)}`); draw(); } }, "Sign out")))));
-      body.append(h("button", { class: "primary", onclick: async () => {
+      body.append(h("button", { class: "primary", disabled: !acc.google.client_id, onclick: async () => {
         try { const r = await api.post("/api/accounts/google/start", { entries: [] }); window.open(r.url, "_blank"); } catch (e) { toast(e.message); }
       } }, "Add a Google account"));
       const emails = (acc.google.accounts || []).map((a) => a.email);
@@ -534,6 +504,12 @@ export function render(el, ctx) {
       body.append(field("Token", tok), h("div", { class: "row" },
         h("button", { onclick: async () => { try { await api.post("/api/accounts/github", { token: tok.value.trim() }); toast("Saved."); draw(); } catch (e) { toast(e.message); } } }, "Save token"),
         acc.github.connected ? h("button", { class: "danger", onclick: async () => { await api.post("/api/accounts/github", { token: "" }); draw(); } }, "Sign out") : null));
+      const slackAcc = acc.slack || {};
+      body.append(h("h3", {}, "Slack"), h("p", { class: "help" }, "Create an app at api.slack.com/apps, add these User Token Scopes: channels:read, channels:history, groups:read, groups:history, im:read, im:history, mpim:read, mpim:history, users:read, search:read, chat:write. Install it to your workspace and paste the User OAuth Token."));
+      const slackTok = h("input", { type: "password", placeholder: slackAcc.connected ? `signed in as ${slackAcc.login}` : "xoxp-…" });
+      body.append(field("Token", slackTok), h("div", { class: "row" },
+        h("button", { onclick: async () => { try { await api.post("/api/accounts/slack", { token: slackTok.value.trim() }); toast("Saved."); draw(); } catch (e) { toast(e.message); } } }, "Save token"),
+        slackAcc.connected ? h("button", { class: "danger", onclick: async () => { await api.post("/api/accounts/slack", { token: "" }); draw(); } }, "Sign out") : null));
       body.append(h("h3", {}, "Other services"), h("p", { class: "help" }, "Services with an API key or OAuth2 are added by a coding agent as a connector entry; their credentials are kept here."));
       for (const s of acc.generic || []) {
         if (s.auth === "oauth2") {
@@ -611,7 +587,7 @@ export function render(el, ctx) {
       const findFor = (map, cid) => Object.entries(map).filter(([, v]) => v === cid).map(([k]) => k).join(", ");
 
       const table = h("table", { class: "set-table" },
-        h("tr", {}, h("th", {}, "Command"), h("th", {}, "Direct shortcut"), h("th", {}, "Leader sequence")),
+        h("tr", {}, h("th", {}, "Command"), h("th", {}, "Shortcuts")),
         ...cmds.map((c) => {
           const dInp = h("input", { value: findFor(curDirect, c.id), placeholder: "none (e.g. mod+k)", "data-key-capture": "1" });
           const lInp = h("input", { value: findFor(curLeaderMap, c.id), placeholder: "none (e.g. w c)" });
@@ -619,8 +595,9 @@ export function render(el, ctx) {
           leaderInputs.set(c.id, lInp);
           return h("tr", {},
             h("td", {}, c.title, h("div", { class: "help" }, h("code", {}, c.id))),
-            h("td", {}, h("div", { class: "row" }, dInp, captureBtn(dInp), h("button", { type: "button", onclick: () => { dInp.value = ""; } }, "Clear"))),
-            h("td", {}, h("div", { class: "row" }, lInp, h("button", { type: "button", onclick: () => { lInp.value = ""; } }, "Clear"))));
+            h("td", {},
+              h("div", { class: "key-row" }, h("span", { class: "help" }, "Direct"), dInp, captureBtn(dInp), h("button", { type: "button", onclick: () => { dInp.value = ""; } }, "Clear")),
+              h("div", { class: "key-row" }, h("span", { class: "help" }, "Leader"), lInp, h("button", { type: "button", onclick: () => { lInp.value = ""; } }, "Clear"))));
         }));
 
       body.append(

@@ -1,9 +1,12 @@
-"""Model tools the core offers itself: arranging the interface (ui_*) and memory. Not an app; they act on core state."""
+"""Model tools the core offers itself: arranging the interface (ui_*), memory and skills. Not an app; they act on core state."""
 from __future__ import annotations
+
+import difflib
 
 from ..core import layout as L
 from ..core.errors import ToolError
 from ..core.ui import ACCENTS, DENSITY, FONTS, MODES, PARTS
+from . import skills as S
 from .loop import ToolResult
 from .tools import Group, ModelTool
 
@@ -318,3 +321,92 @@ def memory_group(srv) -> Group:
                    {"properties": {"fact": {"type": "string"}}, "required": ["fact"]}, "memory", remember, 0),
          ModelTool("memory_forget", "Forget a remembered fact.", {"properties": {"fact": {"type": "string"}}, "required": ["fact"]}, "memory", forget, 1)]
     return Group("memory", "Memory", "Remember or forget facts about the owner.", ("remember", "forget", "memorize", "memorise", "note that"), t)
+
+
+def skills_group(srv) -> Group:
+    """The owner's skills. A skill is followed later as an instruction, so every change shows its full text on a card
+    first, whatever is always allowed: content from outside must not be able to plant one."""
+    def saved() -> dict:
+        return dict(srv.settings.get("skills") or {})
+
+    def key(args) -> str:
+        return str(args.get("name") or "").strip().lstrip("/").lower()
+
+    def missing(name: str) -> ToolResult:
+        known = ", ".join(sorted(saved())) or "none"
+        return ToolResult(False, f"There is no skill called {name!r}. Skills: {known}.")
+
+    def write(skills: dict) -> None:
+        srv.settings.set(skills, "skills")
+        srv.bus.publish("settings")
+
+    async def change(run, tool: str, name: str, new: dict | None, label: str, effect: str, **detail) -> ToolResult:
+        try:
+            if new is not None:
+                new = S.check({name: new})[name]
+            await srv.core.approvals.ask(run, tool=tool, app=None, text=f"{label} the skill /{name}", effect=effect,
+                                         detail={**detail, "once": True})
+        except ToolError as e:
+            return ToolResult(False, str(e))
+
+        def put(value):   # only this skill: others may have changed while the card waited
+            now = saved()
+            now.pop(name, None) if value is None else now.update({name: value})
+            write(now)
+
+        old = saved().get(name)
+        put(new)
+
+        async def undo():
+            put(old)
+
+        done = {"Add": "Added", "Change": "Changed", "Delete": "Deleted"}[label]
+        return _ok(f"{done} the skill /{name}.", srv.core.undo.add(f"{done} /{name}", undo, run.conversation if run else None), effect=effect)
+
+    async def list_skills(run, args):
+        lines = [f"- /{n}: {s.get('description') or s['instructions'][:80]}" for n, s in sorted(saved().items())]
+        return ToolResult(True, "\n".join(lines) or "No skills yet.")
+
+    async def read_skill(run, args):
+        s = saved().get(key(args))
+        if not s:
+            return missing(key(args))
+        return ToolResult(True, f"/{key(args)}\nDescription: {s.get('description') or '(none)'}\nInstructions:\n{s['instructions']}")
+
+    async def add_skill(run, args):
+        name = key(args)
+        if name in saved():
+            return ToolResult(False, f"There is already a skill called {name}. Use skills_edit_skill to change it.")
+        new = {"description": str(args.get("description") or ""), "instructions": str(args.get("instructions") or "")}
+        return await change(run, "skills_add_skill", name, new, "Add", "write",
+                            body=f"{new['description']}\n\n{new['instructions']}".strip())
+
+    async def edit_skill(run, args):
+        name = key(args)
+        old = saved().get(name)
+        if not old:
+            return missing(name)
+        new = {k: str(args.get(k) or old.get(k) or "") for k in ("description", "instructions")}
+        show = lambda s: f"description: {s.get('description', '')}\n{s['instructions']}".splitlines()
+        diff = "\n".join(difflib.unified_diff(show(old), show(new), lineterm="", n=50))
+        if not diff:
+            return ToolResult(False, "Give new instructions or a new description.")
+        return await change(run, "skills_edit_skill", name, new, "Change", "write", diff=diff)
+
+    async def delete_skill(run, args):
+        name = key(args)
+        old = saved().get(name)
+        if not old:
+            return missing(name)
+        return await change(run, "skills_delete_skill", name, None, "Delete", "delete", body=old["instructions"])
+
+    text = {"type": "string"}
+    name = {"type": "string", "description": "lower-case, dashes for spaces"}
+    t = [ModelTool("skills_list_skills", "List the owner's skills.", {"properties": {}, "required": []}, "skills", list_skills, 0),
+         ModelTool("skills_read_skill", "Read one skill's instructions.", {"properties": {"name": text}, "required": ["name"]}, "skills", read_skill, 1),
+         ModelTool("skills_add_skill", "Save a new skill.",
+                   {"properties": {"name": name, "instructions": text, "description": text}, "required": ["name", "instructions"]}, "skills", add_skill, 2),
+         ModelTool("skills_edit_skill", "Change a skill's instructions or description.",
+                   {"properties": {"name": text, "instructions": text, "description": text}, "required": ["name"]}, "skills", edit_skill, 3),
+         ModelTool("skills_delete_skill", "Delete a skill.", {"properties": {"name": text}, "required": ["name"]}, "skills", delete_skill, 4)]
+    return Group("skills", "Skills", "List, read, add, change or delete the owner's skills.", ("skill", "skills"), t, named_only=True)

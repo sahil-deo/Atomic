@@ -41,6 +41,7 @@ export function clear(el) {
 /** Small icon set as inline SVG paths (24x24, stroke). */
 const ICONS = {
   chat: "M4 5h16v11H8l-4 4z", bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0", folder: "M3 6h6l2 2h10v11H3z",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5", mail: "M3 6h18v12H3zM3 6l9 7 9-7", calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
   github: "M9 19c-4 1-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 2.8 5.6 3.1 5.6 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21",
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18", clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3",
@@ -55,6 +56,7 @@ const ICONS = {
   edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   chevron_down: "M6 9l6 6 6-6",
   check: "M5 13l4 4L19 7",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
   grip: "M9 6v.01M9 12v.01M9 18v.01M15 6v.01M15 12v.01M15 18v.01",
   at: "M16 12a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm0 0v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.6 7.2",
   activity: "M3 12h4l3-8 4 16 3-8h4",
@@ -62,6 +64,8 @@ const ICONS = {
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   save: "M5 4h11l3 3v13H5zM9 4v5h6V4M8 20v-6h8v6",
   layers: "M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5",
+  bot: "M5 8h14v11H5zM12 8V4M9 13h.01M15 13h.01M9 16h6M2 12v3M22 12v3",
+  slack: "M10 3L8 21M16 3l-2 18M4 9h17M3 15h17",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 
@@ -163,7 +167,7 @@ export function uiSelect(opts = {}) {
     syncLabel();
   };
 
-  const openMenu = () => {
+  const openMenu = (at) => {
     if (btn.disabled || !items.length) return;
     if (activeMenu?.trigger === btn) { closeMenu(); return; }
     closeMenu(true);
@@ -206,7 +210,7 @@ export function uiSelect(opts = {}) {
     menu.append(...rowEls);
     document.body.append(menu);
 
-    const tr = btn.getBoundingClientRect();
+    const tr = at ? { left: at.x, top: at.y, bottom: at.y, width: 0 } : btn.getBoundingClientRect();
     const mr = menu.getBoundingClientRect();
     const estH = Math.min(mr.height || items.length * 32 + 12, 320);
     const spaceBelow = window.innerHeight - tr.bottom;
@@ -270,6 +274,8 @@ export function uiSelect(opts = {}) {
   };
 
   btn.addEventListener("click", (e) => { e.stopPropagation(); openMenu(); });
+  /** Open as a context menu at a point; the button need not be on screen. */
+  btn.openAt = (x, y) => openMenu({ x, y });
   btn.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -339,4 +345,11 @@ export function uiPrompt({ title = "Input", message = "", value = "", placeholde
     cancelValue: null,
     focusEl: inp,
   });
+}
+
+/** Placeholder rows while a list or view loads. Use tag "li" inside a list. */
+export function skeleton(tag = "div", rows = 5) {
+  const el = h(tag, { class: "skel", role: "status", "aria-label": "Loading" });
+  for (let i = 0; i < rows; i++) el.append(h("div", { class: "skel-row" }, h("i"), h("i")));
+  return el;
 }

@@ -754,6 +754,7 @@ export function render(el, ctx) {
     if (saveTimer) clearTimeout(saveTimer);
   });
   ctx.expose({
+    refresh: () => loadPages(),
     current: () => (activePage ? `the note page "${activePage.title}"` : ""),
     context: () => (activePage ? { label: activePage.title, detail: `page_id=${activePage.id}, title=${activePage.title}, blocks=${activePage.blocks.length}` } : null),
     navigate: (params) => selectPage(params.page || null),

@@ -79,7 +79,7 @@ user   Settings, projects, MCP servers, layouts, theme and keys.
 - Paths are built with the path library, never by joining strings with `/` or `\`.
 - Data and config live in the OS's standard folders (via `platformdirs`), overridable by one environment variable.
 - The terminal uses the user's default shell: zsh or bash on macOS and Linux, PowerShell on Windows.
-- Notifications use the OS's native mechanism, with an in-app fallback.
+- Desktop notifications are shown by an open page that is allowed to, else by the OS's native mechanism; the in-app list keeps them either way.
 - The scheduler runs inside Atomic, not through cron, launchd or Task Scheduler.
 - If no OS credential store is available (some headless Linux setups), fall back to a file only the user can read, and say so in settings.
 
@@ -293,29 +293,28 @@ Tool design rules, because a 4B model picks the tool:
 
 | App | Panel | Model tools (indicative) |
 |---|---|---|
-| **Gmail** | inbox, thread view, compose | `search_mail`, `read_mail`, `draft_reply`, `send_mail`, `archive_mail`, `label_mail` |
+| **Gmail** | inbox, thread view, compose | `search_mail`, `read_mail`, `draft_reply`, `draft_mail`, `send_mail`, `archive_mail`, `label_mail` |
 | **Google Calendar** | day and week views | `list_events`, `create_event`, `move_event`, `delete_event`, `find_free_time` |
 | **GitHub** | repos, issues, pull requests | `list_issues`, `read_issue`, `create_issue`, `comment`, `list_prs`, `read_pr`, `merge_pr` |
 | **Web** | reader | `research`, `read_page` |
 | **Files** | browser and preview | `list_files`, `read_file`, `write_file`, `move_file`, `delete_file`, `search_files` |
 | **Terminal** | interactive terminal | `run_command` (12.6) |
-| **Scheduler** | list of jobs and their runs | `schedule_task`, `schedule_script`, `list_jobs`, `pause_job`, `delete_job` |
-| **Reminders** | upcoming and past | `add_reminder`, `list_reminders`, `snooze_reminder`, `delete_reminder` |
+| **Scheduler** | scripts, shown in the Automations panel | `schedule_script`, `list_jobs`, `pause_job`, `delete_job` |
+| **To-dos** | open and done | `add_todo`, `list_todos`, `complete_todo`, `reopen_todo`, `change_reminder`, `snooze_reminder`, `delete_todo` |
 
 Gmail and Calendar can use several Google accounts.
 
 ### 12.4 Scheduler
 
-Two kinds of job, both run by Atomic's own scheduler (cross-platform, survives restarts):
+Scripts, run by Atomic's own scheduler (cross-platform, survives restarts). Prompts on a schedule are [agents](agents.md).
 
-- **Agentic:** a prompt run by the agent on a schedule ("every weekday at 8, summarise unread mail and today's calendar"). It runs in its job's project, with its model, and posts the result as a conversation. Actions that need a card wait for the owner; the job notifies and the card is shown when they open it.
 - **Script:** a command or script file run on a schedule. Creating or changing one shows the exact command for approval. Output and exit code are kept per run.
 
 Schedules: once at a time, every N minutes or hours, daily or weekly at a time, or cron syntax. Missed runs while Atomic was closed run once on the next start, unless the job says otherwise. The owner can run any job now.
 
-### 12.5 Reminders
+### 12.5 To-dos
 
-A reminder is text plus a time ("remind me to call Sam at 4", "in 20 minutes", "every Monday at 9"). At the time, Atomic sends a system notification and shows it in the app. Reminders can be snoozed and repeated. Reminders tell the owner something; the scheduler does something.
+A to-do is text with an optional reminder time ("remind me to call Sam at 4", "in 20 minutes", "every Monday at 9"). At the time, Atomic sends a system notification; the to-do stays open until the owner ticks it off. Reminders can be changed, snoozed and repeated. Reminders tell the owner something; an agent or a script does something.
 
 ### 12.6 Terminal
 
@@ -396,7 +395,7 @@ Each ends with tests green, the smoke check clean, and a short report of what wa
 9. **MCP.** Adding servers (stdio and HTTP), turning tools off, routing, approvals, per-project servers.
 10. **Google.** Connector with several accounts; Gmail (the completeness test), Calendar.
 11. **GitHub and Web.** GitHub connector and app; search connector and web research.
-12. **Scheduler.** Agentic and script jobs.
+12. **Scheduler.** Script jobs.
 
 ## 16. Later (v2)
 

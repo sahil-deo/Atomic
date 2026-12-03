@@ -1,9 +1,7 @@
-"""Scheduled jobs, run by Atomic's own scheduler (core.timers): they survive restarts and missed runs run once on start.
+"""Scheduled scripts, run by Atomic's own scheduler (core.timers): they survive restarts and missed runs run once on start.
 
-  Agentic: a prompt the agent runs on a schedule, in its job's project and with its model. The result is posted as a
-           conversation. Actions that need a card wait for the owner; Atomic sends a notification.
-  Script:  a command run on a schedule. Creating or changing one shows the exact command for approval. Output and exit
-           code are kept per run.
+Creating or changing one shows the exact command for approval. Output and exit code are kept per run. Prompts on a
+schedule are agents (atomic/agents.py).
 """
 from __future__ import annotations
 
@@ -11,7 +9,7 @@ import asyncio
 import time
 
 from .core.errors import ToolError
-from .core.notify import send_notification
+from .core.notify import notify_owner
 from .core.registry import CoreTool
 from .core.shell import argv, classify, default_shell
 from .core.timers import describe, validate
@@ -32,12 +30,13 @@ class Jobs:
         self.db = srv.db
         self.db.conn.executescript(SCHEMA)
         self.timers = srv.core.timers
-        self.running: dict[str, int] = {}   # run id -> job_runs row
 
     def all(self, project: str | None = None, everything: bool = True) -> list[dict]:
         rows = self.timers.list(OWNER)
         out = []
         for r in rows:
+            if r["payload"].get("kind") != "script":
+                continue   # a scheduled prompt that could not be converted to an agent
             j = {"id": r["key"], **r["payload"], "schedule": r["schedule"], "when": r["describe"], "paused": r["paused"],
                  "next_run": r["next_run"], "last_run": r["last_run"], "project": r["project"]}
             if everything or (j["project"] or None) == (project or None):
@@ -50,7 +49,7 @@ class Jobs:
         for j in jobs:
             if j["id"] == ref_l:
                 return j
-        hits = [j for j in jobs if ref_l and ref_l in j["name"].lower()] or [j for j in jobs if ref_l and ref_l in (j.get("prompt") or j.get("command") or "").lower()]
+        hits = [j for j in jobs if ref_l and ref_l in j["name"].lower()] or [j for j in jobs if ref_l and ref_l in j["command"].lower()]
         if not hits:
             raise ToolError(f"No job matches {ref!r}. Jobs: {', '.join(j['name'] for j in jobs) or 'none'}.")
         return hits[0]
@@ -64,30 +63,7 @@ class Jobs:
         j = {"id": row["key"], **row["payload"], "project": row["project"]}
         rid = self.db.x("INSERT INTO job_runs (job, started, status, missed) VALUES (?,?,?,?)", (j["id"], time.time(), "running", int(missed)))
         self.srv.bus.publish("jobs")
-        if j["kind"] == "agent":
-            await self._agent(j, rid)
-        else:
-            await self._script(j, rid)
-
-    async def _agent(self, j: dict, rid: int) -> None:
-        conv = self.srv.db.create_conversation(f"{j['name']} ({time.strftime('%d %b %H:%M')})", j["project"], j.get("model"))
-        self.db.x("UPDATE job_runs SET conversation=? WHERE id=?", (conv["id"], rid))
-        self.srv.bus.publish("conversations")
-        run = self.srv.runs.start(conv, j["prompt"], None, origin="job")
-        self.running[run.id] = rid
-
-    async def done(self, run, answer: str, notice: str | None) -> None:
-        rid = self.running.pop(run.id, None)
-        if rid is None:
-            return
-        status = "failed" if notice and not answer else "done"
-        self.db.x("UPDATE job_runs SET finished=?, status=?, output=? WHERE id=?", (time.time(), status, (answer or notice or "")[:20000], rid))
-        job = self.db.q("SELECT job FROM job_runs WHERE id=?", (rid,))[0]["job"]
-        name = next((j["name"] for j in self.all() if j["id"] == job), job)
-        text = (answer or notice or "").strip().replace("\n", " ")[:180]
-        await send_notification(f"Atomic: {name}", text or "Finished.")
-        self.srv.bus.publish("notification", title=name, text=text or "Finished.")
-        self.srv.bus.publish("jobs")
+        await self._script(j, rid)
 
     async def _script(self, j: dict, rid: int) -> None:
         kind, path = default_shell()
@@ -106,7 +82,7 @@ class Jobs:
         self.db.x("UPDATE job_runs SET finished=?, status=?, exit_code=?, output=? WHERE id=?",
                   (time.time(), status, code, (out or b"").decode("utf-8", "replace")[-50000:], rid))
         if status == "failed":
-            await send_notification(f"Atomic: {j['name']} failed", f"exit code {code}")
+            await notify_owner(self.srv.bus, f"Atomic: {j['name']} failed", f"exit code {code}", app="automations")
             self.srv.bus.publish("notification", title=f"{j['name']} failed", text=f"exit code {code}")
         self.srv.bus.publish("jobs")
 
@@ -115,7 +91,6 @@ def setup(srv) -> None:
     jobs = Jobs(srv)
     srv.jobs = jobs
     srv.jobs_fire = jobs.fire
-    srv.on_job_done = jobs.done
     reg = srv.core.registry
 
     def _new(ctx, kind: str, name: str, schedule: dict, payload: dict) -> dict:
@@ -130,11 +105,6 @@ def setup(srv) -> None:
         ctx.add_undo(f"Scheduled {name} {row['describe']}", undo)
         srv.bus.publish("jobs")
         return {"id": jid, "name": name, "when": row["describe"]}
-
-    async def task(ctx, name: str, prompt: str, schedule: dict, model: str | None = None):
-        if model and not srv.settings.get("models", "saved", model):
-            raise ToolError(f"There is no saved model {model}.")
-        return _new(ctx, "agent", name, schedule, {"prompt": prompt, "model": model})
 
     async def script(ctx, name: str, command: str, schedule: dict):
         c = classify(command)
@@ -188,14 +158,13 @@ def setup(srv) -> None:
         j = jobs.find(job)
         before = srv.core.timers.get(OWNER, j["id"])
         spec = validate(schedule) if schedule is not None else before["schedule"]
-        key = "prompt" if j["kind"] == "agent" else "command"
-        new_does = (does.strip() if does is not None else "") or before["payload"][key]
-        if j["kind"] == "script" and does is not None:
+        new_does = (does.strip() if does is not None else "") or before["payload"]["command"]
+        if does is not None:
             c = classify(new_does)
             if c["class"] == "refuse":
                 raise ToolError(c["reason"])
         new_name = (name.strip() if name is not None else "") or j["name"]
-        payload = {**before["payload"], "name": new_name, key: new_does}
+        payload = {**before["payload"], "name": new_name, "command": new_does}
         row = srv.core.timers.set(OWNER, j["id"], spec, payload, before["project"])
         if before["paused"]:
             srv.core.timers.pause(OWNER, j["id"], True)
@@ -208,7 +177,6 @@ def setup(srv) -> None:
         srv.bus.publish("jobs")
         return {"id": j["id"], "name": new_name, "when": row["describe"]}
 
-    reg.add(CoreTool("schedule.task", "write", task, reversible=True, describe="Schedule {name}"))
     reg.add(CoreTool("schedule.script", "exec", script, describe="Schedule a script: {name}", detail=script_detail))
     reg.add(CoreTool("schedule.jobs", "read", listing))
     reg.add(CoreTool("schedule.job_pause", "write", pause, reversible=True, describe="Pause {job}"))

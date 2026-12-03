@@ -9,14 +9,9 @@ from pathlib import Path
 from platformdirs import user_data_dir
 
 DEFAULTS: dict = {
-    "server": {"host": "127.0.0.1", "port": 5080, "open_browser": True},
-    "models": {
-        "default": "qwen3-4b",
-        "saved": {
-            "qwen3-4b": {"provider": "ollama", "model": "qwen3:4b-instruct", "endpoint": "http://127.0.0.1:11434",
-                         "profile": "small"},
-        },
-    },
+    "server": {"host": "127.0.0.1", "port": 5080},
+    "models": {"default": "", "saved": {}},
+    "skills": {},   # name: {description, instructions}, run as /name
     "budgets": {"model_calls": 8, "tool_calls": 12, "wall_seconds": 300, "reply_chars": 12000,
                 "first_token_seconds": 240, "idle_seconds": 60},
     "search": {"backend": "duckduckgo", "searxng_url": ""},

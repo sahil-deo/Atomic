@@ -1,7 +1,7 @@
 // Shared state and a small event bus between modules. Server events arrive as "server:<kind>".
 
 export const state = {
-  apps: [], panels: {}, layout: null, layouts: [], prefs: null, projects: [], models: {}, approvals: [], running: {},
+  apps: [], panels: {}, layout: null, layouts: [], prefs: null, projects: [], models: {}, skills: [], approvals: [], running: {}, notifications: [],
   conversation: null,   // the open conversation id
   project: null,        // the current project id, or null for none
   focus: null,          // the focused panel id
@@ -26,7 +26,9 @@ let source = null;
 /** Connect to the server's event stream; reconnects on its own. */
 export function connect() {
   source?.close();
-  source = new EventSource("/api/events");
+  // The server leaves out the system notification when a page says it can show its own.
+  const desktop = window.Notification?.permission === "granted";
+  source = new EventSource(desktop ? "/api/events?desktop=1" : "/api/events");
   source.addEventListener("hello", () => emit("connected"));
   source.onmessage = (e) => {
     let msg;

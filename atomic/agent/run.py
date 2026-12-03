@@ -35,7 +35,21 @@ class Run:
         self.calls: list[dict] = []
         self.task: asyncio.Task | None = None
         # Undo records produced by this run, newest last.
-        self.waiting = False
+        self._wait_started: float | None = None
+        self._waited = 0.0          # time spent waiting for the owner does not count against wall_seconds
+        self.granted = False        # set by an automation while a step the owner pre-approved is running
+
+    @property
+    def waiting(self) -> bool:
+        return self._wait_started is not None
+
+    @waiting.setter
+    def waiting(self, on: bool) -> None:
+        if on and self._wait_started is None:
+            self._wait_started = time.monotonic()
+        elif not on and self._wait_started is not None:
+            self._waited += time.monotonic() - self._wait_started
+            self._wait_started = None
 
     def emit(self, kind: str, **data) -> None:
         ev = {"kind": kind, **data}
@@ -45,7 +59,7 @@ class Run:
     def check(self) -> None:
         if self.cancelled.is_set():
             raise Cancelled()
-        if time.monotonic() - self.started > self.budgets["wall_seconds"]:
+        if time.monotonic() - self.started - self._waited > self.budgets["wall_seconds"]:
             raise BudgetExceeded(f"This took longer than {self.budgets['wall_seconds']} seconds, so I stopped.")
 
     def count_model_call(self) -> None:

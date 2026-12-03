@@ -7,6 +7,8 @@ name = "atomic"
 version = "0.1.0"
 description = "A personal assistant on your own computer that uses apps and MCP servers, built to work on a 4B local model."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
   "starlette>=0.40",     # HTTP server and SSE

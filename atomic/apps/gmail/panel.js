@@ -30,7 +30,10 @@ export function render(el, ctx) {
     ["in:spam", "Spam"],
   ];
 
-  const search = h("input", { class: "mail-search", value: query, placeholder: "Search mail (e.g. in:inbox, in:sent, is:starred, in:spam, is:unread…)", "aria-label": "Search mail" });
+  // The inbox is the default, so the box stays empty for it.
+  function shownQuery(q) { return q === "in:inbox" ? "" : q; }
+
+  const search = h("input", { class: "mail-search", value: shownQuery(query), placeholder: "Search mail", title: "Gmail search, e.g. from:sam is:unread", "aria-label": "Search mail" });
   const mailboxBtns = MAILBOXES.map(([q, label]) =>
     h("button", {
       type: "button",
@@ -39,7 +42,7 @@ export function render(el, ctx) {
       onclick: () => {
         const unread = /\bis:unread\b/i.test(query);
         query = unread && q !== "in:sent" ? `${q} is:unread` : q;
-        search.value = query;
+        search.value = shownQuery(query);
         syncFilters();
         save();
         load();
@@ -56,13 +59,12 @@ export function render(el, ctx) {
       } else {
         query = `${query.trim() || "in:inbox"} is:unread`;
       }
-      search.value = query;
+      search.value = shownQuery(query);
       syncFilters();
       save();
       load();
     },
   }, "Unread");
-  const refreshBtn = h("button", { type: "button", class: "icon-btn", title: "Refresh inbox", onclick: () => load() }, "↻");
   const acctBtn = h("button", { type: "button", class: "icon-btn mail-acct-btn", title: "Gmail account settings", "aria-label": "Gmail account settings", onclick: () => openAccountSettings() }, icon("gear", 14));
   const list = h("ul", { class: "app-list mail-list" });
   const view = h("div", { class: "mail-view" });
@@ -73,7 +75,6 @@ export function render(el, ctx) {
       h("button", { type: "submit" }, "Search"),
       ...mailboxBtns,
       unreadBtn,
-      refreshBtn,
       acctBtn,
       h("button", { type: "button", class: "primary", onclick: () => compose({}) }, "+ Compose")),
     mainBox));
@@ -250,7 +251,10 @@ export function render(el, ctx) {
       const [a, p] = await Promise.all([api.get("/api/accounts"), api.get("/api/prefs").catch(() => null)]);
       const emails = (a.google?.accounts || []).map((x) => x.email);
       if (!syncAccounts(emails, p?.app_accounts?.gmail)) {
-        list.replaceChildren(h("li", { class: "app-empty" }, "No Google account is signed in. Add one in Settings, Accounts."));
+        list.replaceChildren(h("li", { class: "app-empty app-empty-action" },
+          ctx.icon("mail", 28),
+          h("div", {}, "No Google account is signed in. Add one in Settings, Accounts."),
+          h("button", { type: "button", class: "primary", onclick: () => ctx.command("settings.open") }, "Open Settings")));
         view.replaceChildren();
         return false;
       }
@@ -261,7 +265,7 @@ export function render(el, ctx) {
   async function load(more = false) {
     if (!more && !(await accounts())) return;
     if (!more) {
-      list.replaceChildren(h("li", { class: "app-empty" }, "Loading…"));
+      list.replaceChildren(ctx.skeleton("li", 7));
       page = null;
       messages = [];
       if (open && !threadData) show(open, null, { redraw: false });
@@ -286,7 +290,7 @@ export function render(el, ctx) {
   function acctPill(email, label = email?.split("@")[0]) {
     if (!email || allAccounts.length <= 1) return null;
     return h("span", { class: "acct-pill", title: email },
-      h("span", { class: "acct-dot", style: { "--acct-color": colorOf(email) } }), label);
+      h("span", { class: "acct-dot", style: { "--acct-color": colorOf(email) } }), h("span", { class: "acct-label" }, label));
   }
 
   function drawList() {
@@ -373,7 +377,7 @@ export function render(el, ctx) {
     mainBox.classList.add("has-detail");
     save();
     if (redraw) drawList();
-    view.replaceChildren(h("div", { class: "app-empty" }, "Loading…"));
+    view.replaceChildren(ctx.skeleton("div", 4));
     try {
       threadData = await ctx.call("thread", { id: threadId, account: openAccount });
     } catch (e) { view.replaceChildren(h("div", { class: "app-empty" }, e.message)); return; }
@@ -462,6 +466,7 @@ export function render(el, ctx) {
   }
 
   ctx.expose({
+    refresh: () => load(),
     current: () => {
       const m = threadData?.messages?.[threadData.messages.length - 1];
       return m ? `the email "${m.subject}" from ${m.from} (message id ${m.id}${openAccount ? `, account ${openAccount}` : ""})` : "";

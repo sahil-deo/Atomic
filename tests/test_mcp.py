@@ -15,7 +15,7 @@ SERVER = str(Path(__file__).parent / "mcp_notes_server.py")
 
 @pytest.fixture
 async def notes(srv):
-    cfg = {"id": "notes", "name": "Notes", "description": "My notes server.", "keywords": ["note", "notes"], "transport": "stdio",
+    cfg = {"id": "mynotes", "name": "My Notes", "description": "My notes server.", "keywords": ["note", "notes"], "transport": "stdio",
            "command": sys.executable, "args": [SERVER], "enabled": True, "tools_off": []}
     srv.settings.set([cfg], "mcp_servers")
     s = await srv.mcp.start(cfg)
@@ -29,39 +29,39 @@ async def test_a_servers_tools_join_routing_under_its_name(srv, notes):
     from atomic.agent.router import route
     groups = srv.groups(None, True)
     names = [t.name for t in route("add a note saying hello", groups)]
-    assert "notes_add_note" in names and not any(n.startswith("reminders_") for n in names)
+    assert "mynotes_add_note" in names and not any(n.startswith("reminders_") for n in names)
 
 
 async def test_read_only_tools_run_at_once_and_results_are_untrusted(srv, notes):
     run = make_run(srv)
-    res = await srv.mcp.call(run, "notes", "list_notes", {})
+    res = await srv.mcp.call(run, "mynotes", "list_notes", {})
     assert res.ok and "first note" in res.content
-    assert run.untrusted == [{"source": "mcp:notes", "what": "results from Notes"}]
+    assert run.untrusted == [{"source": "mcp:mynotes", "what": "results from My Notes"}]
 
 
 async def test_other_tools_ask_first_unless_always_allowed(srv, notes):
     run = make_run(srv)
-    task = asyncio.ensure_future(srv.mcp.call(run, "notes", "add_note", {"text": "hi"}))
+    task = asyncio.ensure_future(srv.mcp.call(run, "mynotes", "add_note", {"text": "hi"}))
     card = await approve_next(srv, True)
-    assert card["tool"] == "notes_add_note" and card["detail"]["fields"] == {"text": "hi"}
+    assert card["tool"] == "mynotes_add_note" and card["detail"]["fields"] == {"text": "hi"}
     assert (await task).content == "added: hi"
-    srv.settings.set(["notes_add_note"], "always_allow")
-    assert (await srv.mcp.call(make_run(srv), "notes", "add_note", {"text": "again"})).ok
+    srv.settings.set(["mynotes_add_note"], "always_allow")
+    assert (await srv.mcp.call(make_run(srv), "mynotes", "add_note", {"text": "again"})).ok
 
 
 async def test_a_tool_turned_off_is_not_offered_and_is_refused(srv, notes):
     notes.cfg["tools_off"] = ["add_note"]
-    names = [t.name for g in srv.groups(None, True) if g.id == "notes" for t in g.tools]
-    assert names == ["notes_list_notes"]
+    names = [t.name for g in srv.groups(None, True) if g.id == "mynotes" for t in g.tools]
+    assert names == ["mynotes_list_notes"]
     with pytest.raises(Denied):
-        await srv.mcp.call(make_run(srv), "notes", "add_note", {"text": "x"})
+        await srv.mcp.call(make_run(srv), "mynotes", "add_note", {"text": "x"})
 
 
 async def test_a_project_can_leave_out_a_global_server(srv, notes):
     srv.core.projects.save("p", {"name": "P", "mcp_global": []})
-    assert not [g for g in srv.groups("p", True) if g.id == "notes"]
+    assert not [g for g in srv.groups("p", True) if g.id == "mynotes"]
     with pytest.raises(Denied, match="not available in this project"):
-        await srv.mcp.call(make_run(srv, project="p"), "notes", "list_notes", {})
+        await srv.mcp.call(make_run(srv, project="p"), "mynotes", "list_notes", {})
 
 
 async def test_a_failing_server_shows_its_error(srv):
@@ -69,6 +69,13 @@ async def test_a_failing_server_shows_its_error(srv):
     s = await srv.mcp.start(cfg)
     await asyncio.wait_for(s.ready.wait(), 30)
     assert s.state == "failed" and s.error
+
+
+def test_a_server_never_takes_the_id_of_a_built_in_group(srv):
+    assert srv.mcp.free_id("Notes", set()) == "notes2"
+    assert srv.mcp.free_id("Memory", {"memory2"}) == "memory3"
+    (srv.root / "mcp.json").write_text('{"mcpServers": {"notes": {"command": "x"}}}')
+    assert [c["id"] for c in srv.mcp.configs()] == ["notes2"]
 
 
 async def _start_asgi(app):
@@ -321,3 +328,18 @@ def test_mcp_inline_schema_resolves_defs_and_refs():
     assert "$defs" not in dumped
     assert inlined["properties"]["filter"]["properties"]["tag"]["type"] == "string"
     assert inlined["properties"]["state"]["description"] == "Any JSON value"
+
+
+async def test_a_server_that_did_not_connect_says_why(srv):
+    from atomic.agent.router import route
+    from atomic.mcp_client import Server
+
+    s = Server({"id": "websearch", "name": "Web Search", "description": "it can perform web search"})
+    s.state, s.error = "failed", "rate limit reached."
+    srv.mcp.servers["websearch"] = s
+    groups = srv.mcp.groups(None)
+    picked = route("what is speddit", groups)
+    assert [t.name for t in picked] == ["websearch_unavailable"]
+    res = await picked[0].invoke(None, {})
+    assert not res.ok and "rate limit reached" in res.content
+    del srv.mcp.servers["websearch"]

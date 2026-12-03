@@ -116,6 +116,15 @@ class MCP:
 
     # config
 
+    def free_id(self, name: str, taken: set[str]) -> str:
+        """An id no other server, app or built-in tool group has: tool names and project limits go by it."""
+        taken = taken | set(self.srv.core.apps) | {"ui", "memory", "skills", "tools"}
+        sid = base = _slug(name)
+        n = 2
+        while sid in taken:
+            sid, n = f"{base}{n}", n + 1
+        return sid
+
     def configs(self) -> list[dict]:
         out = [dict(c) for c in (self.srv.settings.get("mcp_servers") or [])]
         f = self.srv.root / "mcp.json"
@@ -124,9 +133,10 @@ class MCP:
                 data = json.loads(f.read_text("utf-8")).get("mcpServers", {})
                 have = {c["id"] for c in out}
                 for name, c in data.items():
-                    sid = _slug(name)
-                    if sid in have:
+                    if _slug(name) in have:   # settings take precedence over the file
                         continue
+                    sid = self.free_id(name, have)
+                    have.add(sid)
                     out.append({"id": sid, "name": name, "description": c.get("description", ""), "keywords": c.get("keywords", []),
                                 "transport": "http" if c.get("url") else "stdio", "command": c.get("command", ""), "args": c.get("args", []),
                                 "url": c.get("url", ""), "env": c.get("env", {}), "headers": c.get("headers", {}),
@@ -302,10 +312,14 @@ class MCP:
     def groups(self, project: str | None) -> list[Group]:
         out = []
         for s in self.servers.values():
-            if s.state != "running" or not self.srv.core.projects.mcp_on(project, s.cfg):
+            if s.state not in ("running", "failed", "auth_needed") or not self.srv.core.projects.mcp_on(project, s.cfg):
                 continue
             off = set(s.cfg.get("tools_off") or [])
             g = Group(s.id, s.cfg.get("name") or s.id, s.cfg.get("description") or "", tuple(s.cfg.get("keywords") or ()))
+            if s.state != "running":
+                g.tools.append(self._offline_tool(s))
+                out.append(g)
+                continue
             for i, t in enumerate(s.tools):
                 if t.name in off:
                     continue
@@ -316,6 +330,18 @@ class MCP:
                                          s.id, self._invoker(s.id, t.name), i))
             out.append(g)
         return out
+
+    def _offline_tool(self, s: Server) -> ModelTool:
+        """Stands in for a server that did not connect, so the model can say why instead of improvising."""
+        name = s.cfg.get("name") or s.id
+
+        async def invoke(run, args: dict) -> ToolResult:
+            return ToolResult(False, f"{name} is not connected: {s.error or 'sign in required.'} Tell the owner this and that "
+                                     "it can be fixed in Settings. Do not use another tool to do its job.")
+
+        what = (s.cfg.get("description") or f"Use {name}").strip().split("\n")[0]
+        return ModelTool(f"{s.id}_unavailable", f"{what} (not connected; call to learn why).",
+                         {"properties": {}, "required": []}, s.id, invoke, 0)
 
     def _invoker(self, sid: str, tool_name: str):
         async def invoke(run, args: dict) -> ToolResult:
@@ -466,11 +492,8 @@ def setup(srv) -> None:
             name = (d.get("name") or "").strip()
             if not name:
                 raise ToolError("Give the server a name.")
-            sid = _slug(name)
             cfgs = mcp.configs()
-            base, n = sid, 2
-            while any(c["id"] == sid for c in cfgs):
-                sid, n = f"{base}{n}", n + 1
+            sid = mcp.free_id(name, {c["id"] for c in cfgs})
             cfg = _build_cfg(d, sid)
             mcp._save(cfgs + [cfg])
             await mcp.start(cfg)

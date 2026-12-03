@@ -1,6 +1,7 @@
 // Boot: loads state, draws the shell (top bar, sidebar, workspace, status bar), registers the core commands.
 
 import { api } from "./api.js";
+import { cardContent } from "./cards.js";
 import * as bar from "./commandbar.js";
 import * as commands from "./commands.js";
 import { closeMenus, h, clear, fill, icon, timeAgo, uiSelect } from "./dom.js";
@@ -17,6 +18,7 @@ const workspace = h("main", { class: "workspace" });
 const statusbar = h("footer", { class: "statusbar" });
 const toasts = h("div", { class: "toasts", "aria-live": "polite" });
 let conversations = [];
+const deleting = new Map();   // conversation id -> timer; hidden, and deleted for good when the Undo toast is gone
 
 document.body.append(topbar, h("div", { class: "middle" }, sidebar, workspace), statusbar, toasts);
 layout.mountLayout(workspace);
@@ -32,8 +34,130 @@ function toast({ text, action }) {
   const t = h("div", { class: "toast" }, h("span", {}, text), action ? h("button", { onclick: () => { action.run(); dismiss(); } }, action.label) : null);
   toasts.append(t);
   setTimeout(dismiss, action ? 8000 : 5000);
+  return t;
 }
 on("toast", toast);
+
+// notifications: the bell in the top bar and its list
+
+const bellCount = h("span", { class: "bell-count" });
+const bell = h("button", { class: "icon-btn bell-btn", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => toggleNotifications() }, icon("bell", 16), bellCount);
+let notifPop = null;
+
+const markNotifications = (op) => api.post("/api/notifications", { op }).catch((e) => toast({ text: e.message }));
+
+function drawNotifications() {
+  const unread = state.notifications.filter((n) => !n.read).length;
+  const waiting = state.approvals.filter((c) => c.status === "waiting");
+  // A waiting approval stays counted until it is answered, read or not.
+  const count = unread + waiting.length;
+  bellCount.textContent = count > 9 ? "9+" : String(count);
+  bellCount.hidden = !count;
+  bellCount.classList.toggle("wait", !!waiting.length);
+  const label = ["Notifications", waiting.length ? `${waiting.length} waiting for approval` : "", unread ? `${unread} unread` : ""].filter(Boolean).join(", ");
+  bell.title = label;
+  bell.setAttribute("aria-label", label);
+  if (!notifPop) return;
+  const items = state.notifications;
+  fill(notifPop.list, ...waiting.map(approvalItem), ...(items.length
+    ? items.map((n) => h("div", { class: `notif-item${notifPop.fresh.has(n.id) ? " unread" : ""}` },
+      h("div", { class: "notif-title" }, h("span", {}, n.title), h("span", { class: "notif-time" }, timeAgo(n.at))),
+      n.text ? h("div", { class: "notif-text" }, n.text) : null))
+    : waiting.length ? [] : [h("div", { class: "layout-empty" }, "No notifications.")]));
+  notifPop.clear.hidden = !items.length;
+  const permission = window.Notification?.permission;
+  notifPop.allow.hidden = permission !== "default";
+  notifPop.why.hidden = permission === "default" || permission === "granted";
+  notifPop.why.textContent = permission === "denied"
+    ? "Desktop notifications are blocked. Allow them for this site in your browser's settings."
+    : "This browser cannot show desktop notifications.";
+}
+
+// The browser only asks from a click. Reconnecting tells the server what this page can now do.
+async function allowDesktop() {
+  await Notification.requestPermission();
+  if (Notification.permission === "granted") connect();
+  drawNotifications();
+}
+
+// Asked once in a toast, so it is found without opening the bell.
+function offerDesktop() {
+  if (window.Notification?.permission !== "default" || loadLocal("offeredDesktop", false)) return;
+  saveLocal("offeredDesktop", true);
+  toast({ text: "Get desktop notifications from this browser?", action: { label: "Turn on", run: allowDesktop } });
+}
+
+// The tag is the same in every open page, so several of them still show one notification.
+function showDesktop(m) {
+  if (window.Notification?.permission !== "granted") return;
+  const n = new Notification(m.title, { body: m.text, tag: m.id });
+  n.onclick = () => {
+    window.focus();
+    n.close();
+    if (m.conversation) openApprovalPlace({ conversation: m.conversation });
+    else if (state.panels[m.app]) openPanel(m.app);
+  };
+}
+
+// Answered here with the same detail as in the chat. "Always allow" and the shortcuts stay with the chat card.
+function approvalItem(card) {
+  const answer = async (e, approved) => {
+    const buttons = e.currentTarget.parentElement.querySelectorAll("button");
+    buttons.forEach((b) => { b.disabled = true; });
+    try { await api.post(`/api/approvals/${card.id}`, { approved }); }
+    catch (err) { toast({ text: err.message }); buttons.forEach((b) => { b.disabled = false; }); }
+  };
+  return h("div", { class: "card waiting notif-card", "data-approval": card.id },
+    ...cardContent(card),
+    h("div", { class: "card-actions" },
+      h("button", { type: "button", class: "primary", onclick: (e) => answer(e, true) }, "Approve"),
+      h("button", { type: "button", onclick: (e) => answer(e, false) }, "Deny"),
+      card.conversation ? h("button", { type: "button", class: "ghost", onclick: () => { closeNotifications(); openApprovalPlace(card); } }, "Open") : null));
+}
+
+function closeNotifications() {
+  if (!notifPop) return;
+  notifPop.cleanup();
+  notifPop.el.remove();
+  notifPop = null;
+  bell.setAttribute("aria-expanded", "false");
+}
+
+function toggleNotifications() {
+  if (notifPop) { closeNotifications(); return; }
+  closeMenus(true);
+  closeLayoutPop(true);
+  const list = h("div", { class: "notif-list" });
+  const clearBtn = h("button", { type: "button", onclick: () => markNotifications("clear") }, "Clear");
+  const allowBtn = h("button", { type: "button", class: "ghost notif-allow", onclick: allowDesktop }, "Turn on desktop notifications");
+  const why = h("div", { class: "notif-why" });
+  const el = h("div", { class: "ui-menu layout-pop notif-pop down", role: "dialog", "aria-label": "Notifications" },
+    h("div", { class: "layout-pop-head" }, "Notifications", clearBtn), list, allowBtn, why);
+  document.body.append(el);
+  const box = bell.getBoundingClientRect();
+  el.style.top = `${box.bottom + 6}px`;
+  el.style.right = `${Math.max(8, window.innerWidth - box.right)}px`;
+  const onDown = (e) => { if (!el.contains(e.target) && !bell.contains(e.target)) closeNotifications(); };
+  const onKey = (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeNotifications();
+    bell.focus();
+  };
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("resize", closeNotifications);
+  // "fresh" keeps what was unread highlighted while the list is open.
+  notifPop = { el, list, clear: clearBtn, allow: allowBtn, why, fresh: new Set(state.notifications.filter((n) => !n.read).map((n) => n.id)), cleanup: () => {
+    document.removeEventListener("pointerdown", onDown, true);
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("resize", closeNotifications);
+  } };
+  bell.setAttribute("aria-expanded", "true");
+  drawNotifications();
+  if (notifPop.fresh.size) markNotifications("read");
+}
 
 // top bar
 
@@ -46,7 +170,7 @@ function drawTopbar() {
     h("button", { class: "proj-switch", title: "Switch project", onclick: () => commands.run("project.switch") }, proj ? proj.name : "No project"),
     h("span", { class: "grow" }),
     ...pins.map((c) => h("button", { class: "pin", onclick: () => commands.run(c.id) }, c.title)),
-    h("button", { class: "bar-btn", onclick: () => bar.open() }, icon("search", 14), "Commands", h("kbd", {}, keys.describe("bar.open"))),
+    h("button", { class: "bar-btn", "aria-label": "Commands", onclick: () => bar.open() }, icon("search", 14), h("span", { class: "bar-label" }, "Commands"), h("kbd", {}, keys.describe("bar.open"))),
     h("button", {
       class: "icon-btn",
       title: "Refresh data",
@@ -56,7 +180,9 @@ function drawTopbar() {
         btn.disabled = true;
         try { await refresh(); } catch (err) { toast({ text: err.message }); } finally { btn.disabled = false; }
       },
-    }, icon("refresh", 16)));
+    }, icon("refresh", 16)),
+    bell);
+  drawNotifications();
 }
 
 // sidebar: conversations of the current project
@@ -67,8 +193,10 @@ async function loadConversations() {
 }
 
 function drawSidebar() {
-  const mine = conversations.filter((c) => (c.project || null) === (state.project || null));
+  const mine = conversations.filter((c) => !deleting.has(c.id) && (c.project || null) === (state.project || null));
   fill(sidebar,
+    h("button", { type: "button", class: "side-automations", onclick: () => openPanel("automations").catch((e) => toast({ text: e.message })) },
+      icon("layers", 14), "Automations"),
     h("button", { class: "new-chat", onclick: () => commands.run("chat.new") }, icon("plus", 14), "New conversation"),
     h("div", { class: "side-label" }, "Conversations"),
     h("ul", { class: "conv-list" }, ...mine.map((c) => {
@@ -82,18 +210,48 @@ function drawSidebar() {
     mine.length ? null : h("p", { class: "side-empty" }, "No conversations yet."));
 }
 
-async function deleteConversation(id) {
-  await api.del(`/api/conversations/${id}`);
-  if (state.conversation === id) { state.conversation = null; emit("conversation-changed", null); }
+function deleteConversation(id) {
+  const wasOpen = state.conversation === id;
+  const title = conversations.find((c) => c.id === id)?.title || "New conversation";
+  deleting.set(id, setTimeout(async () => {
+    try { await api.del(`/api/conversations/${id}`); } catch (e) { toast({ text: e.message }); }
+    deleting.delete(id);
+    await loadConversations();
+  }, 8300));
+  if (wasOpen) { state.conversation = null; saveLocal("conversation", null); emit("conversation-changed", null); }
+  drawSidebar();
+  toast({ text: `Deleted “${title}”.`, action: { label: "Undo", run: () => {
+    clearTimeout(deleting.get(id));
+    deleting.delete(id);
+    if (wasOpen && !state.conversation) openConversation(id);
+    else drawSidebar();
+  } } });
 }
 
+// Closing the page ends the chance to undo, so finish what was asked.
+window.addEventListener("pagehide", () => {
+  for (const [id, timer] of deleting) { clearTimeout(timer); fetch(`/api/conversations/${id}`, { method: "DELETE", keepalive: true }); }
+  deleting.clear();
+});
+
 function openConversation(id) {
+  document.body.classList.remove("show-sidebar");
   const c = conversations.find((x) => x.id === id);
   if (c && (c.project || null) !== (state.project || null)) setProject(c.project || null, { keepConversation: true });
   state.conversation = id;
   saveLocal("conversation", id);
   emit("conversation-changed", id);
   drawSidebar();
+  showChat();
+}
+
+/** Bring the chat into view, opening it if it was closed, and focus its message box. */
+async function showChat() {
+  try {
+    await openPanel("chat");
+    for (let i = 0; i < 40 && !document.querySelector(".chat-input"); i++) await new Promise((r) => setTimeout(r, 50));
+    emit("chat-focus");
+  } catch (e) { toast({ text: e.message }); }
 }
 
 let leaderHint = "";
@@ -104,6 +262,33 @@ async function openSavedLayout(name) {
 }
 
 let activeLayoutPop = null;
+
+const editDone = h("button", { type: "button", class: "primary edit-done", onclick: () => setEditing(false) }, "Done editing layout");
+function setEditing(on) {
+  document.body.classList.toggle("edit-layout", on);
+  saveLocal("editLayout", on);
+  if (on) document.body.append(editDone);
+  else editDone.remove();
+}
+
+// Starting points for a screen. Once opened they are ordinary layouts: rearrange them and save under any name.
+const row = (...parts) => ({ type: "split", dir: "row", sizes: parts.map((p) => p[0]), children: parts.map((p) => p[1]) });
+const column = (...apps) => ({ type: "split", dir: "column", sizes: apps.map(() => 1 / apps.length), children: apps });
+const PRESETS = {
+  Today: { hint: "What needs you, and chat", build: (p) => row([0.62, p("today")], [0.38, p("chat")]) },
+  Focus: { hint: "Chat only", build: (p) => row([1, p("chat")]) },
+  Writing: { hint: "Notes beside chat", build: (p) => row([0.62, p("notes")], [0.38, p("chat")]) },
+  Triage: { hint: "Mail, calendar, to-dos", build: (p) => row([0.4, p("gmail")], [0.3, column(p("gcal"), p("reminders"))], [0.3, p("chat")]) },
+  Dashboard: { hint: "Your day at a glance", build: (p) => row([0.4, p("chat")], [0.3, column(p("gcal"), p("reminders"))], [0.3, column(p("notes"), p("automations"))]) },
+};
+
+async function openPreset(name) {
+  const open = layout.leaves(state.layout);
+  // Panels already on screen keep their id, so what they show carries over.
+  const panel = (app) => open.find((l) => l.app === app) || { type: "panel", app };
+  const r = await api.put("/api/layout", { layout: { root: PRESETS[name].build(panel), floating: [] }, label: `Opened the ${name} preset` });
+  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+}
 
 function closeLayoutPop(immediate = false) {
   if (!activeLayoutPop) return;
@@ -195,7 +380,19 @@ function toggleLayoutPop(btn) {
   const pop = h("div", { class: "ui-menu up layout-pop", role: "dialog", "aria-label": "Layouts" },
     h("div", { class: "layout-pop-head" }, h("span", {}, "Layouts"), countBadge),
     form,
-    listEl);
+    listEl,
+    h("button", { type: "button", class: "layout-edit-toggle", onclick: () => { closeLayoutPop(); commands.run("layout.edit"); } },
+      icon("edit", 13), document.body.classList.contains("edit-layout") ? "Done editing layout" : "Edit layout"),
+    h("div", { class: "layout-pop-head" }, h("span", {}, "Start from")),
+    h("div", { class: "layout-presets" }, ...Object.entries(PRESETS).map(([name, p]) => h("button", {
+      type: "button",
+      class: "layout-preset",
+      "data-preset": name,
+      onclick: async () => {
+        closeLayoutPop();
+        try { await openPreset(name); } catch (err) { toast({ text: err.message }); }
+      },
+    }, h("strong", {}, name), h("span", {}, p.hint)))));
 
   renderList();
   document.body.append(pop);
@@ -316,21 +513,22 @@ function focusedPanel(args) {
 function registerCore() {
   const R = (id, title, run, extra = {}) => commands.register({ id, title, run, ...extra });
   R("bar.open", "Open the command bar", () => bar.open());
-  R("chat.new", "New conversation", () => { state.conversation = null; saveLocal("conversation", null); emit("conversation-changed", null); drawSidebar(); emit("chat-focus"); });
-  R("chat.focus", "Focus the chat", () => emit("chat-focus"));
+  R("chat.new", "New conversation", () => { document.body.classList.remove("show-sidebar"); state.conversation = null; saveLocal("conversation", null); emit("conversation-changed", null); drawSidebar(); showChat(); });
+  R("chat.focus", "Focus the chat", showChat);
   R("chat.stop", "Stop the running request", () => emit("chat-stop"), { when: () => !!state.running[state.conversation] && !document.querySelector(".bar-overlay") });
   commands.register({ id: "chat.open", title: "Open a conversation", hidden: true, run: (args) => args?.id && openConversation(args.id) });
   R("chat.switch", "Switch conversation", async () => {
-    const v = await bar.pick("Conversation", conversations.map((c) => ({ label: c.title || "New conversation", hint: timeAgo(c.updated), value: c.id })));
+    const v = await bar.pick("Conversation", conversations.filter((c) => !deleting.has(c.id)).map((c) => ({ label: c.title || "New conversation", hint: timeAgo(c.updated), value: c.id })));
     if (v) openConversation(v);
   });
-  R("approval.approve", "Approve the waiting card", () => answerCard(true), { when: () => !!waitingCard() });
-  R("approval.deny", "Deny the waiting card", () => answerCard(false), { when: () => !!waitingCard() });
+  R("approval.approve", "Approve the waiting card", () => answerCard(true), { when: canAnswerByKey });
+  R("approval.deny", "Deny the waiting card", () => answerCard(false), { when: canAnswerByKey });
   R("edit.undo", "Undo the last change", async () => {
     const r = await api.post("/api/undo", {});
     toast({ text: `Undid: ${r.undone}` });
   }, { when: (e) => !e || !e.target.closest?.("input, textarea, [contenteditable]") });
   R("sidebar.toggle", "Show or hide the sidebar", () => {
+    if (layout.isCompact()) { document.body.classList.toggle("show-sidebar"); return; }
     const hidden = new Set(state.prefs.hidden || []);
     hidden.has("sidebar") ? hidden.delete("sidebar") : hidden.add("sidebar");
     return api.put("/api/prefs", { hidden: [...hidden] });
@@ -365,6 +563,7 @@ function registerCore() {
     const where = await bar.pick("Move to", ["left", "right", "top", "bottom", "floating"].map((w) => ({ label: w, value: w })));
     if (where) await api.post("/api/layout/op", { op: "move", args: { panel: state.focus, where } });
   });
+  R("layout.edit", "Edit layout: show panel handles and buttons", () => setEditing(!document.body.classList.contains("edit-layout")));
   R("layout.save", "Save the layout", async () => {
     const existing = (state.layouts || []).map((l) => ({ label: l.name, hint: "overwrite", value: { text: l.name } }));
     const name = await bar.pick("Name for this layout", existing, { allowText: true, textLabel: "Save layout" });
@@ -378,6 +577,7 @@ function registerCore() {
     const v = await bar.pick("Layout to delete", state.layouts.map((l) => ({ label: l.name, value: l.name })));
     if (v) await api.del("/api/layouts", { name: v });
   });
+  for (const name of Object.keys(PRESETS)) R(`layout.preset_${name.toLowerCase()}`, `Layout preset: ${name}`, () => openPreset(name));
   R("layout.reset", "Reset the layout", () => api.put("/api/layout", { layout: { root: { type: "split", dir: "row", children: [{ type: "panel", app: "chat" }] }, floating: [] }, label: "Reset the layout" }));
   R("project.switch", "Switch project", async () => {
     const items = [{ label: "No project", value: "__none__" }, ...state.projects.map((p) => ({ label: p.name, value: p.id }))];
@@ -388,6 +588,7 @@ function registerCore() {
 
 async function openPanel(app) {
   const existing = layout.leaves(state.layout).find((l) => l.app === app);
+  if (existing && layout.isCompact()) { emit("panel-focus", existing.id); return; }
   if (existing) {
     if (state.layout.maximized && state.layout.maximized !== existing.id) {
       const maxGroup = layout.findTabGroup(state.layout.root, state.layout.maximized);
@@ -404,7 +605,7 @@ async function openPanel(app) {
     emit("panel-focus", existing.id);
     return;
   }
-  const r = await api.post("/api/layout/op", { op: "open", args: { app, where: "right" } });
+  const r = await api.post("/api/layout/op", { op: "open", args: { app, ...layout.placeForNew(app) } });
   if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
 }
 
@@ -418,13 +619,45 @@ async function splitPanel(where, args) {
   if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
 }
 
-function waitingCard() {
-  return state.approvals.find((c) => c.status === "waiting" && c.conversation === state.conversation) || state.approvals.find((c) => c.status === "waiting");
+// An automation's or agent's card is answered in its own panel; every other card in its conversation.
+async function openApprovalPlace(card) {
+  const [kind, id] = String(card.conversation || "").split(":");
+  if (kind !== "automation" && kind !== "agent") return openConversation(card.conversation);
+  const app = "automations";
+  const there = layout.leaves(state.layout).find((l) => l.app === app);
+  const r = await api.post("/api/layout/op", there
+    ? { op: "focus", args: { panel: there.id, params: { [kind]: id } } }
+    : { op: "open", args: { app, where: "right", params: { [kind]: id } } });
+  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  if (there) emit("panel-focus", there.id);
+}
+
+on("open-approval", openApprovalPlace);
+
+// A card can only be answered while the owner can see it: in the open conversation, on screen, nothing over it.
+function visibleCard() {
+  if (document.querySelector(".bar-overlay:not(.closing)")) return null;
+  return state.approvals.find((c) => {
+    if (c.status !== "waiting" || c.conversation !== state.conversation) return false;
+    return [...document.querySelectorAll(`.chat-list [data-card="${c.id}"]`)].some((el) => {
+      const r = el.getBoundingClientRect();
+      const list = el.closest(".chat-list").getBoundingClientRect();
+      return r.height > 0 && r.bottom > list.top && r.top < list.bottom && r.right > 0 && r.left < window.innerWidth;
+    });
+  }) || null;
+}
+
+// Keys must not steal from typing (⌘⌫ deletes a line). An empty message box is the one field that allows them.
+function canAnswerByKey(e) {
+  const field = e?.target.closest?.("input, textarea, [contenteditable]");
+  if (field && !(field.matches(".chat-input") && !field.value)) return false;
+  return !e?.repeat && !!visibleCard();
 }
 
 async function answerCard(approved) {
-  const c = waitingCard();
-  if (c) await api.post(`/api/approvals/${c.id}`, { approved });
+  const c = visibleCard();
+  if (!c) { toast({ text: "Open the conversation and bring its waiting card into view first." }); return; }
+  await api.post(`/api/approvals/${c.id}`, { approved });
 }
 
 // server events
@@ -434,16 +667,29 @@ function wireEvents() {
   on("disconnected", () => { state.connected = false; drawStatus(); });
   on("server:layout", (m) => { state.layout = m.layout; layout.render(m.layout); });
   on("server:focus", (m) => { if (m?.panel) emit("panel-focus", m.panel); });
+  let layoutToast = null;
+  on("server:layout_undo", (m) => {
+    layoutToast?.remove();
+    layoutToast = toast({ text: `${m.label}.`, action: { label: "Undo", run: () => api.post("/api/undo", { id: m.id }).catch((e) => toast({ text: e.message })) } });
+  });
   on("server:layouts", async () => { await syncLayoutsList(); });
   on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); drawTopbar(); emit("prefs-changed"); });
   on("server:conversations", loadConversations);
   on("server:projects", async () => { state.projects = await api.get("/api/projects"); drawTopbar(); });
-  on("server:settings", async () => { const s = await api.get("/api/state"); state.models = s.models; emit("models-changed"); });
+  on("server:settings", async () => { const s = await api.get("/api/state"); state.models = s.models; state.skills = s.skills; emit("models-changed"); });
   on("server:run_started", (m) => { state.running[m.conversation] = { run: m.run }; emit("running-changed"); drawSidebar(); drawStatus(); });
   on("server:run_done", (m) => { delete state.running[m.conversation]; emit("running-changed"); loadConversations(); drawStatus(); });
-  on("server:approval", (m) => { state.approvals.push(m.card); drawSidebar(); if (m.card.conversation !== state.conversation) toast({ text: `Waiting for approval: ${m.card.text}`, action: { label: "Open", run: () => openConversation(m.card.conversation) } }); });
-  on("server:approval_done", (m) => { state.approvals = state.approvals.filter((c) => c.id !== m.id); drawSidebar(); });
-  on("server:notification", (m) => toast({ text: m.text ? `${m.title}: ${m.text}` : m.title }));
+  on("server:approval", (m) => { state.approvals.push(m.card); drawSidebar(); drawNotifications(); if (m.card.conversation !== state.conversation) toast({ text: `Waiting for approval: ${m.card.text}`, action: { label: "Open", run: () => openApprovalPlace(m.card) } }); });
+  on("server:approval_done", (m) => { state.approvals = state.approvals.filter((c) => c.id !== m.id); drawSidebar(); drawNotifications(); });
+  on("server:notification", (m) => {
+    toast({ text: m.text ? `${m.title}: ${m.text}` : m.title });
+    state.notifications = [m, ...state.notifications].slice(0, 50);
+    // With the list open it is seen at once.
+    if (notifPop) { notifPop.fresh.add(m.id); markNotifications("read"); }
+    drawNotifications();
+  });
+  on("server:desktop", showDesktop);
+  on("server:notifications", (m) => { state.notifications = m.items; drawNotifications(); });
   on("server:undone", (m) => toast({ text: `Undid: ${m.label}` }));
   on("panel-focus", (id) => { state.focus = id; for (const [pid, inst] of panels.all()) inst.el.classList.toggle("focused", pid === id); });
   on("ask", async (text) => {
@@ -462,13 +708,16 @@ function wireEvents() {
     }
   });
   on("open-conversation", openConversation);
+  on("open-app", (app) => openPanel(app).catch((e) => toast({ text: e.message })));
+  on("show-chat", showChat);
+  on("ask-in-chat", (text) => showChat().then(() => emit("ask", text)));
   on("conversation-changed", () => { drawSidebar(); loadConversations(); });
 }
 
 async function refresh() {
   const s = await api.get("/api/state");
   Object.assign(state, { apps: s.apps, panels: s.panels, layout: s.layout, layouts: s.layouts, prefs: s.prefs, projects: s.projects,
-    models: s.models, approvals: s.approvals, running: s.running });
+    models: s.models, skills: s.skills, approvals: s.approvals, running: s.running, notifications: s.notifications });
   if (state.project && !state.projects.some((p) => p.id === state.project)) state.project = null;
   applyPrefs(state.prefs);
   drawTopbar();
@@ -482,12 +731,16 @@ async function boot() {
   state.project = loadLocal("project", null);
   state.conversation = loadLocal("conversation", null);
   registerCore();
+  setEditing(!!loadLocal("editLayout", false));
   keys.install();
   wireEvents();
   watchSystem(() => state.prefs);
   await refresh().catch((e) => toast({ text: e.message }));
   api.post("/api/ui/commands", { ids: commands.ids() }).catch(() => {});
   connect();
+  offerDesktop();
+  // Allowed or blocked later in the browser's own settings.
+  navigator.permissions?.query({ name: "notifications" }).then((p) => { p.onchange = () => { connect(); drawNotifications(); }; }).catch(() => {});
   window.atomic = { state, commands, emit };   // for the smoke check and debugging
 }
 

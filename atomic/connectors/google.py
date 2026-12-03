@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import html
 import json
 import secrets
 import time
@@ -51,10 +52,18 @@ SCOPES = {
 # A broader scope covers a narrower one.
 COVERS = {"https://www.googleapis.com/auth/gmail.modify": {"https://www.googleapis.com/auth/gmail.readonly"},
           "https://www.googleapis.com/auth/calendar.events": {"https://www.googleapis.com/auth/calendar.events.readonly"}}
-HELP = ("Atomic uses your own Google Cloud OAuth client. In console.cloud.google.com: create a project; enable the Gmail API and "
-        "the Google Calendar API; set up the OAuth consent screen (External, add yourself as a test user); then under Clients "
-        "create a client of type <b>Desktop app</b> and paste its ID and secret here. While the app is in <i>Testing</i>, Google's "
-        "sign-ins expire after 7 days and you will be asked to sign in again; publishing it (for your own use) avoids that.")
+def client_from_json(text: str) -> tuple[str, str]:
+    """The ID and secret from the file Google offers when a client is created."""
+    try:
+        data = json.loads(text)
+        if "web" in data:
+            raise ToolError("That is a Web application client. Create one of type Desktop app and import its file.")
+        cid, secret = data["installed"]["client_id"], data["installed"]["client_secret"]
+    except (ValueError, KeyError, TypeError):
+        raise ToolError("That is not a Google client file. Download the JSON when you create a Desktop app client.")
+    if not (isinstance(cid, str) and isinstance(secret, str) and cid and secret):
+        raise ToolError("That client file has no ID or secret. Create the client again and download its JSON.")
+    return cid, secret
 
 
 class Google:
@@ -141,6 +150,9 @@ class Google:
                 msg = r.json()["error"]["message"]
             except Exception:
                 msg = r.text[:200]
+            if r.status_code == 403 and ("has not been used" in str(msg) or "is disabled" in str(msg)):
+                api = "Gmail" if url.startswith(GMAIL) else "Google Calendar"
+                raise ToolError(f"The {api} API is not enabled for your Google Cloud project. Settings, Accounts has the link to enable it.")
             raise ToolError(f"Google returned {r.status_code}: {msg}")
         if r.status_code == 204 or not r.content:
             return {"ok": True, "account": a["email"]}
@@ -287,6 +299,8 @@ def setup(srv) -> None:
             fields["Guests"] = ", ".join(a.get("email", "") for a in b["attendees"])
         if b.get("recurrence"):
             fields["Repeats"] = ", ".join(b["recurrence"])
+        if "conferenceData" in b:
+            fields["Google Meet"] = "add a link" if b["conferenceData"] else "remove the link"
         if (args.get("params") or {}).get("sendUpdates") not in (None, "none"):
             fields["Emails guests"] = "yes"
         return {"fields": fields or {"Change": args.get("path", "")}, "body": b.get("description", "")}
@@ -312,6 +326,8 @@ def setup(srv) -> None:
 
     async def client(req: Request):
         d = await req.json()
+        if d.get("json"):
+            d["client_id"], d["client_secret"] = client_from_json(d["json"])
         if d.get("client_id"):
             srv.settings.set(d["client_id"].strip(), "google", "client_id")
         if d.get("client_secret"):
@@ -331,7 +347,7 @@ def setup(srv) -> None:
     ]
     srv.account_sections.append(lambda: {"google": {"client_id": srv.settings.get("google", "client_id") or "",
                                                     "has_secret": bool(srv.core.secrets.get("google:client_secret")),
-                                                    "accounts": g.accounts(), "help": HELP}})
+                                                    "accounts": g.accounts()}})
 
 
 def _callback(g: Google):
@@ -342,7 +358,8 @@ def _callback(g: Google):
             return None
         if err:
             g.pending.pop(state, None)
-            return HTMLResponse(f"<p>Google sign-in was cancelled ({err}). You can close this tab.</p>", 400)
+            hint = " If Google said access is blocked, publish your app or add this address as a test user." if err == "access_denied" else ""
+            return HTMLResponse(f"<p>Google sign-in was cancelled ({html.escape(err)}).{hint} You can close this tab.</p>", 400)
         try:
             email = await g.finish(state, code)
         except ToolError as e:

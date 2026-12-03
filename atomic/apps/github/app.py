@@ -32,7 +32,8 @@ def _repo_summary(i: dict) -> dict:
 
 def _issue(i: dict) -> dict:
     return {"number": i["number"], "title": i["title"], "state": i["state"], "author": (i.get("user") or {}).get("login"),
-            "labels": [lb["name"] for lb in i.get("labels") or []], "comments": i.get("comments", 0), "updated": (i.get("updated_at") or "")[:10]}
+            "labels": [lb["name"] for lb in i.get("labels") or []],
+            "assignees": [u["login"] for u in i.get("assignees") or []], "comments": i.get("comments", 0), "updated": (i.get("updated_at") or "")[:10]}
 
 
 async def list_issues(h, repo: str = "", state: str = "open") -> dict:
@@ -87,6 +88,8 @@ async def read_pr(h, number: int, repo: str = "") -> dict:
     p = await h.call("github.read", path=f"repos/{r}/pulls/{int(number)}")
     files = await h.call("github.read", path=f"repos/{r}/pulls/{int(number)}/files", params={"per_page": 50})
     return {"number": p["number"], "title": p["title"], "state": p["state"], "author": (p.get("user") or {}).get("login"),
+            "assignees": [u["login"] for u in p.get("assignees") or []], "reviewers": [u["login"] for u in p.get("requested_reviewers") or []],
+            "labels": [lb["name"] for lb in p.get("labels") or []], "branch": (p.get("head") or {}).get("ref"),
             "body": (p.get("body") or "")[:5000], "mergeable": p.get("mergeable"), "additions": p.get("additions"), "deletions": p.get("deletions"),
             "files": [{"file": f["filename"], "changes": f"+{f['additions']} -{f['deletions']}"} for f in files][:50]}
 

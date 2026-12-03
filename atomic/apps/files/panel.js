@@ -123,7 +123,7 @@ export function render(el, ctx) {
     mainBox.classList.add("has-detail");
     ctx.setParams({ folder, file: path });
     draw();
-    preview.replaceChildren(h("div", { class: "meta", style: { padding: "12px" } }, "Loading…"));
+    preview.replaceChildren(ctx.skeleton("div", 4));
     try {
       const r = await ctx.call("preview", { path });
       const name = path.split(/[\\/]/).pop();
@@ -205,6 +205,7 @@ export function render(el, ctx) {
   }
 
   ctx.expose({
+    refresh: () => load(),
     current: () => (selected ? `the file ${selected}` : folder ? `the folder ${folder}` : ""),
     context: () => (selected ? { label: selected.split(/[\\/]/).pop(), detail: `path=${selected}` } : folder ? { label: folder, detail: `folder=${folder}` } : null),
     navigate: (p) => { if (p.folder && p.folder !== folder) { folder = p.folder; load(); } if (p.file && p.file !== selected) show(p.file); },

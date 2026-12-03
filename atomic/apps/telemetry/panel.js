@@ -18,13 +18,6 @@ export function render(el, ctx) {
       syncAuto();
     },
   }, "Auto 5s");
-  const refreshBtn = h("button", {
-    type: "button",
-    class: "icon-btn",
-    title: "Refresh telemetry",
-    "aria-label": "Refresh telemetry",
-    onclick: () => load(),
-  }, icon("refresh", 14));
 
   const body = h("div", { class: "telem-body" });
   el.append(
@@ -33,8 +26,7 @@ export function render(el, ctx) {
         h("span", { class: "status-dot on" }),
         statusText,
         h("span", { class: "grow" }),
-        autoBtn,
-        refreshBtn),
+        autoBtn),
       body),
   );
 
@@ -81,7 +73,7 @@ export function render(el, ctx) {
 
   function draw() {
     if (!data) {
-      body.replaceChildren(h("div", { class: "app-empty" }, "Loading telemetry…"));
+      body.replaceChildren(ctx.skeleton("div", 6));
       return;
     }
     const sys = data.system || {};
@@ -262,6 +254,7 @@ export function render(el, ctx) {
   ctx.on("server:timers", load);
   ctx.onClose(() => { if (timer) clearInterval(timer); });
   ctx.expose({
+    refresh: () => load(),
     current: () => (data ? `telemetry (${data.latency?.tool?.count || 0} tool calls, ${data.latency?.mcp?.count || 0} MCP calls, ${data.system?.memory_mb || 0} MB RSS)` : ""),
     context: () => (data ? { label: "Stats", detail: `memory_mb=${data.system?.memory_mb}, tool_calls=${data.latency?.tool?.count}, mcp_calls=${data.latency?.mcp?.count}` } : null),
   });

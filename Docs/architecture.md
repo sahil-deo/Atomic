@@ -13,7 +13,9 @@ atomic/
 ├── server.py            # Starlette ASGI app, SSE event stream, REST routes
 ├── mcp_client.py        # External MCP client (stdio & Streamable HTTP + OAuth2)
 ├── mcp_server.py        # Exposes Atomic tools as an MCP server
-├── jobs.py              # Background jobs & scheduler execution
+├── jobs.py              # Scheduled scripts
+├── automations.py       # When something happens, ask the model, then act (see automations.md)
+├── agents.py            # Dedicated agents that stay on one task (see agents.md)
 ├── core/                # Capability enforcement, DB, layout, approvals, undo
 │   ├── api.py           # Public surface imported by apps
 │   ├── core.py          # App/tool dispatch & permission checks
@@ -32,8 +34,8 @@ atomic/
 │   ├── guards.py        # Safety & untrusted-content guards
 │   ├── providers/       # Ollama, OpenAI-compatible, Anthropic, Gemini
 │   └── ...
-├── connectors/          # Outside service integrations (google, github, generic)
-├── apps/                # Sandboxed apps (notes, gmail, gcal, files, reminders, scheduler, terminal, github)
+├── connectors/          # Outside service integrations (google, github, slack, generic)
+├── apps/                # Sandboxed apps (notes, gmail, gcal, files, reminders, scheduler, automations, agents, terminal, github, slack)
 └── web/                 # Vanilla JS + CSS frontend (index.html, css/app.css, js/*.js)
 ```
 

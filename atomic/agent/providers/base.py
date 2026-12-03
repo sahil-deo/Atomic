@@ -48,3 +48,7 @@ class Provider:
 
     async def health(self) -> dict:
         return {"ok": True}
+
+    async def list_models(self) -> list[str]:
+        """The model ids this server offers, for picking one in settings."""
+        raise NotImplementedError

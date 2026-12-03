@@ -1,10 +1,14 @@
 [
-  {"text": "remind me to call Sam at 4", "tool": "reminders_add_reminder", "args": {"text": "call sam", "when": "4"}},
-  {"text": "Remind me in 20 minutes to take the bread out", "tool": "reminders_add_reminder", "args": {"text": "bread", "when": "20 min"}},
-  {"text": "set a reminder every Monday at 9 to send the weekly report", "tool": "reminders_add_reminder", "args": {"text": "report", "when": "monday"}},
-  {"text": "what reminders do I have?", "tool": "reminders_list_reminders"},
-  {"text": "list my reminders", "tool": "reminders_list_reminders"},
-  {"text": "snooze the dentist reminder for 15 minutes", "tool": "reminders_snooze_reminder", "args": {"reminder": "dentist", "minutes": 15}},
-  {"text": "delete the reminder about the gym", "tool": "reminders_delete_reminder", "args": {"reminder": "gym"}},
+  {"text": "add buy milk to my todo list", "tool": "reminders_add_todo", "args": {"text": "milk"}},
+  {"text": "remind me to call Sam at 4", "tool": "reminders_add_todo", "args": {"text": "call sam", "when": "4"}},
+  {"text": "Remind me in 20 minutes to take the bread out", "tool": "reminders_add_todo", "args": {"text": "bread", "when": "20 min"}},
+  {"text": "set a reminder every Monday at 9 to send the weekly report", "tool": "reminders_add_todo", "args": {"text": "report", "when": "monday"}},
+  {"text": "what's on my to-do list?", "tool": "reminders_list_todos"},
+  {"text": "what reminders do I have?", "tool": "reminders_list_todos"},
+  {"text": "mark the dentist todo as done", "tool": "reminders_complete_todo", "args": {"todo": "dentist"}},
+  {"text": "mark the dentist todo as open again", "tool": "reminders_reopen_todo", "args": {"todo": "dentist"}},
+  {"text": "move the reminder for the gym to-do to tomorrow at 7am", "tool": "reminders_change_reminder", "args": {"todo": "gym", "when": "tomorrow"}},
+  {"text": "snooze the dentist reminder for 15 minutes", "tool": "reminders_snooze_reminder", "args": {"todo": "dentist", "minutes": 15}},
+  {"text": "delete the todo about the gym", "tool": "reminders_delete_todo", "args": {"todo": "gym"}},
   {"text": "hi there, how's it going?", "tool": null}
 ]

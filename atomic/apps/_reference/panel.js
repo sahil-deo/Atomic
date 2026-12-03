@@ -39,6 +39,7 @@ export function render(el, ctx) {
   ctx.on("server:app_data", (m) => { if (m.app === ctx.app) load(); });   // any change, by the agent or by Undo
   ctx.on("server:undone", load);
   ctx.expose({
+    refresh: () => load(),
     current: () => { const i = items.find((x) => x.id === selected); return i ? `the item "${i.text}"` : ""; },   // what "this" means
     navigate: (params) => select(params.item || null),                                                            // open an item
   });

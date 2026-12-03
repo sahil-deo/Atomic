@@ -1,11 +1,22 @@
 // The chat panel: the open conversation, live run progress, approval cards and the composer.
 
 import { api } from "./api.js";
+import { cardContent } from "./cards.js";
 import * as commands from "./commands.js";
+import * as keys from "./keys.js";
 import { h, clear, icon, uiSelect } from "./dom.js";
 import { md } from "./markdown.js";
+import { modelForm } from "./model-form.js";
 import * as panels from "./panels.js";
 import { state, emit } from "./store.js";
+
+// Offered in an empty conversation. Each only reads or rearranges, so one click is safe to send.
+const STARTERS = [
+  ["gcal", "calendar", "What's on my calendar today?"],
+  ["reminders", "check", "List my open to-dos"],
+  ["gmail", "mail", "Show my unread mail"],
+  [null, "apps", "Open notes beside the chat"],
+];
 
 export function render(el, ctx) {
   let conv = null;        // the loaded conversation
@@ -24,10 +35,7 @@ export function render(el, ctx) {
   const sendBtn = h("button", { class: "send-btn", title: "Send (Enter)", onclick: () => send() }, icon("send", 16));
   const stopBtn = h("button", { class: "stop-btn", title: "Stop (Esc)", onclick: () => stop() }, icon("stop", 14), "Stop");
   const header = h("div", { class: "chat-header" }, title, h("span", { class: "grow" }), where, modelSel,
-    h("button", { class: "ghost chat-new-btn", title: "New conversation", onclick: () => commands.run("chat.new") }, "New"),
-    h("button", { class: "icon-btn split-tab-btn", title: "Open panel as a tab", onclick: () => commands.run("panel.split_tab", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
-    h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)", onclick: () => commands.run("panel.split_right", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
-    h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: ctx.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)));
+    h("button", { class: "icon-btn chat-new-btn", title: "New conversation", "aria-label": "New conversation", onclick: () => commands.run("chat.new") }, icon("edit", 14)));
   const promptBar = h("div", { class: "prompt-bar" });
   const refBar = h("div", { class: "ref-bar" });
   const composer = h("div", { class: "composer" }, input, stopBtn, sendBtn);
@@ -65,6 +73,14 @@ export function render(el, ctx) {
 
   function pickAtItem(item) {
     if (!item || !atRange) return;
+    if (item.skill) {
+      input.value = `/${item.skill} ${input.value.slice(atRange.end).replace(/^\s*/, "")}`;
+      input.setSelectionRange(item.skill.length + 2, item.skill.length + 2);
+      resizeInput();
+      closeAtMenu();
+      input.focus();
+      return;
+    }
     const before = input.value.slice(0, atRange.start);
     const after = input.value.slice(atRange.end);
     input.value = (before + after.replace(/^\s*/, "")).replace(/\s{2,}/g, " ");
@@ -79,15 +95,19 @@ export function render(el, ctx) {
   function updateAtMenu() {
     const pos = input.selectionStart ?? input.value.length;
     const before = input.value.slice(0, pos);
-    const m = before.match(/(^|\s)@([^\s@]*)$/);
-    if (!m) { closeAtMenu(); return; }
-    const q = m[2].toLowerCase();
-    const matches = panels.openRefs().filter((r) =>
-      !q || r.name.toLowerCase().includes(q) || r.app.toLowerCase().includes(q) || (r.label || "").toLowerCase().includes(q));
+    const slash = before.match(/^\/([a-z0-9-]*)$/);
+    const m = slash ? null : before.match(/(^|\s)@([^\s@]*)$/);
+    if (!slash && !m) { closeAtMenu(); return; }
+    const q = (slash ? slash[1] : m[2]).toLowerCase();
+    const matches = slash
+      ? (state.skills || []).filter((s) => s.name.startsWith(q))
+        .map((s) => ({ skill: s.name, name: `/${s.name}`, label: s.description, icon: "box" }))
+      : panels.openRefs().filter((r) =>
+        !q || r.name.toLowerCase().includes(q) || r.app.toLowerCase().includes(q) || (r.label || "").toLowerCase().includes(q));
     if (!matches.length) { closeAtMenu(); return; }
     atItems = matches;
     atHi = Math.min(atHi, matches.length - 1);
-    atRange = { start: pos - m[2].length - 1, end: pos };
+    atRange = { start: slash ? 0 : pos - m[2].length - 1, end: pos };
 
     if (!atPop) {
       atPop = h("div", { class: "ui-menu up", role: "listbox" });
@@ -240,8 +260,18 @@ export function render(el, ctx) {
     return !!(conv && state.running[conv.id]);
   }
 
+  const thinking = h("div", { class: "thinking", role: "status", "aria-label": "Working" }, h("i"), h("i"), h("i"));
+
+  function showThinking() {
+    const last = list.lastElementChild;
+    const busy = running() && !(last && last.matches(".msg.assistant, .tool.running, .card.waiting"));
+    if (!busy) thinking.remove();
+    else if (last !== thinking) list.append(thinking);
+  }
+
   function setBusy() {
     composer.classList.toggle("busy", running());
+    showThinking();
   }
 
   function scroll() {
@@ -249,18 +279,31 @@ export function render(el, ctx) {
     if (near) list.scrollTop = list.scrollHeight;
   }
 
+  let health = {};          // model id -> {ok}; a model not checked yet counts as active
+  let checked = 0;
+
+  // Draws with what is known, then asks again which models answer.
   function fillModels() {
+    drawModels();
+    const check = ++checked;
+    api.get("/api/models/health").then((h) => { if (check === checked) { health = h; drawModels(); } }).catch(() => {});
+  }
+
+  function drawModels() {
     const saved = state.models.saved || {};
-    const eff = conv?.effective_model || state.models.default || "";
+    const active = (id) => !!saved[id] && health[id]?.ok !== false;
+    const chosen = conv?.effective_model || state.models.default || "";
+    // While the chosen model is down, show the fallback that will answer instead. It stays chosen for later.
+    const eff = active(chosen) ? chosen : (conv?.fallbacks || []).find(active) || chosen;
     modelSel.setOptions(
-      Object.entries(saved).map(([id, m]) => ({
+      Object.entries(saved).filter(([id]) => active(id) || id === eff).map(([id, m]) => ({
         value: id,
         label: id,
-        hint: m.local ? "local" : "cloud",
+        hint: active(id) ? (m.local ? "local" : "cloud") : "not available",
       })),
       eff,
     );
-    const cloud = conv && !conv.local;
+    const cloud = conv && saved[eff] && !saved[eff].local;
     where.replaceChildren(cloud ? h("span", { class: "cloud-badge", title: "This conversation uses a cloud model or agent backend" }, icon("cloud", 13), "cloud") : "");
     const proj = state.projects.find((p) => p.id === (conv?.project ?? state.project));
     if (proj) where.append(h("button", { class: "proj-chip", title: "Switch project", onclick: () => commands.run("project.switch") }, proj.name));
@@ -278,9 +321,15 @@ export function render(el, ctx) {
   }
 
   function toolChip(name, args, status) {
-    const chip = h("details", { class: `tool ${status}` },
-      h("summary", {}, h("span", { class: "tool-dot" }), h("code", {}, name), h("span", { class: "tool-args" }, short(args))));
-    return chip;
+    return h("details", { class: `tool ${status}` },
+      h("summary", { title: name }, h("span", { class: "tool-dot" }), h("span", { class: "tool-name" }, toolLabel(name)), h("span", { class: "tool-args" }, short(args))));
+  }
+
+  // "reminders_list_todos" reads as "To-dos: list todos". The raw name stays in the tooltip.
+  function toolLabel(name) {
+    const app = state.apps.find((a) => name.startsWith(`${a.id}_`));
+    const rest = (app ? name.slice(app.id.length + 1) : name).replace(/_/g, " ");
+    return app ? `${app.name}: ${rest}` : rest.charAt(0).toUpperCase() + rest.slice(1);
   }
 
   function short(args) {
@@ -308,18 +357,12 @@ export function render(el, ctx) {
     const d = card.detail || {};
     const done = card.status !== "waiting";
     const el = h("div", { class: `card ${card.status}`, "data-card": card.id },
-      h("div", { class: "card-title" }, h("span", { class: `effect effect-${card.effect}` }, card.effect), card.text),
-      d.diff ? h("pre", { class: "diff" }, ...d.diff.split("\n").map((l) => h("span", { class: l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "" }, l + "\n"))) : null,
-      d.command ? h("pre", { class: "cmd" }, d.command) : null,
-      d.warnings?.length ? h("ul", { class: "card-warn" }, ...d.warnings.map((w) => h("li", {}, w))) : null,
-      d.body ? h("pre", { class: "card-body" }, d.body) : null,
-      d.fields ? h("dl", { class: "card-fields" }, ...Object.entries(d.fields).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, String(v))])) : null,
-      card.untrusted?.length ? h("div", { class: "card-untrusted" }, "This request read content from outside: ",
-        card.untrusted.map((u) => u.what).join("; ")) : null,
+      done ? null : h("div", { class: "card-kicker" }, icon("bell", 12), "Needs your approval"),
+      ...cardContent(card),
       done ? h("div", { class: "card-status" }, card.status) : h("div", { class: "card-actions" },
-        h("button", { class: "primary", onclick: () => resolve(card.id, true) }, "Approve ", h("kbd", {}, "⌘↵")),
+        h("button", { class: "primary", onclick: () => resolve(card.id, true) }, "Approve ", h("kbd", {}, keys.describe("approval.approve"))),
         h("button", { onclick: () => resolve(card.id, false) }, "Deny"),
-        card.untrusted?.length ? null : h("button", { class: "ghost", title: "Always allow this tool", onclick: () => resolve(card.id, true, true) }, "Always allow")));
+        card.untrusted?.length || d.once ? null : h("button", { class: "ghost", title: "Always allow this tool", onclick: () => resolve(card.id, true, true) }, "Always allow")));
     return el;
   }
 
@@ -344,8 +387,29 @@ export function render(el, ctx) {
         if (d.notice) list.append(h("div", { class: "notice" }, d.notice));
       }
     }
-    if (!msgs.length) list.append(h("div", { class: "chat-empty" }, h("h2", {}, "What can I do for you?"),
-      h("p", {}, "Ask about your reminders, files, mail or calendar, or ask me to rearrange the screen.")));
+    if (!msgs.length) list.append(emptyEl());
+  }
+
+  const needsModel = () => !!state.models.saved && !Object.keys(state.models.saved).length;
+
+  // What an empty conversation shows: the first-run model setup until there is a model.
+  function emptyEl() {
+    if (!needsModel()) return h("div", { class: "chat-empty" }, h("h2", {}, "What can I do for you?"),
+      h("p", {}, "Ask about your to-dos, files, mail or calendar, or ask me to rearrange the screen."),
+      h("div", { class: "starters" }, ...STARTERS.filter(([app]) => !app || state.panels?.[app]).map(([, glyph, text]) =>
+        h("button", { type: "button", class: "starter", onclick: () => { input.value = text; send(); } }, icon(glyph, 15), h("span", {}, text)))));
+    const holder = h("div");
+    const toast = (text) => emit("toast", { text });
+    api.get("/api/settings").then((settings) => holder.append(modelForm({ settings, onError: toast,
+      onSaved: () => toast("Model added. You can start chatting.") }))).catch((e) => toast(e.message));
+    return h("div", { class: "chat-empty setup" }, h("h2", {}, "Connect a model"),
+      h("p", {}, "Atomic needs a model before it can answer. Use one on this computer, or a cloud service with your own key."), holder);
+  }
+
+  // Swap the setup screen in or out, without wiping a half-filled form.
+  function refreshEmpty() {
+    const empty = list.querySelector(".chat-empty");
+    if (empty && empty.classList.contains("setup") !== needsModel()) empty.replaceWith(emptyEl());
   }
 
   function startLive() {
@@ -395,6 +459,7 @@ export function render(el, ctx) {
         live = null;
         break;
     }
+    showThinking();
     scroll();
   }
 
@@ -474,6 +539,7 @@ export function render(el, ctx) {
     const card = list.querySelector(`[data-card="${m.id}"]`);
     if (card) {
       card.className = `card ${m.status}`;
+      card.querySelector(".card-kicker")?.remove();
       card.querySelector(".card-actions")?.replaceWith(h("div", { class: "card-status" }, m.status));
     }
   });
@@ -481,7 +547,7 @@ export function render(el, ctx) {
     if (conv && m.card.conversation === conv.id && !m.card.run && !list.querySelector(`[data-card="${m.card.id}"]`)) list.append(cardEl(m.card));
   });
   ctx.on("conversation-changed", (id) => load(id));
-  ctx.on("models-changed", fillModels);
+  ctx.on("models-changed", () => { fillModels(); refreshEmpty(); });
   ctx.on("prefs-changed", drawPrompts);
   ctx.on("refs-changed", drawRefs);
   ctx.on("server:prefs", (m) => { if (m?.prefs) state.prefs = m.prefs; drawPrompts(); });
@@ -489,6 +555,7 @@ export function render(el, ctx) {
   ctx.on("chat-stop", () => stop());
 
   ctx.expose({
+    refresh: () => load(state.conversation),
     current: () => "",
     sendText: (text) => { input.value = text; send(); },
   });

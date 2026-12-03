@@ -1,15 +1,16 @@
-"""System notifications with the OS's own mechanism. The in-app toast is the fallback."""
+"""Desktop notifications: shown by an open page that is allowed to, else with the OS's own mechanism."""
 from __future__ import annotations
 
 import asyncio
 import shutil
 import sys
+import uuid
 
 
 def _command(title: str, text: str) -> list[str] | None:
     if sys.platform == "darwin" and shutil.which("osascript"):
         q = lambda s: s.replace("\\", "\\\\").replace('"', '\\"')
-        return ["osascript", "-e", f'display notification "{q(text)}" with title "{q(title)}"']
+        return ["osascript", "-e", f'display notification "{q(text)}" with title "{q(title)}" sound name "Glass"']
     if sys.platform.startswith("linux") and shutil.which("notify-send"):
         return ["notify-send", "--app-name=Atomic", title, text]
     if sys.platform == "win32" and shutil.which("powershell"):
@@ -33,3 +34,11 @@ async def send_notification(title: str, text: str) -> bool:
         return p.returncode == 0
     except Exception:
         return False
+
+
+async def notify_owner(bus, title: str, text: str, *, app: str | None = None, conversation: str | None = None) -> bool:
+    """One desktop notification. A click on the browser's one opens the conversation or the app."""
+    if bus.desktop_subs:
+        bus.publish("desktop", id=uuid.uuid4().hex[:8], title=title, text=text, app=app, conversation=conversation)
+        return True
+    return await send_notification(title, text)

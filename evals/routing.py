@@ -7,7 +7,7 @@ Each case: {"text": "...", "tool": "<full tool name>" or null for "no tool", "ar
 Run after changing tool names, descriptions or routing:
     .venv/bin/python evals/routing.py                 # everything
     .venv/bin/python evals/routing.py reminders ui    # some suites
-    .venv/bin/python evals/routing.py --model qwen3-4b
+    .venv/bin/python evals/routing.py --model qwen3.5:4b
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def matches(want: dict, got: dict) -> list[str]:
 async def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("suites", nargs="*")
-    ap.add_argument("--model", default=None)
+    ap.add_argument("--model", default="qwen3:4b-instruct", help="an installed Ollama model")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
 
@@ -67,7 +67,8 @@ async def main() -> int:
     from atomic.server import Server
 
     srv = Server(Path(home))
-    mid = a.model or srv.settings.get("models", "default")
+    mid = a.model   # a new data folder has no saved models
+    srv.settings.set({"default": mid, "saved": {mid: {"provider": "ollama", "model": mid, "profile": "small"}}}, "models")
     cfg = srv.runs.model_cfg(mid)
     profile = profile_for(cfg)
     provider = srv.runs.provider(mid)

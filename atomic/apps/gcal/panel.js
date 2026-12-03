@@ -245,7 +245,10 @@ export function render(el, ctx) {
       const [a, p] = await Promise.all([api.get("/api/accounts"), api.get("/api/prefs").catch(() => null)]);
       const emails = (a.google?.accounts || []).map((x) => x.email);
       if (!syncAccounts(emails, p?.app_accounts?.gcal)) {
-        viewBox.replaceChildren(h("div", { class: "app-empty" }, "No Google account is signed in. Add one in Settings, Accounts."));
+        viewBox.replaceChildren(h("div", { class: "app-empty app-empty-action" },
+          ctx.icon("calendar", 28),
+          h("div", {}, "No Google account is signed in. Add one in Settings, Accounts."),
+          h("button", { type: "button", class: "primary", onclick: () => ctx.command("settings.open") }, "Open Settings")));
         modalBox.replaceChildren();
         return;
       }
@@ -345,6 +348,8 @@ export function render(el, ctx) {
             return h("div", {
               class: `cal-agenda-row${isAllDay(e) ? " allday" : ""}${sameEv(e, selected) ? " sel" : ""}`,
               onclick: () => openEvent(e),
+              title: acc,
+              style: { "--acct-color": colorOf(acc) },
             },
             h("span", { class: "cal-agenda-time" }, fmtTime(e), e.recurring ? " ↻" : ""),
             h("div", { class: "cal-agenda-main" },
@@ -426,7 +431,7 @@ export function render(el, ctx) {
     if (!allAccounts.length) return ctx.toast("No Google account is signed in.");
     selected = null;
     detailMode = "create";
-    formSeed = { title: "", all_day: false, start: `${dateIso}T09:00`, end: `${dateIso}T10:00`, where: "", guests: "", description: "", repeat: "", account: selectedAccounts[0] || allAccounts[0] };
+    formSeed = { title: "", all_day: false, start: `${dateIso}T09:00`, end: `${dateIso}T10:00`, where: "", guests: "", meet: false, description: "", repeat: "", account: selectedAccounts[0] || allAccounts[0] };
     drawView(viewRange());
     drawModal();
   }
@@ -448,6 +453,7 @@ export function render(el, ctx) {
       end: allday ? incEnd(target) : toLocalDT(target.end || target.start),
       where: target.where || "",
       guests: (target.guests || []).join(", "),
+      meet: !!target.meet_link,
       description: target.description || "",
       repeat: (target.recurrence && target.recurrence[0]) || "",
       is_series: !!wholeSeries,
@@ -491,6 +497,9 @@ export function render(el, ctx) {
       if (e.where) {
         fields.push(h("dt", {}, "Where"), h("dd", {}, /^https?:\/\//i.test(e.where)
           ? h("a", { href: e.where, target: "_blank", rel: "noopener" }, e.where) : e.where));
+      }
+      if (e.meet_link) {
+        fields.push(h("dt", {}, "Video call"), h("dd", {}, h("a", { href: e.meet_link, target: "_blank", rel: "noopener" }, "Join with Google Meet")));
       }
       if (e.recurrence?.length) fields.push(h("dt", {}, "Repeats"), h("dd", {}, e.recurrence.join(", ").replace(/^RRULE:/, "")));
       else if (e.recurring) fields.push(h("dt", {}, "Repeats"), h("dd", {}, "Part of a repeating series"));
@@ -547,6 +556,7 @@ export function render(el, ctx) {
       const repeatSel = ctx.uiSelect({ options: repeatItems, value: formSeed.repeat || "", ariaLabel: "Repeat" });
       const whereI = h("input", { value: formSeed.where || "", placeholder: "Location or video link" });
       const guestsI = h("input", { value: formSeed.guests || "", placeholder: "alice@example.com, bob@example.com" });
+      const meetI = h("input", { type: "checkbox", checked: !!formSeed.meet });
       const descI = h("textarea", { rows: 3, placeholder: "Notes or agenda" }, formSeed.description || "");
       const field = (lbl, inp) => h("label", { class: "field" }, h("span", { class: "field-label" }, lbl), inp);
 
@@ -562,7 +572,7 @@ export function render(el, ctx) {
             if (isEdit) {
               const payload = {
                 id: formSeed.id, title: titleI.value, start: startI.value, end: endVal, all_day: allDayI.checked,
-                where: whereI.value, description: descI.value, guests, account: targetAccount,
+                where: whereI.value, description: descI.value, guests, meet: meetI.checked, account: targetAccount,
               };
               if (!formSeed.recurring || formSeed.is_series) payload.repeat = repeatSel.value;
               selected = await ctx.call("update_event", payload);
@@ -572,7 +582,7 @@ export function render(el, ctx) {
             } else {
               selected = await ctx.call("save_event", {
                 title: titleI.value, start: startI.value, end: endVal, all_day: allDayI.checked,
-                where: whereI.value, description: descI.value, guests, repeat: repeatSel.value, account: targetAccount,
+                where: whereI.value, description: descI.value, guests, repeat: repeatSel.value, meet: meetI.checked, account: targetAccount,
               });
               if (!selected.account) selected.account = targetAccount;
               detailMode = "view";
@@ -588,6 +598,7 @@ export function render(el, ctx) {
         (!isEdit || !formSeed.recurring || formSeed.is_series) ? field("Repeat", repeatSel) : null,
         field("Where", whereI),
         field("Guests", guestsI),
+        h("label", { class: "check" }, meetI, "Add Google Meet video call"),
         field("Description", descI),
         h("div", { class: "cal-detail-actions" },
           h("button", { class: "primary", type: "submit" }, isEdit ? "Save changes" : "Create event"),
@@ -603,6 +614,7 @@ export function render(el, ctx) {
   }
 
   ctx.expose({
+    refresh: () => load(),
     current: () => (selected ? `the event "${selected.title}" (${selected.when})` : `the calendar ${mode} of ${iso(viewRange().start)}`),
     context: () => (selected
       ? { label: selected.title, detail: `event_id=${selected.id}, when=${selected.when}${selected.account ? `, account=${selected.account}` : ""}` }

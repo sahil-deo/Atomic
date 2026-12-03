@@ -14,8 +14,10 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Respon
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from .agent.providers import ProviderError, make_provider
+from .agent.skills import check as check_skills
 from . import config
-from .agent.core_tools import memory_group, ui_group
+from .agent.core_tools import memory_group, skills_group, ui_group
 from .agent.memory import Memory
 from .agent.runs import Runs
 from .agent.tools import Group, app_groups
@@ -44,7 +46,7 @@ class Server:
         self.root = root or config.home()
         self.settings = config.Settings(self.root)
         self.db = DB(self.root / "atomic.db")
-        self.bus = Bus()
+        self.bus = Bus(self.db)
         self.core = Core(self.root, self.settings, self.db, self.bus)
         builtin.register(self.core.registry)
         schedule_tools.register(self.core.registry)
@@ -58,7 +60,6 @@ class Server:
         self.ptys: set = set()                 # open terminal shells, closed on shutdown
         self.stopping = asyncio.Event()        # set on shutdown so endless streams end
         self.extra_groups: list = []      # filled by MCP and connectors
-        self.on_job_done = None
         self.oauth_callbacks: list = []     # async (request) -> response | None, for sign-in redirects that land on "/"
         self.account_sections: list = []    # () -> dict, merged into GET /api/accounts
         self.claude_code = None
@@ -69,7 +70,7 @@ class Server:
         """Optional parts that register core tools, tool groups or routes. Each is a module with setup(srv)."""
         import importlib
         self.routes_extra: list = terminal.routes(self)
-        for name in ("atomic.connectors", "atomic.mcp_client", "atomic.mcp_server", "atomic.jobs", "atomic.agent.claude_code"):
+        for name in ("atomic.connectors", "atomic.mcp_client", "atomic.mcp_server", "atomic.jobs", "atomic.automations", "atomic.agents", "atomic.agent.claude_code"):
             try:
                 mod = importlib.import_module(name)
             except ModuleNotFoundError as e:
@@ -85,7 +86,7 @@ class Server:
         local_only_apps = set(self.settings.get("local_only_apps") or [])
         tools_off = self.settings.get("tools_off") or {}
         out = []
-        for g in app_groups(self.core) + [ui_group(self), memory_group(self)] + [g for g in self.extra_groups_for(project)]:
+        for g in app_groups(self.core) + [ui_group(self), memory_group(self), skills_group(self)] + [g for g in self.extra_groups_for(project)]:
             if g.id in self.core.apps and not self.core.projects.app_on(project, g.id):
                 continue
             if not local and (g.id in local_only_apps or (proj and proj.get("local_only"))):
@@ -111,11 +112,16 @@ class Server:
                 await app.on_timer(Handle(ctx), {**row["payload"], "_key": row["key"], "_missed": missed})
         elif owner == "job" and self.jobs_fire:
             await self.jobs_fire(row, missed)
+        elif owner == "automation":
+            await self.automations.on_timer(row, missed)
+        elif owner == "agent":
+            await self.agents.on_timer(row, missed)
 
     jobs_fire = None
 
     async def startup(self) -> None:
         self.core.timers.start()
+        self.agents.start()
         for app in self.core.apps.values():
             if app.on_start:
                 try:
@@ -131,8 +137,10 @@ class Server:
             pty.close()
         if self.core.timers.task:
             self.core.timers.task.cancel()
-        for run in self.runs.active.values():
+        for run in [*self.runs.active.values(), *self.automations.active.values(), *self.agents.active.values()]:
             run.cancelled.set()
+        for task in [*self.automations.tasks, *self.agents.workers.values()]:
+            task.cancel()
         if self.mcp:
             try:
                 await asyncio.wait_for(self.mcp.stop_all(), 3)
@@ -158,7 +166,9 @@ class Server:
             "prefs": self.ui.prefs,
             "projects": [self.core.projects.get(p) for p in self.core.projects.all()],
             "models": {"default": s.get("models", "default"), "saved": {k: {**v, "local": self.runs.is_local(k)} for k, v in s.get("models", "saved").items()}},
+            "skills": [{"name": n, "description": v.get("description", "")} for n, v in sorted((s.get("skills") or {}).items())],
             "approvals": self.core.approvals.pending(),
+            "notifications": self.bus.notifications(),
             "running": {cid: {"run": r.id, "waiting": r.waiting} for cid, r in self.runs.active.items() if r.status == "running"},
         }
 
@@ -199,7 +209,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         return JSONResponse(srv.state())
 
     async def events(req):
-        q = srv.bus.subscribe()
+        q = srv.bus.subscribe(desktop=req.query_params.get("desktop") == "1")
 
         async def gen():
             try:
@@ -256,7 +266,8 @@ def create_app(srv: Server | None = None) -> Starlette:
         run = srv.runs.active.get(cid)
         model = srv.runs.model_id(c)
         return JSONResponse({**c, "messages": srv.db.messages(cid), "run": run.summary() if run else None,
-                             "effective_model": model, "local": srv.runs.is_local(model)})
+                             "effective_model": model, "local": srv.runs.is_local(model),
+                             "fallbacks": srv.runs.fallbacks(model, c.get("project"))})
 
     async def send(req):
         cid = req.path_params["cid"]
@@ -295,11 +306,24 @@ def create_app(srv: Server | None = None) -> Starlette:
         label = await srv.core.undo.undo(data.get("id"), data.get("conversation"))
         return JSONResponse({"undone": label}) if label else _json_error(409, "There is nothing to undo.")
 
+    async def notifications(req):
+        data = await body(req)
+        if data.get("op") not in ("read", "clear"):
+            return _json_error(400, "op is 'read' or 'clear'.")
+        srv.bus.mark_notifications(clear=data["op"] == "clear")
+        return JSONResponse({"ok": True})
+
     # layout and interface
+
+    def offer_undo(uid, label):
+        """Tell the page the owner can take this layout change back."""
+        if uid:
+            srv.bus.publish("layout_undo", id=uid, label=label)
 
     async def layout_put(req):
         data = await body(req)
-        srv.ui.set_layout(data["layout"], data.get("label") or "Changed the layout", undoable=data.get("undoable", True))
+        label = data.get("label") or "Changed the layout"
+        offer_undo(srv.ui.set_layout(data["layout"], label, undoable=data.get("undoable", True)), label)
         return JSONResponse({"layout": srv.ui.layout})
 
     async def layout_op(req):
@@ -321,6 +345,8 @@ def create_app(srv: Server | None = None) -> Starlette:
             lay, label = L.move_group(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
         elif op == "maximize":
             lay, label = L.maximize_panel(lay, a.get("panel"), names), "Maximised a panel"
+        elif op == "focus":
+            lay, label = L.focus_panel(lay, a["panel"], names, a.get("params"))[0], None
         elif op == "params":
             lay, label = L.set_params(lay, a["panel"], a.get("params") or {}), None
         elif op == "sizes":
@@ -333,7 +359,9 @@ def create_app(srv: Server | None = None) -> Starlette:
             lay, label = L.set_float_pos(lay, a["panel"], a["x"], a["y"], a.get("w"), a.get("h")), None
         else:
             return _json_error(400, f"Unknown layout operation {op!r}.")
-        srv.ui.set_layout(lay, label, undoable=label is not None)
+        uid = srv.ui.set_layout(lay, label, undoable=label is not None)
+        if op in ("close", "close_group", "move", "move_group"):
+            offer_undo(uid, label)
         return JSONResponse({"layout": srv.ui.layout})
 
     async def layouts(req):
@@ -344,7 +372,8 @@ def create_app(srv: Server | None = None) -> Starlette:
                 return JSONResponse({"ok": True})
             if data.get("open"):
                 v = srv.ui.find_saved(data["open"])
-                srv.ui.set_layout(v["layout"], f"Opened the {v['name']} layout")
+                label = f"Opened the {v['name']} layout"
+                offer_undo(srv.ui.set_layout(v["layout"], label), label)
                 return JSONResponse(v)
             return JSONResponse(srv.ui.save_layout(data.get("name", ""), data.get("project")))
         if req.method == "DELETE":
@@ -389,9 +418,15 @@ def create_app(srv: Server | None = None) -> Starlette:
     async def settings(req):
         if req.method == "PUT":
             data = await body(req)
-            for k in ("models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github"):
+            if "skills" in data:
+                data["skills"] = check_skills(data["skills"])
+            for k in ("skills", "models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github"):
                 if k in data:
                     srv.settings.set(data[k], k)
+            if "models" in data:   # the default always names a saved model, if there is one
+                saved = srv.settings.get("models", "saved") or {}
+                if srv.settings.get("models", "default") not in saved:
+                    srv.settings.set(next(iter(saved), ""), "models", "default")
             srv.runs.providers.clear()
             srv.bus.publish("settings")
         from .agent.providers.base import PROFILES
@@ -454,16 +489,33 @@ def create_app(srv: Server | None = None) -> Starlette:
         return JSONResponse(out)
 
     async def model_health(req):
-        out = {}
-        for mid, cfg in (srv.settings.get("models", "saved") or {}).items():
+        async def check(mid, cfg):
             if cfg.get("provider") == "claude-code":
-                out[mid] = await srv.claude_code.health() if srv.claude_code else {"ok": False, "error": "Not available."}
-                continue
+                return await srv.claude_code.health() if srv.claude_code else {"ok": False, "error": "Not available."}
             try:
-                out[mid] = await srv.runs.provider(mid).health()
+                return await srv.runs.provider(mid).health()
             except Exception as e:
-                out[mid] = {"ok": False, "error": str(e)}
-        return JSONResponse(out)
+                return {"ok": False, "error": str(e)}
+
+        # All at once: the chat's model list waits for this, and one dead server can take seconds.
+        saved = srv.settings.get("models", "saved") or {}
+        return JSONResponse(dict(zip(saved, await asyncio.gather(*(check(m, c) for m, c in saved.items())))))
+
+    async def model_discover(req):
+        """The models a provider offers, before anything is saved."""
+        data = await body(req)
+        cfg = {"provider": str(data.get("provider", "")), "model": ""}
+        if data.get("endpoint"):
+            cfg["endpoint"] = str(data["endpoint"]).strip()
+        key = str(data.get("key") or "").strip()
+        old = srv.settings.get("models", "saved", str(data.get("id") or "")) or {}
+        # A stored key only ever goes back to the server it was saved for.
+        if not key and (old.get("provider"), old.get("endpoint")) == (cfg["provider"], cfg.get("endpoint")):
+            key = srv.core.secrets.get(f"model:{data['id']}") or ""
+        try:
+            return JSONResponse({"models": await make_provider(cfg, secret=key or None).list_models()})
+        except ProviderError as e:
+            return JSONResponse({"models": [], "error": str(e)})
 
     async def on_error(req, exc):
         if isinstance(exc, HTTPException):
@@ -488,6 +540,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         Route("/api/conversations/{cid}/stop", stop, methods=["POST"]),
         Route("/api/approvals/{id}", approval, methods=["POST"]),
         Route("/api/undo", undo, methods=["POST"]),
+        Route("/api/notifications", notifications, methods=["POST"]),
         Route("/api/layout", layout_put, methods=["PUT"]),
         Route("/api/layout/op", layout_op, methods=["POST"]),
         Route("/api/layouts", layouts, methods=["GET", "POST", "DELETE"]),
@@ -501,6 +554,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         Route("/api/projects", projects, methods=["GET", "POST"]),
         Route("/api/projects/{pid}", project, methods=["GET", "POST", "DELETE"]),
         Route("/api/models/health", model_health),
+        Route("/api/models/discover", model_discover, methods=["POST"]),
         Route("/api/accounts", accounts),
         *srv.routes_extra,
         Mount("/static", _NoCacheStaticFiles(directory=WEB)),

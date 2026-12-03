@@ -2,20 +2,20 @@
 
 An agent harness that runs on your own computer—built to work well even on a **4B local model** (`qwen3:4b-instruct` via Ollama).
 
-Atomic pairs a tool-calling agent harness with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **Reminders**, **Scheduler**, **Terminal**, **GitHub**, and **Telemetry**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the agent.
+Atomic pairs a tool-calling agent harness with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **To-dos**, **Automations**, **Terminal**, **GitHub**, and **Telemetry**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the agent.
 
 ---
 
 ## Highlights
 
-- **Local-first & model-flexible**: Works out of the box with Ollama (`qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini.
+- **Local-first & model-flexible**: Add a local Ollama model (such as `qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini.
 - **Built-in Apps**:
   - **Notes**: Notion-style pages with seamless text, headings (`H1`/`H2`), bullet/numbered/checklist (`toggle`) lists, tables, and drag-and-drop block reordering.
   - **Gmail**: Combined multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** views, thread reader, and compose.
   - **Calendar**: Day, week, month, and agenda views across Google accounts.
   - **Files**: Browse project and shared folders with search and previews.
-  - **Reminders**: One-off and repeating reminders with system notifications and snooze.
-  - **Scheduler**: Recurring cron or interval tasks and scripts with run history.
+  - **To-dos**: A to-do list with optional one-off or repeating reminders, system notifications and snooze.
+  - **Automations**: Rules, agents and scheduled scripts in one list, with one run history.
   - **Terminal**: Live interactive shell over WebSocket.
   - **GitHub**: Repository browser, issues, pull requests, and README viewer.
 - **MCP Support**: Connect `stdio` or Streamable HTTP (with optional OAuth2) MCP servers, toggle individual tools, and edit server configs right in Settings.
@@ -29,7 +29,7 @@ Atomic pairs a tool-calling agent harness with a customizable, multi-pane worksp
 ### Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12+)
-- [Ollama](https://ollama.com) (for running the local reference model):
+- [Ollama](https://ollama.com) (optional, for local models; then add the model in **Settings → Models**):
   ```bash
   ollama pull qwen3:4b-instruct
   ```
@@ -41,12 +41,11 @@ Atomic pairs a tool-calling agent harness with a customizable, multi-pane worksp
 | **macOS & Linux** | `uv venv --python 3.12 && uv pip install -e .` | `.venv/bin/atomic` |
 | **Windows (PowerShell)** | `uv venv --python 3.12; uv pip install -e .` | `.venv\Scripts\atomic` |
 
-Atomic starts at **http://127.0.0.1:5080** and opens in your browser.
+Atomic starts at **http://127.0.0.1:5080**. Open that address in your browser.
 
 CLI options:
 - `--host <addr>` — address to listen on (default from `server.host` setting)
 - `--port <port>` — port to listen on (default `5080`)
-- `--no-browser` — start the server without opening a browser tab
 
 ### Data & Secrets
 
@@ -60,12 +59,22 @@ CLI options:
 
 ---
 
+## License
+
+[MIT](LICENSE)
+
+---
+
 ## Documentation
+
+Coding agents: see [AGENTS.md](AGENTS.md).
 
 Detailed guides live in [`Docs/`](Docs/):
 
 - **[Getting Started](Docs/getting-started.md)** — Setup for models, Google (Gmail & Calendar), GitHub, MCP servers, and projects.
 - **[Apps & Workspace UI](Docs/apps-and-ui.md)** — Using the built-in apps, layouts, command bar, and shortcuts.
+- **[Automations](Docs/automations.md)** — Rules, agents and scripts.
+- **[Agents](Docs/agents.md)** — Give one a task and it stays on it.
 - **[Building Apps](Docs/building-apps.md)** — How to scaffold, build, test, and evaluate a new Atomic app.
 - **[Architecture](Docs/architecture.md)** — Core, agent loop, connectors, MCP client, server, and security model.
 - **[Requirements & Design](Docs/requirements.md)** — Original product design and specification.
@@ -79,7 +88,7 @@ uv pip install -e ".[dev]"
 
 .venv/bin/python -m pytest -q             # run unit & integration tests
 node scripts/smoke.mjs                    # headless Chrome smoke test across panels
-node scripts/verify_ui.mjs                # end-to-end UI, layout drag-and-drop & replay checks
+node scripts/verify_ui.mjs                # end-to-end UI checks, one suite per file in scripts/ui/
 .venv/bin/python evals/routing.py         # routing eval against local 4B model (requires Ollama)
 .venv/bin/python scripts/new_app.py <id>  # scaffold a new app in atomic/apps/<id>/
 ```

@@ -56,6 +56,8 @@ class FakeGoogle:
                         ],
                     },
                 })
+            if req.method == "POST" and url.endswith("/drafts"):
+                return httpx.Response(200, json={"id": "d1", "message": {"threadId": "t9"}})
             if url.endswith("/messages/send"):
                 return httpx.Response(200, json={"id": "sent1", "threadId": "t1"})
             if "/modify" in url:
@@ -312,3 +314,42 @@ async def test_combined_gmail_inbox_and_combined_calendar_week_across_accounts(s
 
     comb_cal, _ = await srv.core.call_app_tool("gcal", "week", {"start": "2026-12-01", "days": 7, "accounts": ["me@example.com", "work@example.com"]}, origin="owner")
     assert [(e["title"], e["account"]) for e in comb_cal["events"]] == [("Team Sync", "work@example.com"), ("Gym", "me@example.com")]
+
+
+def test_the_client_file_is_read_and_other_files_are_refused():
+    from atomic.connectors.google import client_from_json
+    from atomic.core.errors import ToolError
+    assert client_from_json('{"installed": {"client_id": "i", "client_secret": "s"}}') == ("i", "s")
+    with pytest.raises(ToolError, match="Web application"):
+        client_from_json('{"web": {"client_id": "i", "client_secret": "s"}}')
+    for bad in ("nonsense", "[]", "{}", '{"installed": {"client_id": "i"}}', '{"installed": {"client_id": 1, "client_secret": "s"}}'):
+        with pytest.raises(ToolError):
+            client_from_json(bad)
+
+
+async def test_a_meet_with_guests_gets_a_google_meet_link(srv, google):
+    task = asyncio.ensure_future(srv.core.call_app_tool(
+        "gcal", "create_event", {"when": "tomorrow 3pm", "guests": ["sam@example.com"]}, run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["detail"]["fields"]["Google Meet"] == "add a link"
+    await task
+    _, url, body = next(r for r in google.requests if r[0] == "POST" and "calendar" in r[1])
+    assert body["conferenceData"]["createRequest"]["conferenceSolutionKey"] == {"type": "hangoutsMeet"}
+    assert "conferenceDataVersion=1" in url and "sendUpdates=all" in url
+
+    google.requests.clear()
+    await srv.core.call_app_tool("gcal", "save_event", {"title": "Focus", "start": "2026-12-03T10:00"}, origin="owner")
+    assert "conferenceData" not in next(b for m, u, b in google.requests if m == "POST")
+
+
+def test_scheduling_a_meet_with_an_address_routes_to_the_calendar(srv):
+    from atomic.agent.router import route
+    names = [t.name for t in route("schedule a meet tomorrow at 4pm with someone@gmail.com", srv.groups(None, True))]
+    assert "gcal_create_event" in names
+    assert not [n for n in names if n.startswith("gmail_")]
+
+
+async def test_a_new_draft_is_saved_without_sending(srv, google):
+    res, _ = await srv.core.call_app_tool("gmail", "draft_mail", {"to": "sam@example.com", "subject": "Lunch", "body": "Friday?"},
+                                          run=make_run(srv))
+    assert res["drafted"] and res["to"] == "sam@example.com" and res["draft_id"]

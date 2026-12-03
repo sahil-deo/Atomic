@@ -1,7 +1,6 @@
 [
-  {"text": "every weekday at 8am, summarise my unread email", "tool": "scheduler_schedule_task", "args": {"prompt": "unread", "when": "weekday"}},
-  {"text": "run the script ~/bin/backup.sh every day at 2am", "tool": "scheduler_schedule_script", "args": {"command": "backup.sh", "when": "2"}},
+  {"text": "run the script ~/bin/backup.sh every day at 2am", "tool": "automations_create_automation", "args": {"command": "backup.sh", "schedule": "2"}},
   {"text": "what jobs are scheduled?", "tool": "scheduler_list_jobs"},
   {"text": "pause the backup job", "tool": "scheduler_pause_job", "args": {"job": "backup"}},
-  {"text": "delete the scheduled job that summarises mail", "tool": "scheduler_delete_job", "args": {"job": "mail"}}
+  {"text": "delete the scheduled backup job", "tool": "scheduler_delete_job", "args": {"job": "backup"}}
 ]

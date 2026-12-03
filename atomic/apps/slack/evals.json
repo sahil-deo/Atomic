@@ -1,0 +1,9 @@
+[
+  {"text": "list my slack channels", "tool": "slack_list_channels"},
+  {"text": "what's the latest in the #design channel on slack?", "tool": "slack_read_channel", "args": {"channel": "design"}},
+  {"text": "search slack for the deploy checklist", "tool": "slack_search_messages", "args": {"query": "deploy checklist"}},
+  {"text": "catch me up on what I missed on slack", "tool": "slack_catch_up"},
+  {"text": "summarize the last 8 hours of slack", "tool": "slack_catch_up", "args": {"hours": 8}},
+  {"text": "post 'standup moved to 11' in #general on slack", "tool": "slack_send_message", "args": {"channel": "general", "text": "standup moved to 11"}},
+  {"text": "send a slack DM to Priya saying the build is green", "tool": "slack_send_message", "args": {"channel": "Priya", "text": "build is green"}}
+]

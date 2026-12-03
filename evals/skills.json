@@ -1,0 +1,7 @@
+[
+  {"text": "what skills do I have", "tool": "skills_list_skills"},
+  {"text": "show me the standup skill", "tool": "skills_read_skill", "args": {"name": "standup"}},
+  {"text": "add a skill called standup that lists my reminders", "tool": "skills_add_skill", "args": {"name": "standup", "instructions": "reminders"}},
+  {"text": "change the standup skill so it only lists today's reminders", "tool": "skills_edit_skill", "args": {"name": "standup", "instructions": "today"}},
+  {"text": "delete the standup skill", "tool": "skills_delete_skill", "args": {"name": "standup"}}
+]

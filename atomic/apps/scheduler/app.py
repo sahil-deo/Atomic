@@ -1,6 +1,6 @@
-"""Scheduler: jobs that do something on a schedule. A task is a prompt the agent runs; a script is a command.
+"""Scheduler: shell commands and scripts that run on a schedule. Prompts on a schedule are agents.
 
-Reminders tell the owner something; the scheduler does something.
+Reminders tell the owner something; an agent or a script does something.
 """
 from __future__ import annotations
 
@@ -12,16 +12,10 @@ WHEN = {"type": "string", "description": "the owner's words, like 'every weekday
 
 
 def _view(j: dict, now: datetime) -> dict:
-    out = {"id": j["id"], "name": j["name"], "kind": "task" if j["kind"] == "agent" else "script", "when": j["when"], "paused": j["paused"]}
-    out["does"] = j.get("prompt") or j.get("command")
+    out = {"id": j["id"], "name": j["name"], "when": j["when"], "paused": j["paused"], "does": j["command"]}
     if j.get("next_run") and not j["paused"]:
         out["next"] = human(datetime.fromtimestamp(j["next_run"], now.tzinfo), now)
     return out
-
-
-async def schedule_task(h, prompt: str, when: str, name: str = "") -> dict:
-    spec = parse_when(when, h.now())
-    return await h.call("schedule.task", name=name or prompt[:40], prompt=prompt, schedule=spec)
 
 
 async def schedule_script(h, command: str, when: str, name: str = "") -> dict:
@@ -38,7 +32,7 @@ def render_jobs(result: list[dict], args: dict) -> str:
     if not result:
         return "No scheduled jobs."
     return "Scheduled jobs:\n" + "\n".join(
-        f"- **{j['name']}** ({j['kind']}, {j['when']}){' paused' if j['paused'] else ''}" + (f", next {j['next']}" if j.get("next") else "")
+        f"- **{j['name']}** ({j['when']}){' paused' if j['paused'] else ''}" + (f", next {j['next']}" if j.get("next") else "")
         for j in result)
 
 
@@ -72,17 +66,13 @@ APP = App(
     id="scheduler",
     name="Scheduler",
     icon="clock",
-    description="Jobs on a schedule: prompts the agent runs, or scripts.",
-    keywords=("scheduled job", "scheduled jobs", "job", "jobs", "every", "script", "every day", "every morning", "every weekday", "daily", "weekly", "cron", "automate",
-              "recurring", "routine"),
-    uses={"schedule.task": {}, "schedule.script": {}, "schedule.jobs": {}, "schedule.job_pause": {}, "schedule.job_delete": {},
+    description="Shell commands and scripts that run on a schedule.",
+    keywords=("scheduled job", "scheduled jobs", "scheduled script", "job", "jobs", "script", "scripts", "cron", "backup"),
+    uses={"schedule.script": {}, "schedule.jobs": {}, "schedule.job_pause": {}, "schedule.job_delete": {},
           "schedule.job_runs": {}, "schedule.job_run_now": {}, "schedule.job_update": {}},
     tools=[
-        Tool("schedule_task", "Schedule a prompt for the agent to do on a schedule, like summarising mail every morning.", schedule_task,
-             {"prompt": {"type": "string", "description": "what the agent should do each time"}, "when": WHEN, "name": {"type": "string"}},
-             ("prompt", "when")),
         Tool("schedule_script", "Schedule a shell command or script to run on a schedule.", schedule_script,
-             {"command": {"type": "string"}, "when": WHEN, "name": {"type": "string"}}, ("command", "when")),
+             {"command": {"type": "string"}, "when": WHEN, "name": {"type": "string"}}, ("command", "when"), model=False),
         Tool("list_jobs", "List scheduled jobs.", list_jobs, render=render_jobs),
         Tool("pause_job", "Pause or resume a scheduled job.", pause_job,
              {"job": {"type": "string", "description": "words from the job's name"}, "resume": {"type": "boolean"}}, ("job",)),

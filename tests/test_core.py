@@ -8,7 +8,7 @@ import pytest
 from atomic.core.app import App, Tool
 from atomic.core.errors import Denied
 from atomic.core.registry import CoreTool
-from conftest import approve_next, make_run
+from conftest import FakeProvider, approve_next, make_run
 
 
 def _app(srv, uses, tools=None, app_id="t"):
@@ -158,3 +158,63 @@ async def test_bad_arguments_are_refused_with_a_short_message(srv):
     from atomic.core.errors import ToolError
     with pytest.raises(ToolError, match="Bad count"):
         await srv.core.call_app_tool("t", "count_things", {"count": "many"})
+
+
+def test_a_new_setup_has_no_models(srv):
+    from atomic.agent.providers import ProviderError
+    assert srv.settings.get("models") == {"default": "", "saved": {}}
+    with pytest.raises(ProviderError, match="No model is set up"):
+        srv.runs.model_cfg(srv.runs.model_id({}))
+
+
+async def test_a_server_refusing_an_invented_tool_gets_one_correction(srv):
+    from atomic.agent.loop import run_agent
+    from atomic.agent.providers import ProviderError
+
+    class Refuses(FakeProvider):
+        async def stream(self, messages, tools=None, options=None):
+            if not self.calls:
+                self.calls.append(messages)
+                raise ProviderError("tool call validation failed: attempted to call tool 'tool_search' which was not in request.tools")
+            async for chunk in super().stream(messages, tools, options):
+                yield chunk
+
+    prov = Refuses(["Done."])
+    turn = await run_agent(make_run(srv), prov, [{"role": "user", "content": "hi"}], None, "hi")
+    assert turn.answer == "Done." and "no tool called tool_search" in prov.calls[1]["messages"][-1]["content"]
+
+
+def test_notifications_are_kept_until_cleared(srv):
+    for i in range(52):
+        srv.bus.publish("notification", title=f"n{i}")
+    items = srv.state()["notifications"]
+    assert len(items) == 50 and items[0]["title"] == "n51" and not items[0]["read"]
+    srv.bus.mark_notifications()
+    assert all(n["read"] for n in srv.bus.notifications())
+    srv.bus.mark_notifications(clear=True)
+    assert srv.bus.notifications() == []
+
+
+async def test_desktop_notification_goes_to_one_place(monkeypatch):
+    from atomic.core import notify
+    from atomic.events import Bus
+
+    system = []
+
+    async def fake(title, text):
+        system.append(title)
+        return True
+
+    monkeypatch.setattr(notify, "send_notification", fake)
+    bus = Bus()
+    plain = bus.subscribe()
+    await notify.notify_owner(bus, "no allowed page", "")
+    assert system == ["no allowed page"] and plain.empty()
+
+    allowed = bus.subscribe(desktop=True)
+    await notify.notify_owner(bus, "allowed page", "", app="reminders")
+    assert system == ["no allowed page"] and '"app": "reminders"' in allowed.get_nowait()
+
+    bus.unsubscribe(allowed)
+    await notify.notify_owner(bus, "page closed", "")
+    assert system[-1] == "page closed"

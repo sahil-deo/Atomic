@@ -31,8 +31,9 @@ class Approvals:
             run.emit("approval", card=card)
         self.bus.publish("approval", card=card)
         if run is not None and getattr(run, "origin", "") == "job":
-            from .notify import send_notification   # a scheduled job is waiting: tell the owner outside the browser too
-            asyncio.ensure_future(send_notification("Atomic is waiting for your approval", text[:150]))
+            from .notify import notify_owner   # a scheduled job is waiting: tell the owner outside the browser too
+            asyncio.ensure_future(notify_owner(self.bus, "Atomic is waiting for your approval", text[:150],
+                                               app=app, conversation=run.conversation))
         try:
             if run:
                 stop = asyncio.ensure_future(run.cancelled.wait())

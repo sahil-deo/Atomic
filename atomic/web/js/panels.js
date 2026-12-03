@@ -2,9 +2,10 @@
 
 import { api } from "./api.js";
 import * as commands from "./commands.js";
-import { h, esc, icon, clear, uiSelect, uiConfirm, uiPrompt } from "./dom.js";
+import { h, esc, icon, clear, uiSelect, uiConfirm, uiPrompt, skeleton } from "./dom.js";
 import { md } from "./markdown.js";
 import { state, on, emit, load, save } from "./store.js";
+import { fitToolbars } from "./toolbar.js";
 
 const BUILTIN = { chat: "/static/js/chat.js", settings: "/static/js/settings.js" };
 const instances = new Map();
@@ -35,7 +36,7 @@ export function togglePin(id) {
   else pinned.add(id);
   syncPinButtons();
   emit("refs-changed");
-  if (pinned.has(id)) emit("chat-focus");
+  if (pinned.has(id)) emit("show-chat");
 }
 
 export function unpin(id) {
@@ -49,6 +50,24 @@ export function clearPins() {
   pinned.clear();
   syncPinButtons();
   emit("refs-changed");
+}
+
+export function moreMenu(id, app) {
+  const run = (cmd) => commands.run(cmd, { panel: id });
+  const choices = [
+    // A shell has nothing to reload, and restarting it would lose the session.
+    app === "terminal" ? null : { value: "refresh", label: "Refresh", icon: "refresh", run: () => instances.get(id)?.exposed?.refresh?.() },
+    app === "chat" ? null : { value: "ref", label: "Reference in chat", icon: "at", run: () => togglePin(id) },
+    { value: "right", label: "Split right", icon: "split_right", run: () => run("panel.split_right") },
+    { value: "down", label: "Split down", icon: "split_down", run: () => run("panel.split_down") },
+    { value: "max", label: "Maximise or restore", icon: "max", run: () => run("panel.maximize") },
+    { value: "edit", label: "Edit layout", icon: "edit", run: () => run("layout.edit") },
+  ].filter(Boolean);
+  return uiSelect({
+    class: "panel-more", icon: "more", iconOnly: true, actionLabel: "Panel actions", title: "Panel actions", ariaLabel: "Panel actions",
+    options: choices,
+    onchange: ({ item }) => Promise.resolve(item.run()).catch((e) => emit("toast", { text: e.message })),
+  });
 }
 
 function describeInstance(id, inst) {
@@ -101,7 +120,7 @@ function makeCtx(leaf, inst) {
     app: leaf.app,
     get params() { return inst.params || {}; },
     state: st,
-    h, esc, md, icon, api, uiSelect, uiConfirm, uiPrompt,
+    h, esc, md, icon, api, uiSelect, uiConfirm, uiPrompt, skeleton,
     /** Record what the panel shows, so saved layouts can restore it. */
     setParams(params) {
       if (inst._navigating) return;
@@ -112,20 +131,28 @@ function makeCtx(leaf, inst) {
       api.post("/api/layout/op", { op: "params", args: { panel: leaf.id, params } }).catch(() => {});
     },
     /** Call one of this app's tools as the owner. */
-    async call(tool, args = {}) {
-      const r = await api.post(`/api/apps/${leaf.app}/call/${tool}`, { args, project: state.project });
+    async call(tool, args = {}) { return this.callApp(leaf.app, tool, args); },
+    /** Call another app's tool as the owner, for a panel that shows more than one app. */
+    async callApp(app, tool, args = {}) {
+      const r = await api.post(`/api/apps/${app}/call/${tool}`, { args, project: state.project });
       if (r.undo) emit("undo-available", { id: r.undo });
       return r.result;
     },
     on(name, fn) { const off = on(name, fn); inst.closers.push(off); return off; },
     onClose(fn) { inst.closers.push(fn); },
     command: (id, args) => commands.run(id, args),
+    /** Open or focus another app's panel. */
+    open: (app) => emit("open-app", app),
+    /** Go to where an approval card is answered. */
+    openApproval: (card) => emit("open-approval", card),
+    /** Send a request to the assistant in the chat panel. */
+    ask: (text) => emit("ask-in-chat", text),
     toast: (text) => emit("toast", { text }),
     get project() { return state.project; },
     focus() { emit("panel-focus", leaf.id); },
     /** Pin this panel as a chat reference and focus chat. */
-    reference() { pin(leaf.id); emit("chat-focus"); },
-    /** Per-instance hooks: current() says what "this" is; navigate(params) opens an item. */
+    reference() { pin(leaf.id); emit("show-chat"); },
+    /** Per-instance hooks: current() says what "this" is; navigate(params) opens an item; refresh() reloads. */
     expose(hooks) { inst.exposed = hooks; },
   };
   return ctx;
@@ -166,15 +193,16 @@ export function get(leaf) {
   const head = h("div", { class: "panel-head" },
     h("span", { class: "panel-grip", title: `Drag ${info.name} panel` }, icon("grip", 13)),
     h("span", { class: "tab active" }, icon(info.icon, 14), info.name,
-      leaf.app === "chat" ? null : h("span", {
+      h("span", {
         class: "tab-x",
         role: "button",
         title: `Close ${info.name} tab`,
         onpointerdown: (e) => e.stopPropagation(),
         onclick: (e) => { e.stopPropagation(); commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message })); },
       }, icon("x", 11))),
-    h("button", { class: "icon-btn split-tab-btn", title: "Open panel as a tab", onclick: () => commands.run("panel.split_tab", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
+    h("button", { class: "icon-btn split-tab-btn", title: "New tab", onclick: () => commands.run("panel.split_tab", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
     h("span", { class: "grow" }),
+    moreMenu(leaf.id, leaf.app),
     leaf.app === "chat" ? null : h("button", {
       class: `icon-btn ref-panel-btn${pinned.has(leaf.id) ? " active" : ""}`,
       "data-ref-panel": leaf.id,
@@ -186,12 +214,13 @@ export function get(leaf) {
     h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)", onclick: () => commands.run("panel.split_down", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)),
     h("button", { class: "icon-btn dock-btn", title: "Dock panel", onclick: () => api.post("/api/layout/op", { op: "move", args: { panel: leaf.id, where: "right" } }) }, icon("dock", 14)),
     h("button", { class: "icon-btn", title: "Maximise", onclick: () => commands.run("panel.maximize", { panel: leaf.id }) }, icon("max", 14)),
-    leaf.app === "chat" ? null : h("button", { class: "icon-btn panel-close-btn", title: "Close", onclick: () => commands.run("panel.close", { panel: leaf.id }) }, icon("x", 14)));
+    h("button", { class: "icon-btn panel-close-btn", title: "Close", onclick: () => commands.run("panel.close", { panel: leaf.id }) }, icon("x", 14)));
   const el = h("section", { class: `panel panel-${leaf.app}`, "data-panel": leaf.id }, head, body);
   el.addEventListener("pointerdown", () => emit("panel-focus", leaf.id), true);
   inst = { el, body, app: leaf.app, params: leaf.params || {}, echoes: new Set(), closers: [], mod: null };
   inst.ctx = makeCtx(leaf, inst);
   instances.set(leaf.id, inst);
+  inst.closers.push(fitToolbars(body));
   mount(inst, leaf);
   return inst;
 }
