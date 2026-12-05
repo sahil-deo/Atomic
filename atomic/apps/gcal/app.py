@@ -117,6 +117,25 @@ async def _find(h, event: str, account: str | None) -> dict:
     return hits[0]
 
 
+async def open_event(h, event: str, day: str = "", account: str | None = None) -> dict:
+    now = h.now()
+    if day:
+        start, end, label = day_range(day, now)
+        q = event.lower().strip()
+        hits = [e for e in await _events(h, start, end, account) if e["id"] == event or q in (e.get("summary") or "").lower()]
+        if not hits:
+            raise ToolError(f"No event matching {event!r} {label}.")
+        e = hits[0]
+    else:
+        e = await _find(h, event, account)
+    await h.call("ui.open", panel="gcal", params={"event": e["id"], "day": _start(e)[:10], **({"account": account} if account else {})})
+    return {"opened": e.get("summary") or "(no title)", "id": e["id"], "when": _view(e, now)["when"]}
+
+
+def render_opened_event(result: dict, args: dict) -> str:
+    return f"Opened “{result['opened']}” ({result['when']})."
+
+
 def _first_from_spec(spec: dict, now: datetime) -> tuple[datetime, str]:
     """Turn a recurring parse_when spec into (first_start, RRULE)."""
     if "daily" in spec:
@@ -470,11 +489,14 @@ APP = App(
     description="Your Google Calendar: events, meetings and free time.",
     keywords=("calendar", "event", "events", "meet", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda"),
     private=True,
-    uses={"google.calendar.read": {}, "google.calendar.write": {}, "google.calendar.delete": {}},
+    uses={"ui.open": {"panel": ["gcal"]}, "google.calendar.read": {}, "google.calendar.write": {}, "google.calendar.delete": {}},
     tools=[
         Tool("list_events", "List calendar events and meetings I have on a day or week.", list_events,
              {"day": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday or a date"}, "account": ACCOUNT},
              render=render_events),
+        Tool("open_event", "Open one calendar event on screen in the Calendar panel.", open_event,
+             {"event": {"type": "string", "description": "words from the event title"},
+              "day": {"type": "string", "description": "its day, only if said"}, "account": ACCOUNT}, ("event",), render=render_opened_event),
         Tool("create_event", "Create a new event; to schedule a meet with someone, this adds a Google Meet link.", create_event,
              {"title": {"type": "string", "description": "default Meeting"}, "when": WHEN,
               "minutes": {"type": "integer", "description": "length, default 60"},

@@ -104,6 +104,16 @@ def render_list(result: list[dict], args: dict) -> str:
     return head + "\n" + "\n".join(lines)
 
 
+async def open_todo(h, todo: str) -> dict:
+    r = await _find(h, todo)
+    await h.call("ui.open", panel="reminders", params={"todo": r["id"], "show": "open" if _open(r) else "done"})
+    return {"opened": r["text"], "id": r["id"]}
+
+
+def render_opened(result: dict, args: dict) -> str:
+    return f"Opened the to-do “{result['opened']}”."
+
+
 async def complete_todo(h, todo: str) -> dict:
     r = await _find(h, todo)
     await _cancel(h, r["id"])
@@ -144,6 +154,13 @@ async def snooze_reminder(h, todo: str, minutes: int = 10) -> dict:
     return await _save(h, await _remind(h, {**r, "status": "open", "completed": None}, spec))
 
 
+async def edit_todo(h, todo: str, text: str) -> dict:
+    r = await _find(h, todo)
+    if not text.strip():
+        raise ToolError("Say what needs doing.")
+    return await _save(h, {**r, "text": text.strip()})
+
+
 async def delete_todo(h, todo: str) -> dict:
     r = await _find(h, todo)
     await _cancel(h, r["id"])
@@ -169,7 +186,7 @@ APP = App(
     icon="check",
     description="A to-do list, with optional reminders once or repeating.",
     keywords=("todo", "todos", "to-do", "to-dos", "to do list", "task list", "remind", "reminder", "reminders", "nudge", "alert me"),
-    uses={"db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}, "schedule.set": {}, "schedule.get": {},
+    uses={"ui.open": {"panel": ["reminders"]}, "db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}, "schedule.set": {}, "schedule.get": {},
           "schedule.cancel": {}, "notify": {}},
     tools=[
         Tool("add_todo", "Add a new to-do. Use for 'remind me to…' and 'set a reminder to…'; give 'when' only if a time was said.", add_todo,
@@ -177,12 +194,16 @@ APP = App(
               "when": {"type": "string", "description": "the owner's own words for the reminder time, like 'at 4pm' or 'every monday at 9'"}}, ("text",)),
         Tool("list_todos", "List to-dos and their reminders.", list_todos,
              {"show": {"type": "string", "enum": ["open", "done", "all"]}}, render=render_list),
+        Tool("open_todo", "Open one to-do: show it on screen.", open_todo,
+             {"todo": {"type": "string", "description": "words from the to-do"}}, ("todo",), render=render_opened),
         Tool("complete_todo", "Mark a to-do as done.", complete_todo, {"todo": {"type": "string", "description": "words from the to-do"}}, ("todo",)),
         Tool("reopen_todo", "Mark a done to-do as open again (not done, uncomplete).", reopen_todo, {"todo": {"type": "string", "description": "words from the to-do"}}, ("todo",)),
         Tool("change_reminder", "Move or remove ('none') the reminder on a to-do that is already in the list.", change_reminder,
              {"todo": {"type": "string", "description": "words from the to-do"}, "when": {"type": "string", "description": "the owner's own words for the time"}}, ("todo", "when")),
         Tool("snooze_reminder", "Snooze a to-do's reminder for some minutes.", snooze_reminder,
              {"todo": {"type": "string", "description": "words from the to-do"}, "minutes": {"type": "integer"}}, ("todo",)),
+        Tool("edit_todo", "Change the words of a to-do.", edit_todo,
+             {"todo": {"type": "string"}, "text": {"type": "string"}}, ("todo", "text"), model=False),
         Tool("delete_todo", "Delete a to-do.", delete_todo, {"todo": {"type": "string", "description": "words from the to-do"}}, ("todo",)),
     ],
     on_timer=on_timer,

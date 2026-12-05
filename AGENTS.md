@@ -81,6 +81,7 @@ The id is lower-case letters and digits. It must not be `ui`, `memory`, `skills`
 - Build DOM with `ctx.h`. Never put untrusted text into `html:`.
 - Use `ctx.icon` (names are in `atomic/web/js/dom.js`) and `ctx.uiSelect` instead of `<select>`.
 - Call your own tools with `ctx.call(tool, args)`.
+- For a list beside a detail view, call `ctx.collapsible(row)` once both are in the row, so the list can be resized and hidden.
 - Subscribe with `ctx.on` and clean up anything else with `ctx.onClose`. Reload on `server:app_data` (for your
   `ctx.app`) and `server:undone`.
 - `ctx.expose({ current, navigate, refresh })` tells the agent what "this" means and lets it open an item. `refresh`

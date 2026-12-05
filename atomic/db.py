@@ -79,7 +79,8 @@ class DB:
         return self.q("SELECT * FROM conversations ORDER BY updated DESC LIMIT 200")
 
     def update_conversation(self, cid: str, **fields) -> None:
-        fields["updated"] = time.time()
+        if set(fields) != {"title"}:      # renaming does not move it up the list
+            fields["updated"] = time.time()
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE conversations SET {cols} WHERE id=?", (*fields.values(), cid))
 

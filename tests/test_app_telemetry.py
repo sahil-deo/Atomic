@@ -48,3 +48,31 @@ async def test_telemetry_get_stats_and_render(srv):
     assert "Latencies" in md
     assert "Top Tools" in md
     assert "MCP Access" in md
+
+
+async def test_telemetry_for_one_model(srv):
+    rec = srv.db.record_telemetry
+    rec("model", "small", run_id="r1", duration_ms=100, tokens=10)
+    rec("tool", "notes_read_page", run_id="r1", duration_ms=5)
+    rec("model", "big", run_id="r2", duration_ms=900, tokens=90)
+    rec("mcp", "search_web", target="web", run_id="r2", duration_ms=50)
+    # A fallback mid-run: later calls belong to the model that took over.
+    rec("model", "big", run_id="r1", duration_ms=700)
+    rec("tool", "notes_create_page", run_id="r1", duration_ms=7)
+
+    async def stats(**args):
+        return (await srv.core.call_app_tool("telemetry", "get_stats", args, run=make_run(srv)))[0]
+
+    small = await stats(model="small")
+    assert small["models"] == ["big", "small"]
+    assert small["latency"]["model"]["count"] == 1
+    assert small["latency"]["model"]["total_tokens"] == 10
+    assert [t["name"] for t in small["by_tool"]] == ["notes_read_page"]
+    assert small["latency"]["mcp"]["count"] == 0
+
+    big = await stats(model="big")
+    assert big["latency"]["model"]["count"] == 2
+    assert [t["name"] for t in big["by_tool"]] == ["notes_create_page"]
+    assert big["latency"]["mcp"]["count"] == 1
+
+    assert (await stats())["latency"]["model"]["count"] == 3

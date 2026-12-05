@@ -57,6 +57,23 @@ async def read_issue(h, number: int, repo: str = "") -> dict:
             "thread": [{"author": (c.get("user") or {}).get("login"), "body": (c.get("body") or "")[:1500]} for c in comments]}
 
 
+async def open_item(h, repo: str = "", number: int = 0, kind: str = "") -> dict:
+    r = _repo(h, repo)
+    if not number:
+        await h.call("github.read", path=f"repos/{r}")
+        kind = kind if kind in ("issues", "prs") else "readme"
+        await h.call("ui.open", panel="github", params={"repo": r, "kind": kind, "number": None})
+        return {"opened": r}
+    i = await h.call("github.read", path=f"repos/{r}/issues/{int(number)}")   # pull requests are issues here too
+    kind = "prs" if "pull_request" in i else "issues"
+    await h.call("ui.open", panel="github", params={"repo": r, "kind": kind, "number": int(number)})
+    return {"opened": f"{'pull request' if kind == 'prs' else 'issue'} #{int(number)} {i.get('title', '')} in {r}"}
+
+
+def render_opened(result: dict, args: dict) -> str:
+    return f"Opened {result['opened']}."
+
+
 async def create_issue(h, title: str, body: str = "", repo: str = "") -> dict:
     r = _repo(h, repo)
     i = await h.call("github.write", path=f"repos/{r}/issues", body={"title": title, "body": body}, what=f"Open an issue in {r}: {title}")
@@ -200,11 +217,14 @@ APP = App(
     description="Repositories, READMEs, starred & saved repos, issues, and pull requests on GitHub.",
     keywords=("github", "issue", "issues", "pull request", "pull requests", "pr", "prs", "repo", "repository", "repos",
               "starred", "star", "readme", "saved", "bookmark", "merge"),
-    uses={"github.read": {}, "github.write": {}, "github.merge": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
+    uses={"ui.open": {"panel": ["github"]}, "github.read": {}, "github.write": {}, "github.merge": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool("list_issues", "List issues in a repository.", list_issues, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},
              render=render_issues),
         Tool("read_issue", "Read an issue and its comments.", read_issue, {"number": NUM, "repo": REPO}, ("number",)),
+        Tool("open_pr_or_issue", "Open an issue, pull request or repository on screen. For 'open pull request 12'.", open_item,
+             {"repo": {"type": "string", "description": "owner/name from the request"}, "number": {"type": "integer", "description": "issue or pull request number; leave out to open the repository"},
+              "kind": {"type": "string", "enum": ["readme", "issues", "prs"]}}, render=render_opened),
         Tool("create_issue", "Open a new issue.", create_issue, {"title": {"type": "string"}, "body": {"type": "string"}, "repo": REPO}, ("title",)),
         Tool("add_comment", "Comment on an issue or pull request.", add_comment, {"number": NUM, "body": {"type": "string"}, "repo": REPO}, ("number", "body")),
         Tool("list_prs", "List pull requests in a repository.", list_prs, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},

@@ -4,11 +4,13 @@ import { api } from "./api.js";
 import { cardContent } from "./cards.js";
 import * as bar from "./commandbar.js";
 import * as commands from "./commands.js";
-import { closeMenus, h, clear, fill, icon, timeAgo, uiSelect } from "./dom.js";
+import { closeMenus, h, clear, fill, icon, timeAgo, uiPrompt, uiSelect } from "./dom.js";
+import { install as installFx } from "./fx.js";
 import * as keys from "./keys.js";
 import * as layout from "./layout.js";
 import * as panels from "./panels.js";
 import * as settingsModal from "./settings.js";
+import { canPlay, play } from "./sounds.js";
 import { state, on, emit, connect, load as loadLocal, save as saveLocal } from "./store.js";
 import { applyPrefs, watchSystem } from "./theme.js";
 
@@ -25,15 +27,19 @@ layout.mountLayout(workspace);
 
 // toasts
 
-function toast({ text, action }) {
+function toast({ text, action, error }) {
   const dismiss = () => {
     if (t.classList.contains("leaving")) return;
     t.classList.add("leaving");
     setTimeout(() => t.remove(), 220);
   };
-  const t = h("div", { class: "toast" }, h("span", {}, text), action ? h("button", { onclick: () => { action.run(); dismiss(); } }, action.label) : null);
+  const t = h("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null }, h("span", {}, text),
+    action ? h("button", { onclick: () => { action.run(); dismiss(); } }, action.label) : null,
+    error ? h("button", { class: "toast-close", "aria-label": "Dismiss", onclick: () => dismiss() }, "×") : null);
+  // The same error again replaces the one still showing.
+  if (error) [...toasts.querySelectorAll(".toast.error")].filter((x) => x.firstChild.textContent === text).forEach((x) => x.remove());
   toasts.append(t);
-  setTimeout(dismiss, action ? 8000 : 5000);
+  if (!error) setTimeout(dismiss, action ? 8000 : 5000);
   return t;
 }
 on("toast", toast);
@@ -44,7 +50,7 @@ const bellCount = h("span", { class: "bell-count" });
 const bell = h("button", { class: "icon-btn bell-btn", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => toggleNotifications() }, icon("bell", 16), bellCount);
 let notifPop = null;
 
-const markNotifications = (op) => api.post("/api/notifications", { op }).catch((e) => toast({ text: e.message }));
+const markNotifications = (op) => api.post("/api/notifications", { op }).catch((e) => toast({ text: e.message, error: true }));
 
 function drawNotifications() {
   const unread = state.notifications.filter((n) => !n.read).length;
@@ -54,6 +60,7 @@ function drawNotifications() {
   bellCount.textContent = count > 9 ? "9+" : String(count);
   bellCount.hidden = !count;
   bellCount.classList.toggle("wait", !!waiting.length);
+  drawTitle();
   const label = ["Notifications", waiting.length ? `${waiting.length} waiting for approval` : "", unread ? `${unread} unread` : ""].filter(Boolean).join(", ");
   bell.title = label;
   bell.setAttribute("aria-label", label);
@@ -73,6 +80,14 @@ function drawNotifications() {
     : "This browser cannot show desktop notifications.";
 }
 
+// Counts approvals waiting, and replies that finished while the tab was in the background.
+let unseenRuns = 0;
+function drawTitle() {
+  const n = state.approvals.filter((c) => c.status === "waiting").length + unseenRuns;
+  document.title = n ? `(${n}) Atomic` : "Atomic";
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { unseenRuns = 0; drawTitle(); } });
+
 // The browser only asks from a click. Reconnecting tells the server what this page can now do.
 async function allowDesktop() {
   await Notification.requestPermission();
@@ -80,17 +95,18 @@ async function allowDesktop() {
   drawNotifications();
 }
 
-// Asked once in a toast, so it is found without opening the bell.
-function offerDesktop() {
-  if (window.Notification?.permission !== "default" || loadLocal("offeredDesktop", false)) return;
-  saveLocal("offeredDesktop", true);
-  toast({ text: "Get desktop notifications from this browser?", action: { label: "Turn on", run: allowDesktop } });
-}
-
 // The tag is the same in every open page, so several of them still show one notification.
 function showDesktop(m) {
   if (window.Notification?.permission !== "granted") return;
-  const n = new Notification(m.title, { body: m.text, tag: m.id });
+  // Our own sound replaces the system's; if this page may not play one yet, the system's is left on.
+  const own = canPlay(m.sound);
+  const n = new Notification(m.title, { body: m.text, tag: m.id, silent: own || m.sound === "none" });
+  // Every open page gets this, so one of them takes the sound.
+  if (own) navigator.locks.request(`sound-${m.id}`, { ifAvailable: true }, async (lock) => {
+    if (!lock) return;
+    play(m.sound);
+    await new Promise((done) => setTimeout(done, 2000));
+  });
   n.onclick = () => {
     window.focus();
     n.close();
@@ -105,7 +121,7 @@ function approvalItem(card) {
     const buttons = e.currentTarget.parentElement.querySelectorAll("button");
     buttons.forEach((b) => { b.disabled = true; });
     try { await api.post(`/api/approvals/${card.id}`, { approved }); }
-    catch (err) { toast({ text: err.message }); buttons.forEach((b) => { b.disabled = false; }); }
+    catch (err) { toast({ text: err.message, error: true }); buttons.forEach((b) => { b.disabled = false; }); }
   };
   return h("div", { class: "card waiting notif-card", "data-approval": card.id },
     ...cardContent(card),
@@ -178,7 +194,7 @@ function drawTopbar() {
       onclick: async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
-        try { await refresh(); } catch (err) { toast({ text: err.message }); } finally { btn.disabled = false; }
+        try { await refresh(); } catch (err) { toast({ text: err.message, error: true }); } finally { btn.disabled = false; }
       },
     }, icon("refresh", 16)),
     bell);
@@ -192,29 +208,47 @@ async function loadConversations() {
   drawSidebar();
 }
 
+const convFilter = h("input", { class: "conv-filter", type: "search", placeholder: "Search titles", "aria-label": "Search conversations", oninput: () => drawSidebar() });
+
+async function renameConversation(c) {
+  const title = (await uiPrompt({ title: "Rename conversation", value: c.title || "", confirmLabel: "Rename" }))?.trim();
+  if (!title) return;
+  try {
+    await api.patch(`/api/conversations/${c.id}`, { title });
+    await loadConversations();
+    if (state.conversation === c.id) emit("conversation-changed", c.id);
+  } catch (e) { toast({ text: e.message, error: true }); }
+}
+
 function drawSidebar() {
-  const mine = conversations.filter((c) => !deleting.has(c.id) && (c.project || null) === (state.project || null));
+  const here = conversations.filter((c) => !deleting.has(c.id) && (c.project || null) === (state.project || null));
+  const q = convFilter.value.trim().toLowerCase();
+  const mine = here.filter((c) => !q || (c.title || "New conversation").toLowerCase().includes(q));
+  const typing = document.activeElement === convFilter;
   fill(sidebar,
-    h("button", { type: "button", class: "side-automations", onclick: () => openPanel("automations").catch((e) => toast({ text: e.message })) },
+    h("button", { class: "new-chat primary", onclick: () => commands.run("chat.new") }, icon("plus", 14), "New conversation"),
+    h("button", { type: "button", class: "side-automations", onclick: () => openPanel("automations").catch((e) => toast({ text: e.message, error: true })) },
       icon("layers", 14), "Automations"),
-    h("button", { class: "new-chat", onclick: () => commands.run("chat.new") }, icon("plus", 14), "New conversation"),
     h("div", { class: "side-label" }, "Conversations"),
+    here.length || q ? convFilter : null,
     h("ul", { class: "conv-list" }, ...mine.map((c) => {
       const run = state.running[c.id];
       const waiting = state.approvals.some((a) => a.conversation === c.id && a.status === "waiting");
       return h("li", { class: `${c.id === state.conversation ? "active" : ""}`, onclick: () => openConversation(c.id) },
         h("span", { class: "conv-title" }, c.title || "New conversation"),
         waiting ? h("span", { class: "badge wait", title: "Waiting for your approval" }, "approve") : run ? h("span", { class: "spinner", title: "Working" }) : h("span", { class: "conv-time" }, timeAgo(c.updated)),
+        h("button", { class: "icon-btn conv-rename", title: "Rename conversation", onclick: (e) => { e.stopPropagation(); renameConversation(c); } }, icon("edit", 12)),
         h("button", { class: "icon-btn conv-del", title: "Delete conversation", onclick: (e) => { e.stopPropagation(); deleteConversation(c.id); } }, icon("x", 12)));
     })),
-    mine.length ? null : h("p", { class: "side-empty" }, "No conversations yet."));
+    mine.length ? null : h("p", { class: "side-empty" }, q ? "No matches." : "No conversations yet."));
+  if (typing) convFilter.focus();
 }
 
 function deleteConversation(id) {
   const wasOpen = state.conversation === id;
   const title = conversations.find((c) => c.id === id)?.title || "New conversation";
   deleting.set(id, setTimeout(async () => {
-    try { await api.del(`/api/conversations/${id}`); } catch (e) { toast({ text: e.message }); }
+    try { await api.del(`/api/conversations/${id}`); } catch (e) { toast({ text: e.message, error: true }); }
     deleting.delete(id);
     await loadConversations();
   }, 8300));
@@ -251,7 +285,7 @@ async function showChat() {
     await openPanel("chat");
     for (let i = 0; i < 40 && !document.querySelector(".chat-input"); i++) await new Promise((r) => setTimeout(r, 50));
     emit("chat-focus");
-  } catch (e) { toast({ text: e.message }); }
+  } catch (e) { toast({ text: e.message, error: true }); }
 }
 
 let leaderHint = "";
@@ -338,7 +372,7 @@ function toggleLayoutPop(btn) {
         title: `Load ${l.name}`,
         onclick: async () => {
           closeLayoutPop();
-          try { await openSavedLayout(l.name); } catch (err) { toast({ text: err.message }); }
+          try { await openSavedLayout(l.name); } catch (err) { toast({ text: err.message, error: true }); }
         },
       }, icon("layers", 13), h("span", { class: "ui-menu-text" }, l.name)),
       h("button", {
@@ -352,7 +386,7 @@ function toggleLayoutPop(btn) {
             await api.del("/api/layouts", { name: l.name });
             await syncLayoutsList();
             toast({ text: `Deleted layout ${l.name}.` });
-          } catch (err) { toast({ text: err.message }); }
+          } catch (err) { toast({ text: err.message, error: true }); }
         },
       }, icon("trash", 13)))));
   };
@@ -370,7 +404,7 @@ function toggleLayoutPop(btn) {
         await syncLayoutsList();
         toast({ text: `Saved the layout as ${name}.` });
       } catch (err) {
-        toast({ text: err.message });
+        toast({ text: err.message, error: true });
       } finally {
         saveBtn.disabled = false;
       }
@@ -390,7 +424,7 @@ function toggleLayoutPop(btn) {
       "data-preset": name,
       onclick: async () => {
         closeLayoutPop();
-        try { await openPreset(name); } catch (err) { toast({ text: err.message }); }
+        try { await openPreset(name); } catch (err) { toast({ text: err.message, error: true }); }
       },
     }, h("strong", {}, name), h("span", {}, p.hint)))));
 
@@ -454,7 +488,7 @@ function drawStatus() {
     options: panelsList.map(([id, name]) => ({ value: id, label: name, icon: panels.appInfo(id).icon })),
     onchange: async ({ value }) => {
       if (!value) return;
-      try { await openPanel(value); } catch (err) { toast({ text: err.message }); }
+      try { await openPanel(value); } catch (err) { toast({ text: err.message, error: true }); }
     },
   });
 
@@ -476,7 +510,7 @@ function drawStatus() {
     class: "status-btn",
     title: "Settings",
     "aria-label": "Settings",
-    onclick: () => commands.run("settings.open").catch((e) => toast({ text: e.message })),
+    onclick: () => commands.run("settings.open").catch((e) => toast({ text: e.message, error: true })),
   }, icon("gear", 14));
 
   fill(statusbar,
@@ -500,7 +534,7 @@ async function setProject(pid, { keepConversation = false } = {}) {
   drawSidebar();
   const proj = state.projects.find((p) => p.id === pid);
   if (proj?.layout && !keepConversation) {
-    await api.post("/api/layouts", { open: proj.layout }).catch((e) => toast({ text: e.message }));
+    await api.post("/api/layouts", { open: proj.layout }).catch((e) => toast({ text: e.message, error: true }));
   }
 }
 
@@ -513,6 +547,11 @@ function focusedPanel(args) {
 function registerCore() {
   const R = (id, title, run, extra = {}) => commands.register({ id, title, run, ...extra });
   R("bar.open", "Open the command bar", () => bar.open());
+  R("help.shortcuts", "Show keyboard shortcuts", async () => {
+    const items = commands.list().map((c) => ({ label: c.title, hint: keys.describe(c.id), value: c.id })).filter((c) => c.hint);
+    const id = await bar.pick("Keyboard shortcuts", items);
+    if (id) await commands.run(id);
+  }, { when: (e) => !e || !e.target.closest?.("input, textarea, [contenteditable], .bar-overlay") });
   R("chat.new", "New conversation", () => { document.body.classList.remove("show-sidebar"); state.conversation = null; saveLocal("conversation", null); emit("conversation-changed", null); drawSidebar(); showChat(); });
   R("chat.focus", "Focus the chat", showChat);
   R("chat.stop", "Stop the running request", () => emit("chat-stop"), { when: () => !!state.running[state.conversation] && !document.querySelector(".bar-overlay") });
@@ -546,8 +585,25 @@ function registerCore() {
   R("panel.split_right", "Split panel horizontally (side by side)", (args) => splitPanel("right", args));
   R("panel.split_down", "Split panel vertically (top and bottom)", (args) => splitPanel("bottom", args));
   R("panel.split_tab", "Open panel as a tab", (args) => splitPanel("tab", args));
-  R("panel.close", "Close the focused panel", async (args) => {
-    const r = await api.post("/api/layout/op", { op: "close", args: { panel: focusedPanel(args) } });
+  const closed = [];   // what "Reopen" brings back, newest last
+  const closePanel = async (id) => {
+    const leaf = layout.findLeaf(state.layout, id);
+    const beside = layout.findTabGroup(state.layout.root, id)?.children.find((c) => c.id !== id)?.id;
+    const r = await api.post("/api/layout/op", { op: "close", args: { panel: id } });
+    if (leaf) closed.push({ app: leaf.app, params: leaf.params, beside });
+    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  };
+  R("panel.close", "Close the focused panel", (args) => closePanel(focusedPanel(args)));
+  R("panel.close_others", "Close the other tabs", async (args) => {
+    const id = focusedPanel(args);
+    const others = layout.findTabGroup(state.layout.root, id)?.children.map((c) => c.id).filter((x) => x !== id) || [];
+    for (const other of others) await closePanel(other);
+  });
+  R("panel.reopen", "Reopen the last closed panel", async () => {
+    const last = closed.pop();
+    if (!last) return toast({ text: "No closed panel to reopen." });
+    const place = last.beside && layout.findLeaf(state.layout, last.beside) ? { where: "tab", of: last.beside } : layout.placeForNew(last.app);
+    const r = await api.post("/api/layout/op", { op: "open", args: { app: last.app, params: last.params, ...place } });
     if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
   });
   R("panel.close_group", "Close the panel and all its tabs", async (args) => {
@@ -666,11 +722,12 @@ function wireEvents() {
   on("connected", async () => { state.connected = true; drawStatus(); await refresh(); });
   on("disconnected", () => { state.connected = false; drawStatus(); });
   on("server:layout", (m) => { state.layout = m.layout; layout.render(m.layout); });
+  on("server:navigate", (m) => panels.navigate(m.panel, m.params));
   on("server:focus", (m) => { if (m?.panel) emit("panel-focus", m.panel); });
   let layoutToast = null;
   on("server:layout_undo", (m) => {
     layoutToast?.remove();
-    layoutToast = toast({ text: `${m.label}.`, action: { label: "Undo", run: () => api.post("/api/undo", { id: m.id }).catch((e) => toast({ text: e.message })) } });
+    layoutToast = toast({ text: `${m.label}.`, action: { label: "Undo", run: () => api.post("/api/undo", { id: m.id }).catch((e) => toast({ text: e.message, error: true })) } });
   });
   on("server:layouts", async () => { await syncLayoutsList(); });
   on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); drawTopbar(); emit("prefs-changed"); });
@@ -678,7 +735,7 @@ function wireEvents() {
   on("server:projects", async () => { state.projects = await api.get("/api/projects"); drawTopbar(); });
   on("server:settings", async () => { const s = await api.get("/api/state"); state.models = s.models; state.skills = s.skills; emit("models-changed"); });
   on("server:run_started", (m) => { state.running[m.conversation] = { run: m.run }; emit("running-changed"); drawSidebar(); drawStatus(); });
-  on("server:run_done", (m) => { delete state.running[m.conversation]; emit("running-changed"); loadConversations(); drawStatus(); });
+  on("server:run_done", (m) => { if (document.hidden) { unseenRuns++; drawTitle(); } delete state.running[m.conversation]; emit("running-changed"); loadConversations(); drawStatus(); });
   on("server:approval", (m) => { state.approvals.push(m.card); drawSidebar(); drawNotifications(); if (m.card.conversation !== state.conversation) toast({ text: `Waiting for approval: ${m.card.text}`, action: { label: "Open", run: () => openApprovalPlace(m.card) } }); });
   on("server:approval_done", (m) => { state.approvals = state.approvals.filter((c) => c.id !== m.id); drawSidebar(); drawNotifications(); });
   on("server:notification", (m) => {
@@ -693,22 +750,12 @@ function wireEvents() {
   on("server:undone", (m) => toast({ text: `Undid: ${m.label}` }));
   on("panel-focus", (id) => { state.focus = id; for (const [pid, inst] of panels.all()) inst.el.classList.toggle("focused", pid === id); });
   on("ask", async (text) => {
-    const visible = document.querySelector(".chat-input");
-    if (visible) {
-      emit("chat-focus");
-      visible.value = text;
-      visible.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      return;
-    }
-    for (const inst of panels.all().values()) {
-      if (inst.app === "chat" && inst.exposed?.sendText) {
-        inst.exposed.sendText(text);
-        return;
-      }
-    }
+    const chat = () => [...panels.all().values()].find((i) => i.app === "chat" && i.exposed?.sendText);
+    await showChat();
+    chat()?.exposed.sendText(text);
   });
   on("open-conversation", openConversation);
-  on("open-app", (app) => openPanel(app).catch((e) => toast({ text: e.message })));
+  on("open-app", (app) => openPanel(app).catch((e) => toast({ text: e.message, error: true })));
   on("show-chat", showChat);
   on("ask-in-chat", (text) => showChat().then(() => emit("ask", text)));
   on("conversation-changed", () => { drawSidebar(); loadConversations(); });
@@ -733,12 +780,12 @@ async function boot() {
   registerCore();
   setEditing(!!loadLocal("editLayout", false));
   keys.install();
+  installFx();
   wireEvents();
   watchSystem(() => state.prefs);
-  await refresh().catch((e) => toast({ text: e.message }));
+  await refresh().catch((e) => toast({ text: e.message, error: true }));
   api.post("/api/ui/commands", { ids: commands.ids() }).catch(() => {});
   connect();
-  offerDesktop();
   // Allowed or blocked later in the browser's own settings.
   navigator.permissions?.query({ name: "notifications" }).then((p) => { p.onchange = () => { connect(); drawNotifications(); }; }).catch(() => {});
   window.atomic = { state, commands, emit };   // for the smoke check and debugging

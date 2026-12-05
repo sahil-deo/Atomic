@@ -55,7 +55,10 @@ const ICONS = {
   split_down: "M4 5h16v14H4zM4 12h16",
   edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
   chevron_down: "M6 9l6 6 6-6",
+  chevron_left: "M15 6l-6 6 6 6",
+  chevron_right: "M9 6l6 6-6 6",
   check: "M5 13l4 4L19 7",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   grip: "M9 6v.01M9 12v.01M9 18v.01M15 6v.01M15 12v.01M15 18v.01",
   at: "M16 12a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm0 0v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.6 7.2",
@@ -66,6 +69,7 @@ const ICONS = {
   layers: "M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5",
   bot: "M5 8h14v11H5zM12 8V4M9 13h.01M15 13h.01M9 16h6M2 12v3M22 12v3",
   slack: "M10 3L8 21M16 3l-2 18M4 9h17M3 15h17",
+  telegram: "M21 4L3 11l6 2.5L11 20l3-4 5 3.5zM9 13.5L21 4",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 

@@ -18,6 +18,7 @@ export function render(el, ctx) {
   const itemView = h("div", { class: "auto-item" });
   view.append(empty, itemView);
   const main = h("div", { class: "mail-main" }, list, view);
+  ctx.collapsible(main);
   const filters = h("div", { class: "cal-seg", role: "group", "aria-label": "Type" });
   const historyButton = h("button", { type: "button", class: "auto-history", onclick: () => toggleHistory() }, "History");
   const add = uiSelect({ class: "primary auto-new", actionLabel: "+ New", ariaLabel: "New automation",
@@ -63,7 +64,7 @@ export function render(el, ctx) {
     try {
       history = (await Promise.all(Object.values(views).map(async (v) => (await v.history()).map((r) => ({ ...r, type: v.type })))))
         .flat().sort((a, b) => b.at - a.at).slice(0, 100);
-    } catch (e) { return ctx.toast(e.message); }
+    } catch (e) { return ctx.toast(e.message, true); }
     draw();
   }
 
@@ -90,7 +91,9 @@ export function render(el, ctx) {
       icon(r.icon, 14),
       h("div", { class: "sched-item-main" }, h("div", { class: "sched-item-name" }, r.name), h("div", { class: "meta" }, r.sub)),
       h("span", { class: `badge${r.wait ? " wait" : ""}` }, r.badge))));
-    if (!shown.length) list.append(h("li", { class: "app-empty" }, "Nothing here yet."));
+    if (!shown.length) list.append(h("li", { class: "app-empty" }, "Nothing here yet.",
+      h("div", { class: "empty-actions" }, ...TYPES.filter(([t]) => filter === "all" || t === filter).map(([t, label]) =>
+        h("button", { type: "button", onclick: () => create(t) }, `New ${label.toLowerCase()}`)))));
     historyButton.classList.toggle("active", !!history);
     main.classList.toggle("has-detail", openNow || !!history);
     itemView.hidden = !openNow;

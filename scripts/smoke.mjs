@@ -22,7 +22,7 @@ let serverLog = "";
 server.stdout.on("data", (d) => (serverLog += d));
 server.stderr.on("data", (d) => (serverLog += d));
 const profile = mkdtempSync(join(tmpdir(), "atomic-chrome-"));
-const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
+const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--use-mock-keychain", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, ms = 15000) {

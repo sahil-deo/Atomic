@@ -5,5 +5,6 @@
   {"text": "comment 'fixed in main' on issue 12 in octo/demo", "tool": "github_add_comment", "args": {"number": 12, "body": "fixed in main"}},
   {"text": "what pull requests are open in octo/demo?", "tool": "github_list_prs", "args": {"repo": "octo/demo"}},
   {"text": "show me PR 5 in octo/demo", "tool": "github_read_pr", "args": {"number": 5}},
-  {"text": "merge pull request 5 in octo/demo", "tool": "github_merge_pr", "args": {"number": 5, "repo": "octo/demo"}}
+  {"text": "merge pull request 5 in octo/demo", "tool": "github_merge_pr", "args": {"number": 5, "repo": "octo/demo"}},
+  {"text": "open pull request 12 of octo/demo", "tool": "github_open_pr_or_issue", "args": {"repo": "octo/demo", "number": 12}}
 ]

@@ -36,9 +36,7 @@ await suite("Panel layout and status bar", async (page) => {
   assert(await until(() => page.ev("!document.querySelector('.ui-menu')"), 2000), "Escape did not close the context menu");
   await press(await tabPoint("Files"), "middle");
   assert(await until(() => page.ev("!document.querySelector('.panel-files') && !!document.querySelector('.panel-reminders')"), 4000), "middle-click did not close the tab");
-  await fetch(`http://127.0.0.1:${PORT}/api/layout/op`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "open", args: { app: "files", where: "tab", of: await page.ev("document.querySelector('.panel-reminders').dataset.panel") } }),
-  });
+  await page.ev("window.atomic.commands.run('panel.reopen'); true");
   assert(await until(() => page.ev("document.querySelectorAll('.tabbar .tab').length === 2"), 5000), "could not reopen Files as a tab");
   console.log("ok   Tab right-click menu and middle-click close");
 

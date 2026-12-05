@@ -29,5 +29,9 @@ await suite("GitHub", async (page) => {
   await page.ev("document.querySelector('.panel-github .gh-repo-item').click(); true");
   await page.ev("document.querySelector('.panel-github .gh-view .gh-repo-actions .primary').click(); true");
   assert(await until(() => page.ev("(document.querySelector('.panel-github .gh-readme')?.textContent || '').includes('vercel/next.js')"), 4000), "Opening saved repo from Saved tab did not switch to vercel/next.js README");
+  // The repository sidebar opens a repository, and steps aside on the tabs that are repository lists.
+  assert(await page.ev("(() => { const b = document.querySelector('.panel-github .gh-side-item'); return b?.textContent === 'vercel/next.js' && b.classList.contains('sel') && b.offsetParent !== null; })()"), "repository sidebar did not show the open repository");
+  await page.ev("document.querySelector('.panel-github .gh-tabs [data-kind=\"saved\"]').click(); true");
+  assert(await page.ev("document.querySelector('.panel-github .gh-side').offsetParent === null"), "repository sidebar stayed on the Saved tab");
   console.log("ok   GitHub README, Starred repos, Saved repos tab, Issues");
 });

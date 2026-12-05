@@ -4,7 +4,7 @@ await suite("Skills", async (page) => {
   // Create a skill in Settings, pick it from the / menu in chat, and send it.
   await page.ev("document.querySelector('button[title=\"Settings\"]').click(); true");
   assert(await until(() => page.ev("!!document.querySelector('.settings-modal .set-nav')"), 5000), "Settings did not open");
-  await page.ev("[...document.querySelectorAll('.set-nav button')].find((b) => b.textContent === 'Skills').click(); true");
+  await page.ev("[...document.querySelectorAll('.set-nav button')].find((b) => b.textContent === 'Personalize').click(); true");
   assert(await until(() => page.ev("!!document.querySelector('[aria-label=\"Skill name\"]')"), 4000), "Skills page did not render");
   await page.ev(`(() => {
     document.querySelector('[aria-label="Skill name"]').value = 'greet';
@@ -24,5 +24,11 @@ await suite("Skills", async (page) => {
   await page.ev("document.querySelector('.send-btn').click(); true");
   assert(await until(() => page.ev("(document.querySelector('.chat-list')?.textContent || '').includes('Hello from conversation B.')"), 8000), "The skill run did not answer");
   assert(await page.ev("document.querySelector('.chat-list .msg.user').textContent === '/greet'"), "The chat should show what was typed");
+  await page.ev("document.querySelector('button[title=\"Settings\"]').click(); true");
+  assert(await until(() => page.ev("!!document.querySelector('.set-nav button')"), 5000), "Settings did not reopen");
+  await page.ev("[...document.querySelectorAll('.set-nav button')].find((b) => b.textContent === 'Personalize').click(); true");
+  assert(await until(() => page.ev("!!document.querySelector('.set-tabs')"), 5000), "Personalize has no tabs");
+  await page.ev("[...document.querySelectorAll('.set-tabs button')].find((b) => b.textContent === 'Memory').click(); true");
+  assert(await until(() => page.ev("(document.querySelector('.set-body h3')?.textContent || '').includes('Remembered facts') && !document.querySelector('[aria-label=\"Skill name\"]')"), 4000), "The Memory tab did not render");
   console.log("ok   Skills (create in settings, pick from the / menu, run)");
 });

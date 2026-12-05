@@ -201,7 +201,7 @@ async def test_desktop_notification_goes_to_one_place(monkeypatch):
 
     system = []
 
-    async def fake(title, text):
+    async def fake(title, text, sound):
         system.append(title)
         return True
 

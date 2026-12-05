@@ -93,7 +93,7 @@ export function render(el, ctx) {
     ctx.state.accounts = [...selectedAccounts];
     acctBtn.title = `Calendar account settings (${selectedAccounts.length}/${allAccounts.length} active)`;
     acctModalSync?.();
-    await api.put("/api/prefs", { app_accounts: { gcal: selectedAccounts } }).catch((e) => ctx.toast(e.message));
+    await api.put("/api/prefs", { app_accounts: { gcal: selectedAccounts } }).catch((e) => ctx.toast(e.message, true));
     load();
   }
 
@@ -240,6 +240,21 @@ export function render(el, ctx) {
     return s === key;
   }
 
+  // An event to open once its days are loaded.
+  let wanted = ctx.params.event ? { id: ctx.params.event, account: ctx.params.account } : null;
+
+  async function openWanted() {
+    const w = wanted;
+    wanted = null;
+    let e = events.find((x) => x.id === w.id && (!w.account || !x.account || x.account === w.account));
+    if (!e) {
+      const account = w.account || selectedAccounts[0] || allAccounts[0] || "";
+      try { e = { ...(await ctx.call("get_event", { id: w.id, account })), account }; }
+      catch (err) { ctx.toast(err.message, true); return; }
+    }
+    openEvent(e);
+  }
+
   async function load() {
     try {
       const [a, p] = await Promise.all([api.get("/api/accounts"), api.get("/api/prefs").catch(() => null)]);
@@ -252,7 +267,7 @@ export function render(el, ctx) {
         modalBox.replaceChildren();
         return;
       }
-    } catch (e) { ctx.toast(e.message); return; }
+    } catch (e) { ctx.toast(e.message, true); return; }
     const rng = viewRange();
     ctx.setParams({ account: selectedAccounts[0] || "", accounts: selectedAccounts, mode, day: iso(anchor) });
     label.textContent = rng.title;
@@ -267,6 +282,7 @@ export function render(el, ctx) {
     if (selected) selected = events.find((x) => sameEv(x, selected)) || selected;
     drawView(rng);
     drawModal();
+    if (wanted) openWanted();
   }
 
   function openEvent(e) {
@@ -441,7 +457,7 @@ export function render(el, ctx) {
     let target = ev;
     if (wholeSeries && ev.series_id) {
       try { target = await ctx.call("get_event", { id: ev.series_id, account: evAccount }); }
-      catch (err) { ctx.toast(err.message); return; }
+      catch (err) { ctx.toast(err.message, true); return; }
     }
     const allday = isAllDay(target);
     detailMode = "edit";
@@ -477,7 +493,7 @@ export function render(el, ctx) {
       ctx.toast(msg || "Deleted event.");
       closeDetail();
       await load();
-    } catch (err) { ctx.toast(err.message); }
+    } catch (err) { ctx.toast(err.message, true); }
   }
 
   function drawModal() {
@@ -589,7 +605,7 @@ export function render(el, ctx) {
               ctx.toast("Created event.");
             }
             await load();
-          } catch (err) { ctx.toast(err.message); }
+          } catch (err) { ctx.toast(err.message, true); }
         } },
         field("Title", titleI),
         acctFieldSel ? field("Calendar", acctFieldSel) : null,
@@ -619,7 +635,7 @@ export function render(el, ctx) {
     context: () => (selected
       ? { label: selected.title, detail: `event_id=${selected.id}, when=${selected.when}${selected.account ? `, account=${selected.account}` : ""}` }
       : { label: `${mode} · ${iso(viewRange().start)}`, detail: `mode=${mode}, start=${iso(viewRange().start)}` }),
-    navigate: (p) => { if (p.day) anchor = new Date(`${p.day.slice(0, 10)}T00:00:00`); if (p.mode) { mode = p.mode; syncModeButtons(); } load(); },
+    navigate: (p) => { if (p.event) wanted = { id: p.event, account: p.account }; if (p.day) anchor = new Date(`${p.day.slice(0, 10)}T00:00:00`); if (p.mode) { mode = p.mode; syncModeButtons(); } load(); },
   });
   const onKey = (ev) => {
     if (ev.key === "Escape" && detailMode && !document.querySelector(".bar-overlay")) {

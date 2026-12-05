@@ -34,6 +34,7 @@ export function pick(placeholder, items, { allowText = false, textLabel = "Ask A
       clear(ul);
       shown.slice(0, 50).forEach((it, i) => ul.append(h("li", { class: i === sel ? "sel" : "", role: "option",
         onpointerdown: (e) => { e.preventDefault(); done(it.value); } }, h("span", {}, it.label), it.hint ? h("kbd", {}, it.hint) : null)));
+      ul.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
       if (!shown.length) ul.append(h("li", { class: "empty" }, "No matches"));
     };
     input.addEventListener("input", () => { sel = 0; draw(); });
@@ -69,6 +70,6 @@ export async function open() {
     if (v.id) await commands.run(v.id);
     else if (v.text) emit("ask", v.text);
   } catch (e) {
-    emit("toast", { text: e.message });
+    emit("toast", { text: e.message, error: true });
   }
 }

@@ -12,13 +12,13 @@ import json
 import logging
 import time
 
+from . import watching
 from .agent import prompt as P
 from .agent import skills
 from .agent.loop import ToolResult, run_agent
 from .agent.providers import ProviderError, profile_for
 from .agent.run import Run
 from .agent.tools import ModelTool, ToolSet
-from .automations import headline, item_key, source
 from .core.errors import Denied, ToolError
 from .core.notify import notify_owner
 from .core.registry import CoreTool
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 """
 OWNER = "agent"
 log = logging.getLogger("atomic")
-WATCH = ("slack", "email", "github_issue", "github_pr")
+WATCH = ("slack", "telegram", "email", "github_issue", "github_pr")
 NOT_FOR_AGENTS = {"agents", "automations", "ui", "memory", "skills", "tools"}
 CHECK_MINUTES = 2
 KEEP_LOG = 600
@@ -265,31 +265,26 @@ class Agents:
 
     # watching
 
-    async def _read(self, tool: str, args: dict, aid: str):
-        app, name = tool.split("_", 1)
-        run = Run(f"{OWNER}:{aid}", self.srv.bus, dict(self.srv.settings.get("budgets")))
-        value, _ = await self.srv.core.call_app_tool(app, name, args, run=run)
-        return value
-
     async def _items(self, w: dict, aid: str) -> dict:
-        """{key: item} now at what is watched."""
-        what = w["what"]
-        if what == "slack":
-            found = (await self._read("slack_read_channel", {"channel": w["target"]}, aid))["messages"]
-            if w["ts"]:
-                found += (await self._read("slack_read_thread", {"channel": w["target"], "ts": w["ts"]}, aid))["messages"]
+        """{key: item} now at what is watched, oldest first."""
+        what, target = w["what"], w["target"]
+        slack, chat = what == "slack", what in ("slack", "telegram")
+        when = {"type": f"{what}_message" if chat else what, "channel": target if chat else "",
+                "repo": target if what.startswith("github") else "", "from": target if what == "email" else ""}
+        new_run = lambda: Run(f"{OWNER}:{aid}", self.srv.bus, dict(self.srv.settings.get("budgets")))
+        found = reversed(await watching.look(self.srv, when, new_run, thread=w["ts"]))
+        if slack:   # keyed by ts, which also names the agent's own messages and the thread it started
             return {m["ts"]: m for m in found if float(m["ts"]) > w["since"]}
-        when = {"type": what, "repo": w["target"] if what.startswith("github") else "", "from": w["target"] if what == "email" else ""}
-        result = await self._read(*source(when), aid)
-        if what != "email":
-            result = result["issues" if what == "github_issue" else "pulls"]
-        return {item_key(when, i): i for i in result}
+        if what == "telegram":   # Telegram counts whole seconds. In Saved Messages its own sends show up too.
+            mine = set(self.get(aid)["sent"])
+            return {str(m["id"]): m for m in found if m["ts"] >= int(w["since"]) and not (m["out"] and str(int(m["ts"])) in mine)}
+        return {watching.item_key(when, i): i for i in found}
 
     async def watch(self, aid: str, what: str, target: str = "", ts: str = "", hours: float = 12) -> dict:
         if what not in WATCH:
             raise ToolError(f"It can watch: {', '.join(WATCH)}.")
-        if what == "slack" and not target:
-            raise ToolError("Which Slack channel or person?")
+        if what in ("slack", "telegram") and not target:
+            raise ToolError(f"Which {what.title()} {'channel or person' if what == 'slack' else 'chat'}?")
         now = self.srv.core.now().timestamp()
         try:
             since = float(ts) if ts else now
@@ -297,7 +292,7 @@ class Agents:
             raise ToolError("ts is the number you got back when you sent the message.")
         w = {"what": what, "target": target, "ts": ts, "since": since, "until": now + min(max(hours, 0.1), 24 * 14) * 3600, "seen": []}
         found = await self._items(w, aid)
-        if what != "slack":
+        if what not in ("slack", "telegram"):
             w["seen"] = list(found)   # only what arrives from now on
         a = self.get(aid)
         others = [x for x in a["watches"] if (x["what"], x["target"], x["ts"]) != (what, target, ts)]
@@ -322,9 +317,9 @@ class Agents:
             over = now >= w["until"]
             self._save_watch(aid, None if over else {**w, "seen": [*w["seen"], *(k for k, _ in fresh)], "error": None}, w)
             if fresh:
-                when = {"type": "slack_message" if w["what"] == "slack" else w["what"]}
-                lines = "\n".join(f"- {headline(when, i)}" for _, i in sorted(fresh)[-20:])
-                app = {"slack": "slack", "email": "gmail"}.get(w["what"], "github")
+                when = {"type": f"{w['what']}_message" if w["what"] in ("slack", "telegram") else w["what"]}
+                lines = "\n".join(f"- {watching.headline(when, i)}" for _, i in fresh[-20:])
+                app = {"slack": "slack", "telegram": "telegram", "email": "gmail"}.get(w["what"], "github")
                 entry = self.log(aid, "reply", f"New on {label}:\n{lines}")
                 self.post(aid, f"New on {label}, which you are watching:\n{lines}", f"New on {label}",
                           untrusted=[[f"{app} watch", label]], apps=[app], entry=entry)
@@ -358,15 +353,15 @@ class Agents:
             a = self.update(aid, question={"text": question[:500], "options": [str(o)[:60] for o in options or []][:5]})
             run.asked = True
             self.log(aid, "question", question)
-            self.srv.bus.publish("notification", title=f"{a['name']} asks", text=question[:200])
-            await notify_owner(self.srv.bus, f"{a['name']} asks", question[:200], app="automations")
+            self.srv.bus.publish("notification", title=f"{a['name']} asks", text=question[:200], app="automations", always=True)
+            await notify_owner(self.srv.bus, f"{a['name']} asks", question[:200], app="automations", always=True)
             return "Asked. Stop now: you will be woken with the answer."
 
         async def tell_owner(message: str) -> str:
             name = self.get(aid)["name"]
             run.told = True
             self.log(aid, "told", message)
-            self.srv.bus.publish("notification", title=name, text=message[:300])
+            self.srv.bus.publish("notification", title=name, text=message[:300], app="automations")
             await notify_owner(self.srv.bus, name, message[:300], app="automations")
             return "The owner was told."
 
@@ -390,10 +385,10 @@ class Agents:
                  {"question": text, "options": {"type": "array", "items": text, "description": "short answers to offer"}},
                  ["question"], ask_owner),
             tool("tell_owner", "Notify the owner.", {"message": text}, ["message"], tell_owner),
-            tool("watch", "Wake me when something new arrives, such as replies to a Slack message.",
+            tool("watch", "Wake me when something new arrives, such as replies to a Slack or Telegram message.",
                  {"what": {"type": "string", "enum": list(WATCH)},
-                  "target": {"type": "string", "description": "Slack channel, email sender or owner/name repository"},
-                  "ts": {"type": "string", "description": "ts of your Slack message, to get its replies"},
+                  "target": {"type": "string", "description": "Slack channel, Telegram chat, email sender or owner/name repository"},
+                  "ts": {"type": "string", "description": "ts of the message you sent, to get replies"},
                   "hours": {"type": "number", "description": "how long, default 12"}}, ["what"], watch),
             tool("stop_watching", "Stop watching everything.", {}, [], stop_watching),
             tool("save_notes", "Replace your notes, which you get back every time you wake.", {"notes": text}, ["notes"], save_notes),
@@ -476,7 +471,7 @@ class Agents:
                 # The result of a round it was started for, unless it already asked or told the owner.
                 if a.get("report") and event.get("cause") in ("Schedule", "Run now") and not run.asked and not run.told \
                         and not turn.notice:
-                    srv.bus.publish("notification", title=a["name"], text=turn.answer[:500])
+                    srv.bus.publish("notification", title=a["name"], text=turn.answer[:500], app="automations")
                     await notify_owner(srv.bus, a["name"], turn.answer[:300], app="automations")
             if turn.notice:
                 failed = None if turn.notice == "Stopped." else turn.notice
@@ -497,9 +492,6 @@ class Agents:
             self.current.pop(aid, None)
             self.active.pop(aid, None)
             self.changed()
-        if failed:
-            srv.bus.publish("notification", title=f"{a['name']} had a problem", text=failed[:200])
-            await notify_owner(srv.bus, f"Atomic: {a['name']} had a problem", failed[:180], app="automations")
 
 
 def _adopt(agents: Agents, runs: list[dict], *, name: str, task: str, spec: dict, project: str | None, enabled: bool,

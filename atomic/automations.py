@@ -1,9 +1,9 @@
 """Automations: when something new arrives, optionally let the model judge it and write about it, then do one thing.
 
-  when: a new GitHub issue or pull request, email or Slack message (anything on a schedule is an agent)
+  when: a new GitHub issue or pull request, email, Slack or Telegram message (anything on a schedule is an agent)
   only_if: optional condition in plain words, which the model answers yes or no
   ask:  optional words for the model, which gets the whole item and has no tools
-  then: notify, post to Slack (asks first, each time) or add to a note
+  then: notify, post to Slack or Telegram (asks first, each time) or add to a note
 """
 from __future__ import annotations
 
@@ -13,11 +13,13 @@ import json
 import re
 import time
 
+from . import watching
 from .agent.run import Cancelled, Run
 from .core.errors import Denied, ToolError
 from .core.notify import notify_owner
 from .core.registry import CoreTool
 from .db import new_id
+from .watching import headline, item_key, source
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS automations (id TEXT PRIMARY KEY, value TEXT NOT NULL, created REAL NOT NULL);
@@ -27,43 +29,18 @@ CREATE TABLE IF NOT EXISTS automation_runs (
   status TEXT NOT NULL, test INTEGER NOT NULL DEFAULT 0, data TEXT NOT NULL, steps TEXT NOT NULL DEFAULT '[]', error TEXT);
 """
 OWNER = "automation"
-WHEN = ("github_issue", "github_pr", "email", "slack_message")
-THEN = ("notify", "slack", "note")
+WHEN = ("github_issue", "github_pr", "email", "slack_message", "telegram_message")
+THEN = ("notify", "slack", "telegram", "note")
 CHECK_MINUTES = 5
 MAX_NEW_ITEMS = 10      # per check; the rest are picked up by the next one
 MAX_ITEM = 8000         # characters of an item given to the model
 KEEP_RUNS = 50
 
 
-def source(when: dict) -> tuple[str, dict]:
-    """The app tool that lists what is watched, and its arguments."""
-    if when["type"] in ("github_issue", "github_pr"):
-        tool = "github_list_prs" if when["type"] == "github_pr" else "github_list_issues"
-        return tool, {"repo": when["repo"]} if when["repo"] else {}
-    if when["type"] == "email":
-        args = {"sender": when["from"]} if when["from"] else {}
-        return "gmail_search_mail", {**args, "account": when["account"]} if when.get("account") else args
-    return "slack_read_channel", {"channel": when["channel"]}
-
-
-def item_key(when: dict, item: dict) -> str:
-    field = {"github_issue": "number", "github_pr": "number", "email": "id", "slack_message": "ts"}[when["type"]]
-    return f"{field}:{item[field]}"
-
-
 def marker(when: dict, accounts: list[str] = ()) -> str:
     """Remembered with the seen items, so that changing what is watched starts afresh."""
     # With all accounts, adding or removing one also starts afresh, so its old mail is not reported.
     return "source:" + hashlib.sha256(json.dumps([*source(when), *([sorted(accounts)] if accounts else [])], sort_keys=True).encode()).hexdigest()[:12]
-
-
-def headline(when: dict, item: dict) -> str:
-    if when["type"] in ("github_issue", "github_pr"):
-        return f"#{item['number']} {item.get('title', '')} (by {item.get('author') or 'unknown'})"
-    if when["type"] == "email":
-        to = f" (to {item['account']})" if item.get("account") else ""
-        return f"{item.get('subject', '')} — {item.get('from', '')}{to}"
-    return f"{item.get('from', '')}: {item.get('text', '')}"[:200]
 
 
 class Automations:
@@ -117,7 +94,7 @@ class Automations:
         w, t = raw.get("when") or {}, raw.get("then") or {}
         kind = w.get("type")
         if kind not in WHEN:
-            raise ToolError("Say what to watch: a new GitHub issue, email or Slack message. For a schedule, add an agent.")
+            raise ToolError("Say what to watch: a new GitHub issue, email, Slack or Telegram message. For a schedule, add an agent.")
         text = lambda d, k: str(d.get(k) or "").strip()
         ask = str(raw.get("ask") or "").strip()[:4000]
         if kind in ("github_issue", "github_pr"):
@@ -126,6 +103,11 @@ class Automations:
         elif kind == "email":
             when = {"type": kind, "from": text(w, "from"), "account": text(w, "account")}
             name = f"New email from {when['from']}" if when["from"] else "New email"
+        elif kind == "telegram_message":
+            when = {"type": kind, "channel": text(w, "channel")}
+            if not when["channel"]:
+                raise ToolError("Which Telegram chat should it watch?")
+            name = f"New Telegram message in {when['channel']}"
         else:
             when = {"type": kind, "channel": text(w, "channel")}
             if not when["channel"]:
@@ -133,13 +115,17 @@ class Automations:
             name = f"New message in {when['channel']}"
         do = t.get("type") or "notify"
         if do not in THEN:
-            raise ToolError("It can notify you, post to Slack or add to a note.")
+            raise ToolError("It can notify you, post to Slack or Telegram, or add to a note.")
         then = {"type": do}
         if do != "notify":
-            key = "channel" if do == "slack" else "page"
+            key = "page" if do == "note" else "channel"
             then[key] = text(t, key)
             if not then[key]:
-                raise ToolError("Which Slack channel should it post to?" if do == "slack" else "Which note should it add to?")
+                raise ToolError({"slack": "Which Slack channel should it post to?", "telegram": "Which Telegram chat should it send to?",
+                                 "note": "Which note should it add to?"}[do])
+        # What you send to Saved Messages counts as new there, so this pair would feed itself.
+        if kind == "telegram_message" and do == "telegram" and {when["channel"].lower(), then["channel"].lower()} <= {"me", "saved", "saved messages"}:
+            raise ToolError("It cannot send to Saved Messages while watching it. Choose another chat or action.")
         return {"id": old["id"] if old else "a" + new_id()[:8], "name": text(raw, "name")[:80] or name, "when": when, "ask": ask,
                 "only_if": str(raw.get("only_if") or "").strip()[:1000],
                 "then": then, "enabled": bool(old and old["enabled"]), "project": (old or {}).get("project"),
@@ -160,7 +146,8 @@ class Automations:
     def summary(self, a: dict) -> str:
         starts = f"checked every {CHECK_MINUTES} minutes"
         then = a["then"]
-        ends = {"notify": "notify me", "slack": f"post to {then.get('channel')}", "note": f"add to {then.get('page')}"}[then["type"]]
+        ends = {"notify": "notify me", "slack": f"post to {then.get('channel')}",
+                "telegram": f"send to {then.get('channel')} on Telegram", "note": f"add to {then.get('page')}"}[then["type"]]
         return f"{starts}, then {ends}"
 
     def _spawn(self, coro) -> None:
@@ -174,30 +161,11 @@ class Automations:
         return run
 
     async def _call(self, tool: str, args: dict, run: Run):
-        app, name = tool.split("_", 1)
-        value, _ = await self.srv.core.call_app_tool(app, name, args, run=run)
-        return value
-
-    def watched_accounts(self, when: dict) -> list[str]:
-        """The addresses behind "all accounts" (*); empty for one account or the main one."""
-        if when.get("account") != "*":
-            return []
-        return [x["email"] for x in self.db.kv_get("google_accounts", [])]
+        return await watching.call(self.srv, tool, args, run)
 
     async def items(self, a: dict) -> list[dict]:
         """What is at the source now, newest first."""
-        everyone = self.watched_accounts(a["when"])
-        if everyone:
-            found = []
-            for email in everyone:
-                tool, args = source({**a["when"], "account": email})
-                found += await self._call(tool, args, self._new_run(a))
-            return sorted(found, key=lambda m: m.get("ts", 0), reverse=True)
-        result = await self._call(*source(a["when"]), self._new_run(a))
-        kind = a["when"]["type"]
-        if kind in ("github_issue", "github_pr"):
-            return result["issues" if kind == "github_issue" else "pulls"]
-        return list(reversed(result["messages"])) if kind == "slack_message" else result
+        return await watching.look(self.srv, a["when"], lambda: self._new_run(a))
 
     async def on_timer(self, row: dict, missed: bool = False) -> None:
         a = self.get(row["key"])
@@ -206,8 +174,7 @@ class Automations:
         try:
             fresh = await self.check(a)
         except (ToolError, Denied) as e:
-            if a.get("check_error") != str(e):   # tell the owner once, not every few minutes
-                self.srv.bus.publish("notification", title=f"{a['name']} cannot check", text=str(e)[:200])
+            if a.get("check_error") != str(e):   # shown on the rule, not sent as a notification
                 self.put({**a, "check_error": str(e)[:300]})
                 self.changed()
             return
@@ -217,7 +184,7 @@ class Automations:
         """New items, oldest first, now marked as seen. The first look only remembers what is there."""
         found = {item_key(a["when"], i): i for i in await self.items(a)}
         seen = {r["key"] for r in self.db.q("SELECT key FROM automation_seen WHERE automation=?", (a["id"],))}
-        mark = marker(a["when"], self.watched_accounts(a["when"]))
+        mark = marker(a["when"], watching.accounts(self.srv, a["when"]))
         first = mark not in seen
         if first:
             self.db.x("DELETE FROM automation_seen WHERE automation=?", (a["id"],))
@@ -272,9 +239,6 @@ class Automations:
             self.db.x("DELETE FROM automation_runs WHERE automation=? AND id NOT IN "
                       "(SELECT id FROM automation_runs WHERE automation=? ORDER BY id DESC LIMIT ?)", (a["id"], a["id"], KEEP_RUNS))
             self.changed()
-        if status == "failed" and not test:
-            self.srv.bus.publish("notification", title=f"{a['name']} failed", text=error[:200])
-            await notify_owner(self.srv.bus, f"Atomic: {a['name']} failed", error[:180], app="automations")
 
     async def _read(self, a: dict, item: dict | None, run: Run) -> tuple[str | None, dict | None]:
         """The app the item came from and the whole item, fetched only if the model will see it."""
@@ -348,10 +312,12 @@ class Automations:
     async def _then(self, a: dict, text: str, run: Run) -> None:
         then = a["then"]
         if then["type"] == "notify":
-            self.srv.bus.publish("notification", title=a["name"], text=text[:500])
+            self.srv.bus.publish("notification", title=a["name"], text=text[:500], app="automations")
             await notify_owner(self.srv.bus, a["name"], text[:500], app="automations")
         elif then["type"] == "slack":
             await self._call("slack_send_message", {"channel": then["channel"], "text": text}, run)
+        elif then["type"] == "telegram":
+            await self._call("telegram_send_message", {"chat": then["channel"], "text": text[:4000]}, run)
         else:
             run.granted = True   # the owner chose this note; it stays inside Atomic
             try:

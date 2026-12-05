@@ -131,6 +131,16 @@ async def read_page(h, page: str) -> dict:
     return await _find_page(h, page)
 
 
+async def open_page(h, page: str) -> dict:
+    p = await _find_page(h, page)
+    await h.call("ui.open", panel="notes", params={"page": p["id"]})
+    return {"opened": p["title"], "id": p["id"]}
+
+
+def render_opened_page(result: dict, args: dict) -> str:
+    return f"Opened the note “{result['opened']}”."
+
+
 def render_page(result: dict, args: dict) -> str:
     sections = [f"# {result['title']}"]
     for b in result.get("blocks", []):
@@ -232,7 +242,7 @@ APP = App(
     icon="edit",
     description="Simple Notion-like pages with text, lists, toggles, and tables.",
     keywords=("note", "notes", "page", "pages", "memo", "jot"),
-    uses={"db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
+    uses={"ui.open": {"panel": ["notes"]}, "db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool(
             "create_page",
@@ -241,6 +251,8 @@ APP = App(
             {"title": {"type": "string"}, "text": {"type": "string"}},
             ("title",),
         ),
+        Tool("open_page", "Open one note page on screen in the Notes panel.", open_page,
+             {"page": {"type": "string", "description": "words from the page title"}}, ("page",), render=render_opened_page),
         Tool("list_pages", "List all note pages (only when no specific note is named).", list_pages, render=render_pages),
         Tool(
             "read_page",

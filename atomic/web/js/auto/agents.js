@@ -27,7 +27,7 @@ export function agents(base, host) {
   const status = (a) => (a.question ? "asks you" : a.waiting ? "approve" : a.running ? "Working" : a.watches.length ? "Watching" : a.enabled ? "On" : "Off");
 
   async function act(tool, args, done) {
-    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); return true; } catch (e) { ctx.toast(e.message); return false; }
+    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); return true; } catch (e) { ctx.toast(e.message, true); return false; }
   }
 
   const when = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -92,7 +92,7 @@ export function agents(base, host) {
 
   function approvalCards(a) {
     return approvals.filter((c) => c.conversation === `agent:${a.id}`).map((c) => {
-      const answer = (approved) => ctx.api.post(`/api/approvals/${c.id}`, { approved }).then(load).catch((e) => ctx.toast(e.message));
+      const answer = (approved) => ctx.api.post(`/api/approvals/${c.id}`, { approved }).then(load).catch((e) => ctx.toast(e.message, true));
       return h("div", { class: "card waiting" }, ...cardContent(c),
         h("div", { class: "card-actions" }, button("Approve", () => answer(true), "primary"), button("Deny", () => answer(false))));
     });
@@ -140,11 +140,11 @@ export function agents(base, host) {
     const mine = ++showing;
     let data = { entries: [], runs: [] };
     if (!selected) return;
-    try { data = await ctx.call("agent_activity", { agent: selected }); } catch (e) { ctx.toast(e.message); }
+    try { data = await ctx.call("agent_activity", { agent: selected }); } catch (e) { ctx.toast(e.message, true); }
     const a = current();
     if (mine !== showing || edit || !a) return;
     if (chat?.id !== a.id) chat = buildChat(a.id);
-    if (chat.root.parentNode !== view) view.replaceChildren(chat.root);
+    if (chat.root.parentNode !== view) { view.replaceChildren(chat.root); chat.drawn = ""; }   // put back: show the latest again
     const tabButton = (id, label) => button(label, () => { tab = id; drawDetail(); }, `agent-tab${tab === id ? " sel" : ""}`);
     chat.head.replaceChildren(
       button("←", () => host.close(), "pane-back-btn"),
@@ -191,7 +191,7 @@ export function agents(base, host) {
       apps = found;
       models = Object.keys(state.models?.saved || {});
       if (edit) drawEditor();
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   const input = (key, attrs = {}) => h("input", { ...attrs, "aria-label": attrs.label, value: edit[key], oninput: (e) => { edit[key] = e.target.value; } });
@@ -233,13 +233,13 @@ export function agents(base, host) {
       view.replaceChildren();
       chat = null;
       await load();
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function load() {
     try {
       [items, approvals] = await Promise.all([ctx.call("details"), ctx.api.get("/api/state").then((s) => s.approvals)]);
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
     if (selected && !current()) selected = null;
     host.changed();
     if (!edit) drawDetail();   // never redraw over what is being typed

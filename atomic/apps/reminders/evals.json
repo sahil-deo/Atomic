@@ -10,5 +10,6 @@
   {"text": "move the reminder for the gym to-do to tomorrow at 7am", "tool": "reminders_change_reminder", "args": {"todo": "gym", "when": "tomorrow"}},
   {"text": "snooze the dentist reminder for 15 minutes", "tool": "reminders_snooze_reminder", "args": {"todo": "dentist", "minutes": 15}},
   {"text": "delete the todo about the gym", "tool": "reminders_delete_todo", "args": {"todo": "gym"}},
-  {"text": "hi there, how's it going?", "tool": null}
+  {"text": "hi there, how's it going?", "tool": null},
+  {"text": "open the dentist to-do", "tool": "reminders_open_todo", "args": {"todo": "dentist"}}
 ]

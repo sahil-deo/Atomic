@@ -18,6 +18,7 @@ export function render(el, ctx) {
   const list = h("ul", { class: "app-list slk-side" });
   const view = h("div", { class: "slk-view" });
   const main = h("div", { class: "mail-main" }, list, view);
+  ctx.collapsible(main);
   el.append(h("div", { class: "slk" },
     h("form", { class: "app-toolbar", onsubmit: (e) => { e.preventDefault(); query = search.value.trim(); thread = ""; load(); } },
       search, h("button", { type: "button", class: "icon-btn", title: "Refresh", "aria-label": "Refresh", onclick: () => refresh() }, icon("refresh", 15))),
@@ -153,7 +154,7 @@ export function render(el, ctx) {
           await ctx.call(tool, { ...args, text });
           drafts.delete(key);
           await load();
-        } catch (err) { ctx.toast(err.message); send.disabled = false; }
+        } catch (err) { ctx.toast(err.message, true); send.disabled = false; }
       },
     }, suggest, input, send);
 

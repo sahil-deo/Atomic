@@ -28,6 +28,7 @@ export function render(el, ctx) {
   const list = h("ul", { class: "app-list notes-list" });
   const editor = h("div", { class: "notes-editor" });
   const mainBox = h("div", { class: "notes-main" }, list, editor);
+  ctx.collapsible(mainBox);
 
   el.append(
     h(
@@ -49,6 +50,18 @@ export function render(el, ctx) {
       mainBox,
     ),
   );
+
+  // Text widths change once the web font has loaded.
+  document.fonts?.ready.then(() => editor.querySelectorAll("textarea").forEach((t) => autoSize(t)));
+
+  let editorWidth = 0;
+  const resizer = new ResizeObserver(() => {
+    if (editor.clientWidth === editorWidth) return;
+    editorWidth = editor.clientWidth;
+    editor.querySelectorAll("textarea").forEach(autoSize);
+  });
+  resizer.observe(editor);
+  ctx.onClose(() => resizer.disconnect());
 
   function newBlockId() {
     return "b" + Math.random().toString(36).slice(2, 10);
@@ -97,7 +110,7 @@ export function render(el, ctx) {
       setStatus("Saved");
     } catch (e) {
       setStatus("Save failed");
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
     } finally {
       pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
     }
@@ -125,7 +138,7 @@ export function render(el, ctx) {
       await loadPages(false);
       drawEditor(true);
     } catch (e) {
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
     } finally {
       pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
     }
@@ -143,7 +156,7 @@ export function render(el, ctx) {
       }
       await loadPages();
     } catch (e) {
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
     }
   }
 
@@ -165,11 +178,12 @@ export function render(el, ctx) {
       drawList();
       drawEditor();
     } catch (e) {
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
     }
   }
 
   function drawList() {
+    searchInput.hidden = !pages.length;
     const visible = filter
       ? pages.filter((p) => p.title.toLowerCase().includes(filter))
       : pages;
@@ -213,7 +227,8 @@ export function render(el, ctx) {
         h(
           "li",
           { class: "app-empty" },
-          pages.length ? "No matching pages." : "No pages yet. Create one above.",
+          pages.length ? "No matching pages." : "No pages yet.",
+          pages.length ? null : h("div", { class: "empty-actions" }, h("button", { type: "button", onclick: () => newTitle.focus() }, "Write your first page")),
         ),
       );
     }
@@ -274,10 +289,8 @@ export function render(el, ctx) {
     const drawItems = (focusIdx = null) => {
       wrap.replaceChildren(
         ...block.items.map((item, idx) => {
-          const inp = h("input", {
-            type: "text",
-            class: isChecklist ? "notes-check-text" : "",
-            value: item.text || "",
+          const inp = wrapField(item.text || "", {
+            class: isChecklist ? "notes-item-text notes-check-text" : "notes-item-text",
             placeholder: isChecklist ? "To-do item…" : "List item…",
             oninput: (e) => {
               block.items[idx].text = e.target.value;
@@ -354,7 +367,7 @@ export function render(el, ctx) {
         ),
       );
       if (focusIdx !== null) {
-        const inputs = wrap.querySelectorAll('.notes-list-row input[type="text"]');
+        const inputs = wrap.querySelectorAll(".notes-item-text");
         if (inputs[focusIdx]) inputs[focusIdx].focus();
       }
     };
@@ -362,9 +375,32 @@ export function render(el, ctx) {
     return wrap;
   }
 
-  function autoSize(ta) {
+  // A field measured before it is on the page reads 0 high; wait for it to be there.
+  function autoSize(ta, tries = 8) {
+    if (!ta.isConnected && tries) return requestAnimationFrame(() => autoSize(ta, tries - 1));
     ta.style.height = "auto";
     ta.style.height = `${Math.max(24, ta.scrollHeight)}px`;
+  }
+
+  // A field that holds one line of text but wraps instead of running out of its box.
+  function wrapField(value, attrs) {
+    const { oninput, onkeydown, ...rest } = attrs;
+    const ta = h("textarea", {
+      rows: 1,
+      ...rest,
+      value,
+      oninput: (e) => {
+        if (/[\r\n]/.test(ta.value)) ta.value = ta.value.replace(/[\r\n]+/g, " ");
+        autoSize(ta);
+        oninput(e);
+      },
+      onkeydown: (e) => {
+        if (e.key === "Enter") e.preventDefault();
+        onkeydown?.(e);
+      },
+    });
+    requestAnimationFrame(() => autoSize(ta));
+    return ta;
   }
 
   function textClass(style) {
@@ -411,8 +447,7 @@ export function render(el, ctx) {
               h(
                 rIdx === 0 ? "th" : "td",
                 {},
-                h("input", {
-                  value: cell,
+                wrapField(cell, {
                   placeholder: rIdx === 0 ? `Col ${cIdx + 1}` : "",
                   oninput: (e) => {
                     block.rows[rIdx][cIdx] = e.target.value;
@@ -540,9 +575,8 @@ export function render(el, ctx) {
       return;
     }
 
-    const titleInput = h("input", {
+    const titleInput = wrapField(activePage.title, {
       class: "notes-title",
-      value: activePage.title,
       placeholder: "Page title",
       "aria-label": "Page title",
       oninput: (e) => {
@@ -724,7 +758,7 @@ export function render(el, ctx) {
     try {
       pages = await ctx.call("list_pages");
     } catch (e) {
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
       pages = [];
     }
     if (selectedId && !pages.some((p) => p.id === selectedId)) {

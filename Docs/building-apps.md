@@ -26,7 +26,7 @@ This creates:
 
 - **Import only `atomic.core.api`**: Never reach into `atomic.core.*` internals or `atomic.server`.
 - **Declare core capabilities in `uses`**: Every side effect (database, files, HTTP, timers, notifications) goes through `await h.call("<core_tool>", ...)` and must be listed in `APP.uses`.
-  - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch`.
+  - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `doc.read` (PDF, Office and CSV files), `doc.ocr`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch`.
 - **Keep tools focused**: Use `verb_noun` names (the model sees `<app>_<tool>`), one-sentence descriptions, and plain argument names.
 - **Panel-only tools**: Pass `model=False` on `Tool(...)` for UI-only actions (such as auto-saving editor state) so the model doesn't see or call them.
 - **Plain-lookup rendering**: Provide a `render(result, args) -> str` function on read tools when the formatted Markdown can be returned directly without a second model call.

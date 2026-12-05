@@ -3,6 +3,17 @@
 const PALETTE = ["#4f83f1", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
 const HTML_BASE = "<style>html,body{margin:0;padding:14px 18px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.55;color:#1f2328;word-wrap:break-word;overflow-x:auto}img,table{max-width:100%;height:auto}pre{white-space:pre-wrap;font-family:inherit}a{color:#2563eb}</style><base target=\"_blank\">";
 
+// Every link opens in a new tab: one left to load inside the message frame shows nothing.
+function openLinksOutside(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");   // parsing runs no scripts
+  for (const a of doc.querySelectorAll("a[href], area[href]")) {
+    if (a.getAttribute("href").startsWith("#")) continue;
+    a.setAttribute("target", "_blank");
+    a.setAttribute("rel", "noopener noreferrer");
+  }
+  return doc.documentElement.outerHTML;
+}
+
 function decodeEntities(s) {
   return String(s || "")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
@@ -69,6 +80,8 @@ export function render(el, ctx) {
   const list = h("ul", { class: "app-list mail-list" });
   const view = h("div", { class: "mail-view" });
   const mainBox = h("div", { class: "mail-main" }, list, view);
+  ctx.collapsible(mainBox);
+  const resumeBtn = h("button", { type: "button", class: "ghost mail-resume", hidden: true, onclick: () => showDraft() }, "Resume draft");
   el.append(h("div", { class: "mail" },
     h("form", { class: "app-toolbar mail-toolbar", onsubmit: (e) => { e.preventDefault(); query = search.value.trim() || "in:inbox"; syncFilters(); save(); load(); } },
       search,
@@ -76,7 +89,7 @@ export function render(el, ctx) {
       ...mailboxBtns,
       unreadBtn,
       acctBtn,
-      h("button", { type: "button", class: "primary", onclick: () => compose({}) }, "+ Compose")),
+      h("button", { type: "button", class: "primary", onclick: () => compose({}) }, "+ Compose"), resumeBtn),
     mainBox));
 
   function syncFilters() {
@@ -180,7 +193,7 @@ export function render(el, ctx) {
     acctBtn.title = `Gmail account settings (${selectedAccounts.length}/${allAccounts.length} active)`;
     modalSync?.();
     save();
-    await api.put("/api/prefs", { app_accounts: { gmail: selectedAccounts } }).catch((e) => ctx.toast(e.message));
+    await api.put("/api/prefs", { app_accounts: { gmail: selectedAccounts } }).catch((e) => ctx.toast(e.message, true));
     load();
   }
 
@@ -243,7 +256,7 @@ export function render(el, ctx) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function accounts() {
@@ -259,7 +272,7 @@ export function render(el, ctx) {
         return false;
       }
       return true;
-    } catch (e) { ctx.toast(e.message); return false; }
+    } catch (e) { ctx.toast(e.message, true); return false; }
   }
 
   async function load(more = false) {
@@ -313,6 +326,10 @@ export function render(el, ctx) {
     if (page) list.append(h("li", { class: "mail-more-row" }, h("button", { class: "ghost mail-more-btn", onclick: () => load(true) }, "Load more")));
   }
 
+  // Plain text with its web addresses as links.
+  const linkify = (text) => String(text || "").split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/).map((part, i) =>
+    (i % 2 ? h("a", { href: part, target: "_blank", rel: "noopener noreferrer" }, part) : part));
+
   function estimateHtmlHeight(m) {
     const wrapped = (m.body || "").split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 72)), 0);
     const hasMedia = /<(img|table)\b/i.test(m.body_html || "") ? 140 : 0;
@@ -328,9 +345,10 @@ export function render(el, ctx) {
     const renderBody = () => {
       if (showHtml && m.body_html) {
         const style = single ? undefined : { minHeight: `${estimateHtmlHeight(m)}px` };
-        bodyBox.replaceChildren(h("iframe", { class: "mail-html", sandbox: "", srcdoc: `${HTML_BASE}${m.body_html}`, style }));
+        bodyBox.replaceChildren(h("iframe", { class: "mail-html", // Links may open a tab; scripts and access to this page stay blocked.
+          sandbox: "allow-popups allow-popups-to-escape-sandbox", srcdoc: openLinksOutside(`${HTML_BASE}${m.body_html}`), style }));
       } else {
-        bodyBox.replaceChildren(h("pre", { class: "mail-body" }, m.body));
+        bodyBox.replaceChildren(h("pre", { class: "mail-body" }, ...linkify(m.body)));
       }
     };
     renderBody();
@@ -392,7 +410,7 @@ export function render(el, ctx) {
       acctPill(openAccount, openAccount),
       h("button", { type: "button", class: "primary", onclick: () => compose(replyArgs) }, "Reply"),
       h("button", { type: "button", title: "Reference this email in chat", onclick: () => ctx.reference?.() }, "Ask AI"),
-      h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; view.replaceChildren(); load(); } catch (e) { ctx.toast(e.message); } } }, "Archive"),
+      h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; view.replaceChildren(); load(); } catch (e) { ctx.toast(e.message, true); } } }, "Archive"),
       h("button", { type: "button", class: "icon-btn", title: "Close email", "aria-label": "Close email", onclick: backToList }, icon("x", 14)));
     const bodyWrap = h("div", { class: `mail-thread${single ? " single" : ""}` },
       ...msgs.map((m) => messageEl(m, openAccount, { single, multiThread: msgs.length > 1 })),
@@ -403,7 +421,26 @@ export function render(el, ctx) {
     if (msg?.unread) ctx.call("mark_read", { id: msg.id, account: openAccount }).then(() => { msg.unread = false; drawList(); }).catch(() => {});
   }
 
-  function compose({ to = "", subject = "", reply_to = null, account: initialAccount = "" }) {
+  // The unsent message: kept while other mail is read, until it is sent or discarded.
+  let draft = null;     // {form, reply_to, dirty(), focus()}
+
+  function showDraft() {
+    mainBox.classList.add("has-detail");
+    view.replaceChildren(draft.form);
+    draft.focus();
+  }
+
+  function dropDraft() {
+    draft = null;
+    resumeBtn.hidden = true;
+  }
+
+  async function compose({ to = "", subject = "", reply_to = null, account: initialAccount = "" }) {
+    if (draft?.dirty()) {
+      if ((!to && !reply_to) || reply_to === draft.reply_to) return showDraft();
+      const ok = await ctx.uiConfirm({ title: "Discard the unsent draft?", message: "Starting this message throws away the one you have not sent.", confirmLabel: "Discard", danger: true });
+      if (!ok) return showDraft();
+    }
     mainBox.classList.add("has-detail");
     let fromAccount = initialAccount || selectedAccounts?.[0] || allAccounts[0] || "";
     const toI = h("input", { value: to, placeholder: "To" });
@@ -441,7 +478,7 @@ export function render(el, ctx) {
           onchange: ({ value }) => { fromAccount = value; },
         })
       : (acctPill(fromAccount, fromAccount) || h("span", { class: "meta" }, fromAccount));
-    view.replaceChildren(h("form", { class: "mail-compose", onsubmit: async (e) => {
+    const form = h("form", { class: "mail-compose", onsubmit: async (e) => {
       e.preventDefault();
       try {
         const payload = { to: toI.value, cc: ccI.value, subject: subjI.value, reply_to, account: fromAccount,
@@ -449,8 +486,9 @@ export function render(el, ctx) {
         if (attached.length) await ctx.call("send_panel_mail", { ...payload, attachments: attached });
         else await ctx.call("send_mail", payload);
         ctx.toast("Sent.");
-        drawViewEmpty();
-      } catch (err) { ctx.toast(err.message); }
+        if (draft?.form === form) dropDraft();
+        if (form.isConnected) drawViewEmpty();
+      } catch (err) { ctx.toast(err.message, true); }
     } },
     h("div", { class: "mail-compose-head" },
       h("button", { type: "button", class: "pane-back-btn", onclick: () => { if (open && threadData) show(open, { account: openAccount }); else backToList(); } }, "← Back"),
@@ -461,8 +499,17 @@ export function render(el, ctx) {
     toI, ccI, subjI, body,
     h("div", { class: "row" }, h("label", { class: "meta" }, "Attach ", fileInput)),
     attChips,
-    h("div", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Send"), h("button", { type: "button", onclick: () => { if (open && threadData) show(open, { account: openAccount }); else drawViewEmpty(); } }, "Discard"))));
-    (to ? body : toI).focus();
+    h("div", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Send"), h("button", { type: "button", onclick: async () => {
+      if (draft.dirty() && !await ctx.uiConfirm({ title: "Discard this draft?", confirmLabel: "Discard", danger: true })) return;
+      dropDraft();
+      if (open && threadData) show(open, { account: openAccount }); else drawViewEmpty();
+    } }, "Discard")));
+    const snapshot = () => JSON.stringify([toI.value, ccI.value, subjI.value, body.value, attached.length]);
+    const initial = snapshot();
+    draft = { form, reply_to, dirty: () => snapshot() !== initial, focus: () => (toI.value ? body : toI).focus() };
+    resumeBtn.hidden = true;
+    form.addEventListener("input", () => { resumeBtn.hidden = false; });
+    showDraft();
   }
 
   ctx.expose({
@@ -476,7 +523,9 @@ export function render(el, ctx) {
       if (!m) return { label: query || "Inbox", detail: `query=${query}` };
       return { label: m.subject || "(no subject)", detail: `thread_id=${open || ""}, message_id=${m.id}, from=${m.from}${openAccount ? `, account=${openAccount}` : ""}` };
     },
-    navigate: (p) => { if (p.thread && p.thread !== open) show(p.thread, { account: p.account || openAccount }); },
+    navigate: (p) => {
+      if (p.thread && (p.thread !== open || !view.querySelector(".mail-thread"))) show(p.thread, { account: p.account || openAccount });
+    },
   });
   function applyAppAccounts(prefList) {
     if (!Array.isArray(prefList) || !allAccounts.length) return;

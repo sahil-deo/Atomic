@@ -16,6 +16,7 @@ atomic/
 ├── jobs.py              # Scheduled scripts
 ├── automations.py       # When something happens, ask the model, then act (see automations.md)
 ├── agents.py            # Dedicated agents that stay on one task (see agents.md)
+├── watching.py          # How rules and agents look for new issues, mail, Slack and Telegram messages
 ├── core/                # Capability enforcement, DB, layout, approvals, undo
 │   ├── api.py           # Public surface imported by apps
 │   ├── core.py          # App/tool dispatch & permission checks
@@ -23,7 +24,7 @@ atomic/
 │   ├── undo.py          # Undo stack for local writes
 │   ├── layout.py        # Pure layout tree operations (splits, tabs, floating)
 │   ├── ui.py            # Persisted UI state, saved layouts, theme, panel aliases
-│   ├── builtin.py       # Built-in core tools (db.*, fs.*, net.fetch, cache.*)
+│   ├── builtin.py       # Built-in core tools (db.*, fs.*, doc.*, net.fetch, cache.*)
 │   ├── projects.py      # Project scoping & sandboxing
 │   ├── secrets.py       # OS credential store wrapper (keyring)
 │   └── ...
@@ -34,8 +35,8 @@ atomic/
 │   ├── guards.py        # Safety & untrusted-content guards
 │   ├── providers/       # Ollama, OpenAI-compatible, Anthropic, Gemini
 │   └── ...
-├── connectors/          # Outside service integrations (google, github, slack, generic)
-├── apps/                # Sandboxed apps (notes, gmail, gcal, files, reminders, scheduler, automations, agents, terminal, github, slack)
+├── connectors/          # Outside service integrations (google, github, slack, telegram, generic)
+├── apps/                # Sandboxed apps (notes, gmail, gcal, files, reminders, scheduler, automations, agents, terminal, github, slack, telegram)
 └── web/                 # Vanilla JS + CSS frontend (index.html, css/app.css, js/*.js)
 ```
 

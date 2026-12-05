@@ -4,6 +4,7 @@ export const LEADER = "ctrl+space";
 
 export const KEYS = {
   "mod+k": "bar.open",
+  "shift+?": "help.shortcuts",
   "mod+shift+p": "bar.open",
   "mod+enter": "approval.approve",
   "mod+backspace": "approval.deny",
@@ -21,6 +22,7 @@ export const LEADER_KEYS = {
   "l s": "layout.save",
   "l o": "layout.open",
   "w c": "panel.close",
+  "w r": "panel.reopen",
   "w m": "panel.maximize",
   "t": "theme.toggle",
   "s": "settings.open",

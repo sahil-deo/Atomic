@@ -6,6 +6,7 @@ export function render(el, ctx) {
   let autoRefresh = ctx.state.autoRefresh ?? true;
   let traceFilter = ctx.state.traceFilter || "all";
   let timer = null;
+  let model = ctx.state.model || "";
 
   const statusText = h("span", { class: "meta", style: { fontSize: "12px" } }, "Loading…");
   const autoBtn = h("button", {
@@ -19,10 +20,19 @@ export function render(el, ctx) {
     },
   }, "Auto 5s");
 
+  const modelSelect = ctx.uiSelect({
+    options: [{ value: "", label: "All models" }],
+    value: "",
+    ariaLabel: "Model",
+    title: "Show one model's telemetry",
+    onchange: ({ value }) => pickModel(value),
+  });
+
   const body = h("div", { class: "telem-body" });
   el.append(
     h("div", { class: "telem" },
       h("div", { class: "app-toolbar" },
+        modelSelect,   // first, so a narrow panel tucks the status away and not the picker
         h("span", { class: "status-dot on" }),
         statusText,
         h("span", { class: "grow" }),
@@ -95,18 +105,22 @@ export function render(el, ctx) {
     const byModel = data.by_model || [];
     const traces = data.traces || [];
 
+    // Keep the chosen model listed even after its calls age out of the recent events.
+    const names = [...new Set([...(data.models || []), ...(model ? [model] : [])])];
+    modelSelect.setOptions([{ value: "", label: "All models" }, ...names.map((n) => ({ value: n, label: n }))], model);
+
     statusText.textContent = `${sys.os || "System"} · Python ${sys.python || "?"} · Uptime ${fmtUptime(sys.uptime_seconds)}`;
 
     // 1. 7-Day Message Activity
     const maxDay = Math.max(1, ...daily.map((d) => d.count || 0));
     const chart = h("div", { class: "telem-card" },
       h("div", { class: "telem-card-head" },
-        h("span", { class: "telem-card-title" }, "Messages (Last 7 Days)"),
+        h("span", { class: "telem-card-title" }, model ? "Model Calls (Last 7 Days)" : "Messages (Last 7 Days)"),
         h("span", { class: "meta", style: { fontSize: "12px" } }, `${daily.reduce((a, b) => a + (b.count || 0), 0)} total`)),
       h("div", { class: "telem-chart" },
         ...daily.map((d) => {
           const pct = d.count ? Math.max(8, Math.round((d.count / maxDay) * 100)) : 4;
-          return h("div", { class: "telem-col", title: `${d.date}: ${d.count} messages` },
+          return h("div", { class: "telem-col", title: `${d.date}: ${d.count} ${model ? "calls" : "messages"}` },
             h("span", { class: "telem-col-num" }, d.count ? String(d.count) : ""),
             h("div", { class: `telem-col-bar${d.count ? "" : " zero"}`, style: { height: `${pct}%` } }),
             h("span", { class: "telem-col-lbl" }, d.label));
@@ -154,7 +168,8 @@ export function render(el, ctx) {
         ["Model", "Calls", "Err", "Avg", "P95"],
         byModel.map((m) =>
           h("tr", {},
-            h("td", { class: "telem-mono" }, m.name),
+            h("td", { class: "telem-mono" },
+              h("button", { type: "button", class: "telem-model", title: `Show only ${m.name}`, onclick: () => pickModel(m.name) }, m.name)),
             h("td", { class: "num" }, String(m.count)),
             h("td", { class: "num", style: m.errors ? { color: "var(--bad)" } : undefined }, String(m.errors)),
             h("td", { class: "num" }, fmtMs(m.avg_ms)),
@@ -220,12 +235,31 @@ export function render(el, ctx) {
             h("td", { class: "num telem-mono" }, fmtMs(tr.duration_ms)))),
         "No matching traces yet."));
 
+    const toolKpi = kpi("Tool Latency", fmtMs(tLat.avg_ms), `p95 ${fmtMs(tLat.p95_ms)} · ${tLat.count || 0} calls (${tLat.errors || 0} err)`);
+    const mcpKpi = kpi("MCP Latency", fmtMs(mcpLat.avg_ms), `p95 ${fmtMs(mcpLat.p95_ms)} · ${mcpLat.count || 0} calls (${mcpLat.errors || 0} err)`);
+
+    if (model) {
+      body.replaceChildren(
+        h("div", { class: "telem-kpis" },
+          kpi("Model Calls", String(mLat.count || 0), `${mLat.errors || 0} errors`),
+          kpi("Model Latency", fmtMs(mLat.avg_ms), `p95 ${fmtMs(mLat.p95_ms)} · max ${fmtMs(mLat.max_ms)}`),
+          kpi("Tokens / sec", String(mLat.avg_tps || 0), `max ${mLat.max_tps || 0}`),
+          kpi("Output Tokens", (mLat.total_tokens || 0).toLocaleString(), "In recent calls"),
+          toolKpi,
+          mcpKpi),
+        chart,
+        h("div", { class: "telem-grid2" }, toolCard, mcpCard),
+        traceCard,
+      );
+      return;
+    }
+
     body.replaceChildren(
       h("div", { class: "telem-kpis" },
-        kpi("Process Memory", `${sys.memory_mb || 0} MB`, `RSS · ${sys.arch || ""}`),
+        kpi("Process Memory", `${sys.memory_mb || 0} MB`, `In use now · ${sys.arch || ""}`),
         kpi("Model Latency", fmtMs(mLat.avg_ms), `p95 ${fmtMs(mLat.p95_ms)} · ${mLat.count || 0} calls`),
-        kpi("Tool Latency", fmtMs(tLat.avg_ms), `p95 ${fmtMs(tLat.p95_ms)} · ${tLat.count || 0} calls (${tLat.errors || 0} err)`),
-        kpi("MCP Latency", fmtMs(mcpLat.avg_ms), `p95 ${fmtMs(mcpLat.p95_ms)} · ${mcpLat.count || 0} calls (${mcpLat.errors || 0} err)`),
+        toolKpi,
+        mcpKpi,
         kpi("DB & Activity", `${storage.db_size_kb || 0} KB`, `${act.conversations || 0} convs · ${act.messages || 0} msgs`)),
       chart,
       h("div", { class: "telem-grid2" }, toolCard, mcpCard),
@@ -234,12 +268,22 @@ export function render(el, ctx) {
     );
   }
 
+  function pickModel(name) {
+    model = name;
+    ctx.state.model = name;
+    modelSelect.value = name;
+    load();
+  }
+
   async function load() {
+    const asked = model;
     try {
-      data = await ctx.call("get_stats");
+      const next = await ctx.call("get_stats", { model: asked });
+      if (asked !== model) return;   // a slower reply for the previous choice
+      data = next;
       draw();
     } catch (e) {
-      ctx.toast(e.message);
+      ctx.toast(e.message, true);
     }
   }
 

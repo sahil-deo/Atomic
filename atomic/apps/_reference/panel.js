@@ -15,7 +15,7 @@ export function render(el, ctx) {
 
   async function add() {
     if (!input.value.trim()) return;
-    try { await ctx.call("add_item", { text: input.value }); input.value = ""; } catch (e) { ctx.toast(e.message); }
+    try { await ctx.call("add_item", { text: input.value }); input.value = ""; } catch (e) { ctx.toast(e.message, true); }
   }
 
   function select(id) {
@@ -27,12 +27,12 @@ export function render(el, ctx) {
   function draw() {
     list.replaceChildren(...items.map((i) => h("li", { class: i.id === selected ? "sel" : "", onclick: () => select(i.id) },
       h("span", { style: { flex: "1" } }, i.text),
-      h("button", { class: "icon-btn", title: "Delete", onclick: (e) => { e.stopPropagation(); ctx.call("delete_item", { item: i.id }).catch((err) => ctx.toast(err.message)); } }, icon("x", 14)))));
+      h("button", { class: "icon-btn", title: "Delete", onclick: (e) => { e.stopPropagation(); ctx.call("delete_item", { item: i.id }).catch((err) => ctx.toast(err.message, true)); } }, icon("x", 14)))));
     if (!items.length) list.append(h("li", { class: "app-empty" }, "Nothing yet."));
   }
 
   async function load() {
-    try { items = await ctx.call("list_items"); } catch (e) { ctx.toast(e.message); }
+    try { items = await ctx.call("list_items"); } catch (e) { ctx.toast(e.message, true); }
     draw();
   }
 

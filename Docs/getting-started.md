@@ -49,7 +49,7 @@ On a new setup the chat shows **Connect a model**: pick a provider, paste a key 
 
 ## Skills
 
-A skill is a set of instructions you use often. Add one under **Settings → Skills** with a name, an optional description and the instructions. In chat, type `/` to pick it. Text after the name is added to the request: `/standup only the API work`. A skill uses the tools its instructions and your text point to, so name the app or task in the instructions ("read my unread mail"). 
+A skill is a set of instructions you use often. Add one under **Settings → Personalize → Skills** with a name, an optional description and the instructions. In chat, type `/` to pick it. Text after the name is added to the request: `/standup only the API work`. A skill uses the tools its instructions and your text point to, so name the app or task in the instructions ("read my unread mail"). 
 
 You can also ask the agent to list, read, add, change or delete skills; say "skill" in the request. Every change waits for your approval and shows the text first.
 
@@ -67,6 +67,15 @@ Open **Settings → Accounts**:
   - Create a fine-grained personal access token at `github.com/settings/tokens` and paste it into the GitHub section.
 
 ---
+- **Telegram** (your own account):
+  - At `my.telegram.org`, open “API development tools”, create an app, and copy its `api_id` and `api_hash`.
+  - In **Settings → Accounts → Telegram**, enter them with your phone number, then the login code, then your two-step password if you have one.
+  - The session gives full access to your account. It is kept in your credential store; **Sign out** ends it in Telegram too. Every message Atomic sends asks you first.
+
+## Notifications
+
+**Settings → Notifications** sets each app to **Pop-up and bell**, **Bell only** or **Off**, and can turn off desktop
+pop-ups altogether. One **Sound** choice applies to all of them. Rules, agents and scripts share one entry. Approval requests and agents' questions always reach you.
 
 ## 4. Connecting MCP Servers
 
@@ -83,7 +92,7 @@ Open **Settings → MCP servers** (or place an `mcp.json` file in your `ATOMIC_H
 
 ## 5. Projects & Shared Folders
 
-- **Shared folders** (**Settings → General**): Controls which folders outside projects can be accessed by **Files**, **Terminal**, and the agent (`~/Documents` by default).
+- **Shared folders** (**Settings → General → Shared folders**): Controls which folders outside projects can be accessed by **Files**, **Terminal**, and the agent (`~/Documents` by default).
 - **Projects** (**Settings → Projects**): Narrow what is available in a project—custom instructions, allowed folders, enabled apps, disabled tools, default model, default layout, and local-only mode.
 
 ## Fallback models

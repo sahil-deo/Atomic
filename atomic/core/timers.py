@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from datetime import datetime, timedelta
 
@@ -187,8 +188,8 @@ class Timers:
     async def _fire(self, row: dict, missed: bool) -> None:
         try:
             await self.on_fire(row, missed)
-        except Exception as e:
-            self.core.bus.publish("notification", title="A scheduled item failed", text=f"{row['key']}: {e}"[:200])
+        except Exception:
+            logging.getLogger(__name__).exception("A scheduled item failed: %s", row["key"])
 
     async def loop(self) -> None:
         await self.tick(startup=True)

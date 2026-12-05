@@ -8,5 +8,7 @@
   {"text": "draft an email to priya@example.com about the report, subject Report, do not send it yet", "tool": "gmail_draft_mail", "args": {"to": "priya@example.com", "subject": "Report"}},
   {"text": "save a draft to sam@example.com saying lunch is on Friday", "tool": "gmail_draft_mail", "args": {"to": "sam@example.com", "body": "Friday"}},
   {"text": "archive this email", "tool": "gmail_archive_mail", "args": {"id": "18c2f"}, "screen": ["gmail"], "this": "the email \"Friday\" from Sam (message id 18c2f)"},
-  {"text": "label message 18c2f as Receipts", "tool": "gmail_label_mail", "args": {"id": "18c2f", "label": "Receipts"}}
+  {"text": "label message 18c2f as Receipts", "tool": "gmail_label_mail", "args": {"id": "18c2f", "label": "Receipts"}},
+  {"text": "open the mail from Sam", "tool": "gmail_open_mail", "args": {"sender": "sam"}},
+  {"text": "open the email about the invoice", "tool": "gmail_open_mail", "args": {"query": "invoice"}}
 ]

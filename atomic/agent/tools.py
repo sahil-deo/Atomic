@@ -19,6 +19,7 @@ class ModelTool:
     group: str
     invoke: Callable[..., Awaitable[ToolResult]]   # async (run, args) -> ToolResult
     order: int = 0
+    opens: bool = False             # shows one item in its panel; offered only when the request asks to see something
 
     def schema(self, desc_chars: int = 400) -> dict:
         d = self.description if len(self.description) <= desc_chars else self.description[: desc_chars - 1].rsplit(" ", 1)[0] + "."
@@ -54,7 +55,8 @@ def app_groups(core: Core) -> list[Group]:
         for i, t in enumerate(app.tools):
             if not t.model:
                 continue
-            g.tools.append(ModelTool(f"{app.id}_{t.name}", t.description, t.schema(), app.id, _app_invoker(core, app.id, t), i))
+            g.tools.append(ModelTool(f"{app.id}_{t.name}", t.description, t.schema(), app.id, _app_invoker(core, app.id, t), i,
+                                     opens=t.name.startswith("open_")))
         groups.append(g)
     return groups
 

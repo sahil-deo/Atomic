@@ -96,7 +96,7 @@ export async function suite(name, body) {
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
-  const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
+  const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--use-mock-keychain", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
   let failed = false;
   try {
     assert(await until(() => fetch(`http://127.0.0.1:${PORT}/api/state`).then((r) => r.ok)), `server did not start:\n${serverLog}`);

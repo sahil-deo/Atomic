@@ -12,7 +12,7 @@ from . import skills
 from .loop import run_agent
 from .providers import ProviderError, make_provider, profile_for
 from .providers.fallback import FallbackProvider
-from .router import rank_for_dropping, route
+from .router import last_app, rank_for_dropping, route
 from .run import Run
 from .tools import ToolSet
 
@@ -138,7 +138,8 @@ class Runs:
         groups = srv.groups(run.project, local)
         rows = core.db.messages(cid)[:-1]   # history before this message
         on_screen = [a for a in screen.get("apps", []) if a != "chat"]
-        tools = route(text, groups, on_screen=on_screen, max_tools=profile["max_tools"])
+        recent = last_app(rows)
+        tools = route(text, groups, on_screen=on_screen, used=[recent] if recent else [], max_tools=profile["max_tools"])
         proj_text = core.projects.instructions(run.project)
         system = P.system_prompt(proj_text, srv.memory.block(run.project))
         hist = P.history_messages(rows, profile["context"] * 3 // 2)

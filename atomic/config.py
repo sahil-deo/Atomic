@@ -16,6 +16,8 @@ DEFAULTS: dict = {
                 "first_token_seconds": 240, "idle_seconds": 60},
     "search": {"backend": "duckduckgo", "searxng_url": ""},
     "always_allow": [],
+    # per app: "all" (pop-up and the bell list, the default), "bell" (list only) or "off"
+    "notifications": {"desktop": True, "sound": "default", "apps": {}},
     "theme": {},
 }
 

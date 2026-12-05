@@ -1,7 +1,9 @@
 [
   {"text": "whenever a new email arrives from priya, notify me", "tool": "automations_create_automation", "args": {"sender": "priya"}},
   {"text": "create an automation that posts new github issues in acme/site to the dev slack channel", "tool": "automations_create_automation", "args": {"repo": "acme/site"}},
+  {"text": "whenever there is a new telegram message in Family, notify me", "tool": "automations_create_automation", "args": {"watch": "telegram_message", "channel": "Family"}},
   {"text": "show my automations", "tool": "automations_list_automations"},
   {"text": "run the client intake automation now", "tool": "automations_run_automation", "args": {"automation": "intake"}},
-  {"text": "turn off the invoice automation", "tool": "automations_disable_automation", "args": {"automation": "invoice"}}
+  {"text": "turn off the invoice automation", "tool": "automations_disable_automation", "args": {"automation": "invoice"}},
+  {"text": "open the inbox alert automation", "tool": "automations_open_automation", "args": {"automation": "inbox"}}
 ]

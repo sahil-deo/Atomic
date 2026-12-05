@@ -1,8 +1,10 @@
 // Applies theme values from fixed lists to CSS variables. Light and dark come from the same tokens.
 
-const ACCENTS = { blue: "#3b6fe0", teal: "#11867f", green: "#2f8a3e", amber: "#b7791f", orange: "#d0602a", red: "#c93c3c",
+import { themeFade } from "./fx.js";
+
+const ACCENTS = { atomic: "#5a5cf0", blue: "#3b6fe0", teal: "#11867f", green: "#2f8a3e", amber: "#b7791f", orange: "#d0602a", red: "#c93c3c",
   pink: "#c2417f", purple: "#7a4fd0", graphite: "#5b6270" };
-const FONTS = { system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", serif: "Georgia, 'Times New Roman', serif",
+const FONTS = { inter: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", serif: "Georgia, 'Times New Roman', serif",
   mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", rounded: "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif" };
 const DENSITY = { compact: 0.75, normal: 1, comfortable: 1.3 };
 const SIDEBAR_W = { compact: "190px", normal: "240px", wide: "300px" };
@@ -13,15 +15,17 @@ export function applyPrefs(prefs) {
   const t = prefs.theme || {};
   const root = document.documentElement;
   const dark = t.mode === "dark" || (t.mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset.theme = dark ? "dark" : "light";
+  const next = dark ? "dark" : "light";
+  if (root.dataset.theme && root.dataset.theme !== next) themeFade();
+  root.dataset.theme = next;
   root.dataset.backdrop = t.backdrop || "vignette";
   root.dataset.glass = t.glass || "normal";
   root.dataset.surface = t.surface || "glass";
   root.dataset.panelGap = t.panel_gap || "tight";
   root.dataset.chrome = t.chrome || "full";
-  const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.blue);
+  const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.atomic);
   root.style.setProperty("--accent", acc);
-  root.style.setProperty("--font", FONTS[t.font] || FONTS.system);
+  root.style.setProperty("--font", FONTS[t.font] || FONTS.inter);
   root.style.setProperty("--fs", `${t.font_size || 14}px`);
   root.style.setProperty("--dens", DENSITY[t.density] || 1);
   root.style.setProperty("--rs", (t.radius ?? 8) / 8);

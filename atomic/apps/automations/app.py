@@ -45,6 +45,21 @@ def render_list(result: list[dict], args: dict) -> str:
         for a in result)
 
 
+async def open_automation(h, automation: str) -> dict:
+    items = await h.call("automation.list")
+    q = automation.strip().lower()
+    hits = [x for x in items if q in (x["id"], x["name"].lower())] or [x for x in items if q and q in x["name"].lower()]
+    if not hits:
+        raise ToolError(f"No automation matches {automation!r}. Automations: {', '.join(x['name'] for x in items) or 'none'}.")
+    params = {"agent": None, "automation": None, "job": None, "automation": hits[0]["id"]}
+    await h.call("ui.open", panel="automations", params=params)
+    return {"opened": hits[0]["name"], "id": hits[0]["id"]}
+
+
+def render_opened(result: dict, args: dict) -> str:
+    return f"Opened the automation “{result['opened']}”."
+
+
 async def run_automation(h, automation: str) -> dict:
     return await h.call("automation.run", automation=automation)
 
@@ -83,27 +98,29 @@ APP = App(
     id="automations",
     name="Automations",
     icon="layers",
-    description="When a new issue, email or Slack message arrives, tell the owner or post it.",
+    description="When a new issue, email, Slack or Telegram message arrives, tell the owner or post it.",
     keywords=("automation", "automations", "automate", "workflow", "workflows", "whenever", "when i get", "each time", "every time",
               "agent", "every day", "every morning", "every weekday", "daily", "weekly", "recurring", "routine", "script", "cron"),
-    uses={"automation.*": {}, "agent.save": {}, "schedule.script": {}},
+    uses={"ui.open": {"panel": ["automations"]}, "automation.*": {}, "agent.save": {}, "schedule.script": {}},
     tools=[
         Tool("create_automation", "Set up something to happen by itself. Give one of: task, command or watch.", create_automation, {
             "task": {"type": "string", "description": "a job in plain words, in the owner's words, like 'summarise my unread email'"},
             "command": {"type": "string", "description": "a shell command or script file to run"},
-            "watch": {"type": "string", "enum": ["github_issue", "github_pr", "email", "slack_message"],
+            "watch": {"type": "string", "enum": ["github_issue", "github_pr", "email", "slack_message", "telegram_message"],
                       "description": "act when one of these arrives"},
             "schedule": {"type": "string", "description": "for task or command, like 'every weekday at 10am'"},
             "name": TEXT,
             "repo": {"type": "string", "description": "owner/name, for github_issue"},
             "sender": {"type": "string", "description": "who the email is from"},
-            "channel": {"type": "string", "description": "Slack channel to watch"},
+            "channel": {"type": "string", "description": "Slack channel or Telegram chat to watch"},
             "only_if": {"type": "string", "description": "condition to act, like 'it is assigned to me'"},
             "ask": {"type": "string", "description": "what to do with the item, like 'summarize it'"},
-            "then": {"type": "string", "enum": ["notify", "slack", "note"]},
-            "post_to": {"type": "string", "description": "Slack channel to post to"},
+            "then": {"type": "string", "enum": ["notify", "slack", "telegram", "note"]},
+            "post_to": {"type": "string", "description": "Slack channel or Telegram chat to post to"},
             "note": {"type": "string", "description": "note page to add to"}}),
         Tool("list_automations", "List automations.", list_automations, render=render_list),
+        Tool("open_automation", "Open one automation on screen in the Automations panel.", open_automation,
+             {"automation": {"type": "string", "description": "words from its name"}}, ("automation",), render=render_opened),
         Tool("run_automation", "Run an existing automation now.", run_automation, ID, ("automation",)),
         Tool("disable_automation", "Turn an automation off.", disable_automation, ID, ("automation",)),
         Tool("details", "Full automations.", details, model=False),

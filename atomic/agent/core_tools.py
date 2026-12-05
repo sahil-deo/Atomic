@@ -237,7 +237,7 @@ def ui_group(srv) -> Group:
 
     panel = {"type": "string", "description": "app or panel name, like settings, chat, gcal, gmail, files"}
     t = [
-        ModelTool("ui_open_panel", "Open an app or panel (settings, chat, files, gcal, etc.) in a split, tab, or float.",
+        ModelTool("ui_open_panel", "Open an app or panel (settings, chat, files, gcal, etc.) in a split, tab, or float; not one email, note or file.",
                   {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to place it next to or tab with"},
                                   "size": {"type": "number", "description": "share of space, 0.1 to 0.9"},
                                   "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},

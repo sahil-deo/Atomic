@@ -155,6 +155,16 @@ async def read_channel(h, channel: str = "", hours: float = 0) -> dict:
     return {"channel": _label(c), "id": c["id"], "messages": await _history(h, c, hours or None)}
 
 
+async def open_channel(h, channel: str = "", ts: str = "") -> dict:
+    c = await _find(h, channel)
+    await h.call("ui.open", panel="slack", params={"channel": c["id"], "ts": ts})
+    return {"opened": _label(c), "id": c["id"]}
+
+
+def render_opened(result: dict, args: dict) -> str:
+    return f"Opened {result['opened']}."
+
+
 async def read_thread(h, channel: str, ts: str) -> dict:
     c = await _find(h, channel)
     data = await h.call("slack.read", method="conversations.replies", params={"channel": c["id"], "ts": ts, "limit": 50})
@@ -259,12 +269,14 @@ APP = App(
     description="Slack channels, direct messages, threads, search, catch-up and posting.",
     keywords=("slack", "channel", "channels", "dm", "dms", "workspace", "thread", "mention", "mentions", "catch up"),
     private=True,
-    uses={"slack.read": {}, "slack.send": {}, "cache.get": {}, "cache.put": {}, "notify": {},
+    uses={"ui.open": {"panel": ["slack"]}, "slack.read": {}, "slack.send": {}, "cache.get": {}, "cache.put": {}, "notify": {},
           "schedule.get": {}, "schedule.set": {}},
     tools=[
         Tool("list_channels", "List your Slack channels and chats.", list_channels, render=render_channels),
         Tool("read_channel", "Read recent messages in one Slack channel or chat.", read_channel,
              {"channel": CHANNEL, "hours": {"type": "number", "description": "only the last N hours"}}),
+        Tool("open_channel", "Open one Slack channel or chat on screen in the Slack panel.", open_channel,
+             {"channel": CHANNEL, "ts": TS}, ("channel",), render=render_opened),
         Tool("read_thread", "Read the replies in a Slack thread.", read_thread, {"channel": CHANNEL, "ts": TS}, ("channel", "ts")),
         Tool("search_messages", "Search Slack messages for words.", search_messages, {"query": {"type": "string"}}, ("query",),
              render=render_search),

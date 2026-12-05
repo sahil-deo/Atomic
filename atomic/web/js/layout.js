@@ -79,12 +79,12 @@ export function mountLayout(el) {
   });
   narrow.addEventListener("change", () => {
     document.body.classList.remove("show-sidebar");
-    if (state.layout) render(state.layout);
+    if (state.layout) render(state.layout, true);
   });
   on("panel-focus", (id) => {
     const inst = panels.all().get(id);
     if (!inst) return;
-    if (isCompact() && inst.el.classList.contains("tab-hidden")) { compactActive = id; render(state.layout); }
+    if (isCompact() && inst.el.classList.contains("tab-hidden")) { compactActive = id; render(state.layout, true); }
     else if (!isCompact()) {
       const scroller = inst.el.closest(".workspace > .split");
       if (!scroller) return;
@@ -107,17 +107,20 @@ function compactEl(lay, opened) {
   all.forEach((leaf, i) => {
     const info = panels.appInfo(leaf.app);
     bar.append(h("button", { class: `tab${i === active ? " active" : ""}`, "data-panel": leaf.id,
-      onclick: () => { compactActive = leaf.id; render(state.layout); emit("panel-focus", leaf.id); } },
+      onclick: () => { compactActive = leaf.id; render(state.layout, true); emit("panel-focus", leaf.id); } },
       icon(info.icon, 14), info.name,
       h("span", { class: "tab-x", role: "button", title: `Close ${info.name} tab`,
-        onclick: (e) => { e.stopPropagation(); commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message })); } }, icon("x", 11))));
+        onclick: (e) => { e.stopPropagation(); commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message, error: true })); } }, icon("x", 11))));
     const inst = panels.get(leaf);
     inst.el.classList.toggle("tab-hidden", i !== active);
     body.append(inst.el);
   });
   bar.append(h("button", { class: "icon-btn tab-add split-tab-btn", title: "New tab",
-    onclick: () => commands.run("panel.split_tab", { panel: all[active].id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
-    h("span", { class: "grow" }), panels.moreMenu(all[active].id, all[active].app));
+    onclick: () => commands.run("panel.split_tab", { panel: all[active].id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("plus", 14)),
+    h("span", { class: "grow" }),
+    all[active].app === "chat" ? h("button", { class: "icon-btn chat-new-tab-btn", title: "New conversation", "aria-label": "New conversation",
+      onclick: () => commands.run("chat.new") }, icon("edit", 14)) : "",
+    panels.moreMenu(all[active].id, all[active].app));
   return h("div", { class: "tabs compact" }, bar, body);
 }
 
@@ -159,7 +162,7 @@ function gutter(box, node, path, i) {
     const up = () => {
       g.removeEventListener("pointermove", move);
       g.removeEventListener("pointerup", up);
-      api.post("/api/layout/op", { op: "sizes", args: { path, sizes } }).catch((err) => emit("toast", { text: err.message }));
+      api.post("/api/layout/op", { op: "sizes", args: { path, sizes } }).catch((err) => emit("toast", { text: err.message, error: true }));
     };
     g.addEventListener("pointermove", move);
     g.addEventListener("pointerup", up);
@@ -248,7 +251,7 @@ function closeOnMiddleClick(e) {
   // The sole chat panel cannot be closed.
   if (e.button !== 1 || !tab || root.classList.contains("sole-chat")) return;
   e.preventDefault();
-  commands.run("panel.close", { panel: headPanelId(tab, tab.closest(".panel-head")) }).catch((err) => emit("toast", { text: err.message }));
+  commands.run("panel.close", { panel: headPanelId(tab, tab.closest(".panel-head")) }).catch((err) => emit("toast", { text: err.message, error: true }));
 }
 
 /** Double-clicking a panel's header or a tab maximises it, or restores the layout. */
@@ -259,7 +262,7 @@ function toggleMaximize(e) {
   if (!id) return;
   api.post("/api/layout/op", { op: "maximize", args: { panel: state.layout.maximized ? null : id } })
     .then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); } })
-    .catch((err) => emit("toast", { text: err.message }));
+    .catch((err) => emit("toast", { text: err.message, error: true }));
 }
 
 function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = null, tabCount = 0, onDropTabSwitchSkip = null } = {}) {
@@ -322,13 +325,13 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
       if (!wasDragging || !drop) return;
       const op = isGroup ? "move_group" : "move";
       if (drop.where === "floating" && !isGroup) {
-        api.post("/api/layout/op", { op: "move", args: { panel: panelId, where: "floating" } }).catch((err) => emit("toast", { text: err.message }));
+        api.post("/api/layout/op", { op: "move", args: { panel: panelId, where: "floating" } }).catch((err) => emit("toast", { text: err.message, error: true }));
       } else if (drop.of && !(isGroup ? dragGroupSet.has(drop.of) : drop.of === panelId)) {
         if (isTab && drop.where === "tab") {
           const sameTabs = handle.closest(".tabs")?.querySelector(`.tab[data-panel="${drop.of}"]`);
           if (sameTabs) return;
         }
-        api.post("/api/layout/op", { op, args: { panel: panelId, where: drop.where, of: drop.of } }).catch((err) => emit("toast", { text: err.message }));
+        api.post("/api/layout/op", { op, args: { panel: panelId, where: drop.where, of: drop.of } }).catch((err) => emit("toast", { text: err.message, error: true }));
       }
     };
 
@@ -353,7 +356,7 @@ function tabsEl(node) {
       onpointerdown: (e) => e.stopPropagation(),
       onclick: (e) => {
         e.stopPropagation();
-        commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message }));
+        commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message, error: true }));
       },
     }, icon("x", 11));
     const btn = h("button", { class: `tab${i === node.active ? " active" : ""}`, "data-panel": leaf.id,
@@ -369,7 +372,7 @@ function tabsEl(node) {
     attachDockDrag(bar, activeLeaf.id, activeLeaf.app, { groupIds: node.children.map((c) => c.id), tabCount: node.children.length });
     const btns = [
       h("button", { class: "icon-btn tab-add split-tab-btn", title: "New tab",
-        onclick: () => commands.run("panel.split_tab", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("plus", 14)),
+        onclick: () => commands.run("panel.split_tab", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("plus", 14)),
       h("span", { class: "grow" }),
     ];
     if (activeLeaf.app !== "chat") {
@@ -383,13 +386,13 @@ function tabsEl(node) {
     }
     btns.push(
       h("button", { class: "icon-btn split-right-btn", title: "Split horizontally (open right)",
-        onclick: () => commands.run("panel.split_right", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_right", 14)),
+        onclick: () => commands.run("panel.split_right", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("split_right", 14)),
       h("button", { class: "icon-btn split-down-btn", title: "Split vertically (open below)",
-        onclick: () => commands.run("panel.split_down", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("split_down", 14)),
+        onclick: () => commands.run("panel.split_down", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("split_down", 14)),
       h("button", { class: "icon-btn", title: "Maximise",
         onclick: () => commands.run("panel.maximize", { panel: activeLeaf.id }) }, icon("max", 14)),
       h("button", { class: "icon-btn panel-close-btn", title: "Close panel and all tabs",
-        onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message })) }, icon("x", 14)),
+        onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("x", 14)),
     );
     btns.splice(2, 0, panels.moreMenu(activeLeaf.id, activeLeaf.app));
     bar.append(...btns);
@@ -455,12 +458,12 @@ function floating(f) {
         document.removeEventListener("pointercancel", up);
         preview.remove();
         if (target?.of) {
-          api.post("/api/layout/op", { op: "move", args: { panel: f.panel.id, where: target.where, of: target.of } }).catch((err) => emit("toast", { text: err.message }));
+          api.post("/api/layout/op", { op: "move", args: { panel: f.panel.id, where: target.where, of: target.of } }).catch((err) => emit("toast", { text: err.message, error: true }));
         } else {
           const x = parseInt(box.style.left, 10) || 0;
           const y = parseInt(box.style.top, 10) || 0;
           if (x !== f.x || y !== f.y) {
-            api.post("/api/layout/op", { op: "float_pos", args: { panel: f.panel.id, x, y } }).catch((err) => emit("toast", { text: err.message }));
+            api.post("/api/layout/op", { op: "float_pos", args: { panel: f.panel.id, x, y } }).catch((err) => emit("toast", { text: err.message, error: true }));
           }
         }
       };
@@ -472,8 +475,53 @@ function floating(f) {
   return box;
 }
 
-export function render(lay) {
+// A browser forgets how far something was scrolled once it leaves the page, so it is noted here and put back.
+// Kept per panel: one behind another tab stays out of the page until it is chosen.
+const scrolls = new WeakMap();   // panel element -> [[element, top, left, was at the end]]
+
+function noteScrolls() {
+  for (const { el } of panels.all().values()) {
+    if (!el.isConnected || !el.getClientRects().length) continue;   // hidden: keep what was noted before
+    const found = [];
+    for (const x of el.querySelectorAll("*")) {
+      const down = x.scrollHeight - x.clientHeight;
+      if (x.scrollTop || x.scrollLeft) found.push([x, x.scrollTop, x.scrollLeft, down - x.scrollTop < 2]);
+    }
+    scrolls.set(el, found);
+  }
+}
+
+function restoreScrolls() {
+  for (const { el } of panels.all().values()) {
+    if (!el.isConnected || !el.getClientRects().length) continue;
+    for (const [x, top, left, end] of scrolls.get(el) || []) {
+      if (!el.contains(x)) continue;
+      x.scrollTop = end ? x.scrollHeight : top;   // at the end stays at the end, even if more has arrived
+      x.scrollLeft = left;
+    }
+  }
+}
+
+// What a redraw would change: everything but what each panel is showing. When only that differs (a page
+// picked, a filter clicked), the panels are told and nothing is torn down, so no panel reloads.
+let drawnShape = null;
+const shapeOf = (lay, narrowNow) => JSON.stringify([lay, narrowNow], (k, v) => (k === "params" ? undefined : v));
+
+// force: the page itself changed what is shown (the narrow-screen tab), which the layout data cannot tell.
+export function render(lay, force = false) {
   if (!root || !lay) return;
+  const shape = shapeOf(lay, isCompact());
+  if (!force && shape === drawnShape && root.firstChild) {
+    for (const leaf of leaves(lay)) panels.get(leaf);
+    return;
+  }
+  drawnShape = shape;
+  noteScrolls();
+  draw(lay);
+  restoreScrolls();
+}
+
+function draw(lay) {
   dragCleanup?.();
   const wasOpen = new Set();
   const prevRects = new Map();

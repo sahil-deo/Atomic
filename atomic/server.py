@@ -47,6 +47,8 @@ class Server:
         self.settings = config.Settings(self.root)
         self.db = DB(self.root / "atomic.db")
         self.bus = Bus(self.db)
+        self.bus.level = self.notification_level
+        self.bus.sound = lambda: self.settings.get("notifications", "sound") or "default"
         self.core = Core(self.root, self.settings, self.db, self.bus)
         builtin.register(self.core.registry)
         schedule_tools.register(self.core.registry)
@@ -62,9 +64,16 @@ class Server:
         self.extra_groups: list = []      # filled by MCP and connectors
         self.oauth_callbacks: list = []     # async (request) -> response | None, for sign-in redirects that land on "/"
         self.account_sections: list = []    # () -> dict, merged into GET /api/accounts
+        self.closers: list = []             # async () to run at shutdown (open connections)
         self.claude_code = None
         self.mcp = None
         self._extensions()
+
+    def notification_level(self, app: str | None) -> str:
+        """Atomic's own messages (no app) cannot be turned off; the pop-up switch still covers them."""
+        chosen = self.settings.get("notifications") or {}
+        level = (chosen.get("apps") or {}).get(app, "all") if app else "all"
+        return "bell" if level == "all" and chosen.get("desktop") is False else level
 
     def _extensions(self) -> None:
         """Optional parts that register core tools, tool groups or routes. Each is a module with setup(srv)."""
@@ -141,6 +150,8 @@ class Server:
             run.cancelled.set()
         for task in [*self.automations.tasks, *self.agents.workers.values()]:
             task.cancel()
+        for close in self.closers:
+            await close()
         if self.mcp:
             try:
                 await asyncio.wait_for(self.mcp.stop_all(), 3)
@@ -153,6 +164,7 @@ class Server:
         s = self.settings
         return {
             "apps": [{"id": a.id, "name": a.name, "icon": a.icon, "description": a.description, "panel": a.panel, "private": a.private,
+                      "notifies": "notify" in a.uses or a.id == "automations",
                       "settings": [vars(x) | {"choices": list(x.choices)} for x in a.settings],
                       "tools": [{"name": t.name, "description": t.description} for t in a.tools if t.model]} for a in self.core.apps.values()] + [
                 {"id": "tools", "name": "Tool discovery", "icon": "", "description": "On-demand tool category discovery for the model.",
@@ -420,7 +432,7 @@ def create_app(srv: Server | None = None) -> Starlette:
             data = await body(req)
             if "skills" in data:
                 data["skills"] = check_skills(data["skills"])
-            for k in ("skills", "models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github"):
+            for k in ("skills", "models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github", "notifications"):
                 if k in data:
                     srv.settings.set(data[k], k)
             if "models" in data:   # the default always names a saved model, if there is one

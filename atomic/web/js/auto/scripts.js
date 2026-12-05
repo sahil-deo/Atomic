@@ -23,7 +23,7 @@ export function scripts(base, host) {
   const button = (label, onclick, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
 
   async function act(tool, args, done) {
-    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); } catch (e) { ctx.toast(e.message); }
+    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); } catch (e) { ctx.toast(e.message, true); }
   }
 
   function runCard(r, open) {
@@ -46,7 +46,7 @@ export function scripts(base, host) {
     const j = current();
     if (!j) return;
     let runs = [];
-    try { runs = (await ctx.call("job_runs", { job: j.id })).runs; } catch (e) { ctx.toast(e.message); }
+    try { runs = (await ctx.call("job_runs", { job: j.id })).runs; } catch (e) { ctx.toast(e.message, true); }
     if (mine !== showing || edit || j.id !== selected) return;
     view.replaceChildren(h("div", { class: "app-pad sched-detail" },
       button("← Automations", () => host.close(), "pane-back-btn"),
@@ -99,11 +99,11 @@ export function scripts(base, host) {
       edit = null;
       ctx.toast("Saved.");
       await load();
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function load() {
-    try { jobs = await ctx.call("list_jobs"); } catch (e) { ctx.toast(e.message); jobs = []; }
+    try { jobs = await ctx.call("list_jobs"); } catch (e) { ctx.toast(e.message, true); jobs = []; }
     if (selected && !current()) selected = null;
     host.changed();
     if (!edit) draw();

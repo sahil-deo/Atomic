@@ -108,3 +108,12 @@ async def test_the_terminal_opens_in_the_projects_first_folder(srv, tmp_path):
     srv.core.projects.save("p", {"name": "P", "folders": [str(proj)]})
     r, _ = await srv.core.call_app_tool("terminal", "run_command", {"command": "pwd"}, run=make_run(srv, project="p"))
     assert r["output"].strip() == str(proj.resolve())
+
+
+async def test_list_files_says_when_the_folder_is_the_top(srv, tmp_path):
+    (tmp_path / "shared" / "sub").mkdir()
+    async def top(folder):
+        r, _ = await srv.core.call_app_tool("files", "list_files", {"folder": folder}, run=make_run(srv))
+        return r["top"]
+    assert await top("") is True
+    assert await top("sub") is False

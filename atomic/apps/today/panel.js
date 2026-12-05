@@ -82,7 +82,7 @@ export function render(el, ctx) {
     const items = await call("reminders", "list_todos", { show: "open" });
     fill(todos, items.slice(0, 6).map((t) => row(t.text, t.when ? `${t.overdue ? "overdue: " : ""}${t.when}` : "", () => ctx.open("reminders"),
       h("input", { type: "checkbox", class: "round-check", "aria-label": `Done: ${t.text}`, onchange: async () => {
-        try { await call("reminders", "complete_todo", { todo: t.id }); } catch (e) { ctx.toast(e.message); }
+        try { await call("reminders", "complete_todo", { todo: t.id }); } catch (e) { ctx.toast(e.message, true); }
         loadTodos();
       } }))), "Nothing to do.");
   });

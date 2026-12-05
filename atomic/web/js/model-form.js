@@ -57,8 +57,8 @@ export function modelForm({ settings, id = null, onSaved, onError }) {
   const status = h("span", { class: "help", role: "status" });
   // Shown when Ollama has nothing to list: a model to start from, and another look once it is running.
   const help = h("div", { class: "model-help" },
-    ...SUGGESTED.map((m) => h("button", { type: "button", class: "model-suggest", title: `Use ${m}`, onclick: () => { model.value = m; } }, m)),
-    h("button", { type: "button", class: "ghost", onclick: () => discover() }, "Retry"));
+    ...SUGGESTED.map((m) => h("button", { type: "button", class: "model-suggest", title: `Use ${m}`, onclick: () => { model.value = m; } }, `Use ${m}`)),
+    h("button", { type: "button", onclick: () => discover() }, "Retry"));
   const keyField = field("API key", key, "Kept in your system's credential store.");
 
   const name = h("input", { placeholder: "taken from the model id", value: id || "", disabled: !!id });

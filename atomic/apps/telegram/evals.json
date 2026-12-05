@@ -1,0 +1,11 @@
+[
+  {"text": "list my telegram chats", "tool": "telegram_list_chats"},
+  {"text": "what did Priya say on telegram?", "tool": "telegram_read_chat", "args": {"chat": "Priya"}},
+  {"text": "show the latest messages in the Family group on telegram", "tool": "telegram_read_chat", "args": {"chat": "Family"}},
+  {"text": "search telegram for the flight number", "tool": "telegram_search_messages", "args": {"query": "flight"}},
+  {"text": "catch me up on telegram", "tool": "telegram_catch_up"},
+  {"text": "summarize the last 6 hours of telegram", "tool": "telegram_catch_up", "args": {"hours": 6}},
+  {"text": "send Priya a telegram saying I'm running late", "tool": "telegram_send_message", "args": {"chat": "Priya", "text": "running late"}},
+  {"text": "save 'buy milk' to my telegram saved messages", "tool": "telegram_send_message", "args": {"text": "buy milk"}},
+  {"text": "open my telegram chat with Priya", "tool": "telegram_open_chat", "args": {"chat": "priya"}}
+]

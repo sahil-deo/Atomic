@@ -15,17 +15,20 @@ In chat, one tool (`automations_create_automation`) adds any of the three, from 
 
 A rule answers these questions.
 
-- **When:** a new GitHub issue or pull request, email or Slack message. For anything on a schedule, use an
+- **When:** a new GitHub issue or pull request, email, Slack or Telegram message. For anything on a schedule, use an
   agent or a script.
 - **Only if** (optional): a condition such as "it is assigned to me". The model answers yes or no; the run history
   shows why. It is judged once, when the item first appears.
 - **Ask the model** (optional): plain words, such as "summarize it and rate its importance". The model gets the whole
   item and has no tools.
-- **Then:** notify you, post to Slack, or add to a note. A Slack post shows an approval card in the panel every time.
+- **Then:** notify you, post to Slack, send on Telegram, or add to a note. A Slack or
+  Telegram message shows an approval card in the panel every time.
 
 What is delivered is the item in one line, followed by the model's answer.
 
 Email watches your main (first) Google account, one you pick, or all of them.
+
+For Telegram, messages you wrote yourself are ignored, except in Saved Messages.
 
 New items are checked every 5 minutes while Atomic runs; ones already there are ignored. **Run now** checks straight
 away. **Test** tries the latest item and delivers nothing. A rule is off until you turn it on.

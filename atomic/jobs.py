@@ -9,7 +9,6 @@ import asyncio
 import time
 
 from .core.errors import ToolError
-from .core.notify import notify_owner
 from .core.registry import CoreTool
 from .core.shell import argv, classify, default_shell
 from .core.timers import describe, validate
@@ -81,9 +80,6 @@ class Jobs:
             out, code, status = str(e).encode(), None, "failed"
         self.db.x("UPDATE job_runs SET finished=?, status=?, exit_code=?, output=? WHERE id=?",
                   (time.time(), status, code, (out or b"").decode("utf-8", "replace")[-50000:], rid))
-        if status == "failed":
-            await notify_owner(self.srv.bus, f"Atomic: {j['name']} failed", f"exit code {code}", app="automations")
-            self.srv.bus.publish("notification", title=f"{j['name']} failed", text=f"exit code {code}")
         self.srv.bus.publish("jobs")
 
 

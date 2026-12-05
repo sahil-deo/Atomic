@@ -177,6 +177,34 @@ def render_search(result: list[dict], args: dict) -> str | None:
                      f" ({m['date'][:16]}) [id {m['id']}]" for m in result)
 
 
+async def open_mail(h, id: str = "", query: str = "", sender: str = "", account: str | None = None) -> dict:
+    """Show one email's thread in the panel: by message id, else the newest that matches."""
+    found = None
+    if re.fullmatch(r"(?=.*\d)[\w-]+", id):
+        try:
+            found = _summary(await h.call("google.gmail.read", path=f"messages/{id}", params={"format": "metadata"}, account=account))
+        except ToolError:
+            pass
+    if not found:
+        words = (query or id).strip()
+        who = f"({sender.strip()})" if " " in sender.strip() else sender.strip()
+        search = _gmail_query(words, sender=who)
+        hits = (await _list(h, search, account, 1))["messages"]
+        if not hits and search.startswith("in:inbox "):   # it may be archived or sent
+            hits = (await _list(h, search.removeprefix("in:inbox "), account, 1))["messages"]
+        if not hits:
+            raise ToolError(f"No email matches {' '.join(filter(None, (words, sender)))!r}.")
+        found = hits[0]
+    # The panel may be showing another account, so say whose thread this is.
+    account = account or (await h.call("google.gmail.read", path="profile")).get("emailAddress", "")
+    await h.call("ui.open", panel="gmail", params={"thread": found["thread_id"], "account": account})
+    return {"opened": found["subject"], "from": found["from"], "id": found["id"]}
+
+
+def render_opened_mail(result: dict, args: dict) -> str:
+    return f"Opened “{result['opened']}” from {re.sub(r' <.*>', '', result['from'])}."
+
+
 async def read_mail(h, id: str, account: str | None = None) -> dict:
     m = await h.call("google.gmail.read", path=f"messages/{id}", params={"format": "full"}, account=account)
     payload = m.get("payload") or {}
@@ -372,7 +400,7 @@ APP = App(
     description="Your Gmail: search, read, reply, send, save attachments, archive and label mail.",
     keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send", "attachment", "attachments", "html"),
     private=True,
-    uses={"google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {},
+    uses={"ui.open": {"panel": ["gmail"]}, "google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {},
           "fs.read": {}, "fs.write": {}},
     tools=[
         Tool("search_mail", "Find or search mail (recent, today, unread, or words).", search_mail,
@@ -381,6 +409,10 @@ APP = App(
               "sender": {"type": "string", "description": "sender email or name if specified"},
               "query": {"type": "string", "description": "only specific subject/topic words requested"},
               "account": ACCOUNT, "limit": {"type": "integer"}}, render=render_search),
+        Tool("open_mail", "Open an email: show that one mail on screen. For 'open the mail from…'.", open_mail,
+             {"id": {"type": "string", "description": "the message id, if known"},
+              "query": {"type": "string", "description": "words from the subject or text"},
+              "sender": {"type": "string", "description": "who it is from"}, "account": ACCOUNT}, render=render_opened_mail),
         Tool("read_mail", "Read one message and list its attachments by id.", read_mail, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",)),
         Tool("draft_reply", "Save a draft reply to a message.", draft_reply,
              {"id": {"type": "string", "description": "the message id"}, "body": {"type": "string"},

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from atomic.core.api import App, Tool, human, parse_when
+from atomic.core.api import App, Tool, human, parse_when, ToolError
 
 WHEN = {"type": "string", "description": "the owner's words, like 'every weekday at 8', 'daily at 7am', 'every 2 hours' or 'tomorrow 9am'"}
 
@@ -34,6 +34,21 @@ def render_jobs(result: list[dict], args: dict) -> str:
     return "Scheduled jobs:\n" + "\n".join(
         f"- **{j['name']}** ({j['when']}){' paused' if j['paused'] else ''}" + (f", next {j['next']}" if j.get("next") else "")
         for j in result)
+
+
+async def open_job(h, job: str) -> dict:
+    items = await h.call("schedule.jobs")
+    q = job.strip().lower()
+    hits = [x for x in items if q in (x["id"], x["name"].lower())] or [x for x in items if q and q in x["name"].lower()]
+    if not hits:
+        raise ToolError(f"No job matches {job!r}. Jobs: {', '.join(x['name'] for x in items) or 'none'}.")
+    params = {"agent": None, "automation": None, "job": None, "job": hits[0]["id"]}
+    await h.call("ui.open", panel="automations", params=params)
+    return {"opened": hits[0]["name"], "id": hits[0]["id"]}
+
+
+def render_opened(result: dict, args: dict) -> str:
+    return f"Opened the job “{result['opened']}”."
 
 
 async def pause_job(h, job: str, resume: bool = False) -> dict:
@@ -68,12 +83,14 @@ APP = App(
     icon="clock",
     description="Shell commands and scripts that run on a schedule.",
     keywords=("scheduled job", "scheduled jobs", "scheduled script", "job", "jobs", "script", "scripts", "cron", "backup"),
-    uses={"schedule.script": {}, "schedule.jobs": {}, "schedule.job_pause": {}, "schedule.job_delete": {},
+    uses={"ui.open": {"panel": ["automations"]}, "schedule.script": {}, "schedule.jobs": {}, "schedule.job_pause": {}, "schedule.job_delete": {},
           "schedule.job_runs": {}, "schedule.job_run_now": {}, "schedule.job_update": {}},
     tools=[
         Tool("schedule_script", "Schedule a shell command or script to run on a schedule.", schedule_script,
              {"command": {"type": "string"}, "when": WHEN, "name": {"type": "string"}}, ("command", "when"), model=False),
         Tool("list_jobs", "List scheduled jobs.", list_jobs, render=render_jobs),
+        Tool("open_job", "Open one scheduled job on screen in the Automations panel.", open_job,
+             {"job": {"type": "string", "description": "words from its name"}}, ("job",), render=render_opened),
         Tool("pause_job", "Pause or resume a scheduled job.", pause_job,
              {"job": {"type": "string", "description": "words from the job's name"}, "resume": {"type": "boolean"}}, ("job",)),
         Tool("delete_job", "Delete a scheduled job.", delete_job, {"job": {"type": "string", "description": "words from the job's name"}}, ("job",)),

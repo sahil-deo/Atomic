@@ -16,26 +16,25 @@ export function render(el, ctx) {
   let starredList = [];
   let authErr = "";
 
-  const repoSel = ctx.uiSelect({
-    class: "gh-repo-sel",
-    ariaLabel: "Repository",
-    placeholder: "Pick a repository…",
-    onchange: ({ value }) => selectRepo(value),
-  });
+  const repoSearch = h("input", { class: "gh-repo-filter", placeholder: "Find a repository…", "aria-label": "Find a repository", oninput: () => drawRepoSide() });
+  const repoList = h("ul", { class: "app-list gh-side-list" });
+  const repoSide = h("div", { class: "gh-side" }, h("div", { class: "gh-side-head" }, repoSearch), repoList);
   const saveBtn = h("button", { type: "button", class: "gh-save-btn", title: "Save repo to Saved tab", onclick: () => toggleSave(repo) });
   const addBtn = h("button", { type: "button", class: "gh-add-btn", title: "Save a repository by owner/name", onclick: () => addRepoPrompt() }, "+ Add");
   const tabs = h("div", { class: "cal-seg gh-tabs", role: "group", "aria-label": "GitHub view" });
   const bodyBox = h("div", { class: "gh-body" });
   const modalBox = h("div", { class: "cal-modal-wrap" });
 
+  const main = h("div", { class: "gh-main" }, repoSide, bodyBox);
+  ctx.collapsible(main, "repos");
+
   el.append(h("div", { class: "gh" },
     h("div", { class: "app-toolbar gh-toolbar" },
-      repoSel,
       saveBtn,
       addBtn,
       h("span", { class: "grow" }),
       tabs),
-    bodyBox,
+    main,
     modalBox));
 
   const isSaved = (name) => !!name && savedList.some((r) => r.name.toLowerCase() === name.toLowerCase());
@@ -52,21 +51,35 @@ export function render(el, ctx) {
     ctx.setParams({ repo, kind, number: open });
   }
 
-  function syncRepoControls() {
+  // Every known repository once, under the first group that has it.
+  function drawRepoSide() {
     const seen = new Set();
-    const opts = [{ value: "", label: "No repository" }];
-    const pushOpt = (r, hint) => {
-      const k = r.name.toLowerCase();
-      if (seen.has(k)) return;
-      seen.add(k);
-      opts.push({ value: r.name, label: r.name, hint });
+    const q = repoSearch.value.trim().toLowerCase();
+    const rows = [];
+    const group = (label, repos) => {
+      const fresh = repos.filter((r) => !seen.has(r.name.toLowerCase()));
+      fresh.forEach((r) => seen.add(r.name.toLowerCase()));
+      const shown = fresh.filter((r) => r.name.toLowerCase().includes(q));
+      if (!shown.length) return;
+      rows.push(h("li", { class: "list-head app-section" }, label), ...shown.map((r) => h("li", {},
+        h("button", {
+          type: "button",
+          class: `gh-side-item${r.name.toLowerCase() === repo.toLowerCase() ? " sel" : ""}`,
+          title: r.name,
+          onclick: () => selectRepo(r.name),
+        }, r.name))));
     };
-    for (const r of savedList) pushOpt(r, "saved");
-    for (const r of myList) pushOpt(r, r.private ? "private" : "mine");
-    for (const r of starredList) pushOpt(r, r.stars ? `★ ${r.stars}` : "starred");
-    if (repo && !seen.has(repo.toLowerCase())) opts.unshift({ value: repo, label: repo, hint: "" });
+    const known = repo && findRepoMeta(repo);
+    if (repo && !known) group("Open", [{ name: repo }]);
+    group("Saved", savedList);
+    group("Mine", myList);
+    group("Starred", starredList);
+    if (!rows.length) rows.push(h("li", { class: "app-empty" }, q ? "No matches." : "No repositories yet."));
+    repoList.replaceChildren(...rows);
+  }
 
-    repoSel.setOptions(opts, repo);
+  function syncRepoControls() {
+    drawRepoSide();
     const saved = isSaved(repo);
     saveBtn.textContent = saved ? "★ Saved" : "☆ Save";
     saveBtn.classList.toggle("primary", saved);
@@ -132,7 +145,7 @@ export function render(el, ctx) {
       drawTabs();
       if (kind === "saved") load();
       ctx.toast(`Removed ${name} from saved.`);
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   // Takes "owner/name", or a repo object from a list (its details are saved with it).
@@ -145,7 +158,7 @@ export function render(el, ctx) {
         await saveRepoObj(r);
         if (kind === "saved" || kind === "starred") load();
       }
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function addRepoPrompt() {
@@ -159,7 +172,7 @@ export function render(el, ctx) {
     try {
       const saved = await saveRepoObj(val.trim());
       await selectRepo(saved.name);
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function loadSources() {
@@ -261,7 +274,7 @@ export function render(el, ctx) {
           close();
           open = res.created;
           await load();
-        } catch (err) { ctx.toast(err.message); }
+        } catch (err) { ctx.toast(err.message, true); }
       },
     },
     h("label", { class: "field" }, h("span", { class: "field-label" }, "Title"), titleI),
@@ -285,6 +298,7 @@ export function render(el, ctx) {
     const list = h("ul", { class: "app-list gh-list" });
     const view = h("div", { class: "gh-view" });
     const mainBox = h("div", { class: "mail-main" }, list, view);
+    ctx.collapsible(mainBox);
     bodyBox.replaceChildren(mainBox);
 
     if (!repo) {
@@ -360,7 +374,7 @@ export function render(el, ctx) {
               await ctx.call("add_comment", { repo, number: item.number, body: commentInp.value.trim() });
               ctx.toast("Comment posted.");
               showIssueOrPr(item.number, list, view, mainBox);
-            } catch (err) { ctx.toast(err.message); }
+            } catch (err) { ctx.toast(err.message, true); }
           },
         },
         commentInp,
@@ -373,6 +387,7 @@ export function render(el, ctx) {
     const list = h("ul", { class: "app-list gh-list" });
     const view = h("div", { class: "gh-view" });
     const mainBox = h("div", { class: "mail-main" }, list, view);
+    ctx.collapsible(mainBox);
     bodyBox.replaceChildren(mainBox);
 
     const searchInp = h("input", {
@@ -442,6 +457,8 @@ export function render(el, ctx) {
   async function load({ save = true } = {}) {
     drawTabs();
     syncRepoControls();
+    // The Starred and Saved tabs are repository lists themselves.
+    main.classList.toggle("no-side", kind === "starred" || kind === "saved");
     if (save) saveState();
     if (kind === "readme") {
       await renderReadmeInto(bodyBox, repo);
@@ -472,6 +489,7 @@ export function render(el, ctx) {
       repo = nextRepo;
       kind = nextKind;
       open = nextOpen;
+      item = null;
       load({ save: false });
     },
   });

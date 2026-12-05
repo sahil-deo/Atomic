@@ -11,9 +11,9 @@ import uuid
 from . import layout as L
 from .errors import ToolError
 
-ACCENTS = {"blue": "#3b6fe0", "teal": "#11867f", "green": "#2f8a3e", "amber": "#b7791f", "orange": "#d0602a",
+ACCENTS = {"atomic": "#5a5cf0", "blue": "#3b6fe0", "teal": "#11867f", "green": "#2f8a3e", "amber": "#b7791f", "orange": "#d0602a",
            "red": "#c93c3c", "pink": "#c2417f", "purple": "#7a4fd0", "graphite": "#5b6270"}
-FONTS = {"system": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "serif": "Georgia, 'Times New Roman', serif",
+FONTS = {"inter": "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "system": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "serif": "Georgia, 'Times New Roman', serif",
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
 DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
@@ -24,7 +24,7 @@ PANEL_GAPS = ("flush", "tight", "airy")
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")
 CHROME = ("full", "minimal")
 PARTS = ("sidebar", "statusbar", "topbar")
-DEFAULT_THEME = {"mode": "auto", "accent": "blue", "font": "system", "font_size": 14, "density": "normal", "radius": 8,
+DEFAULT_THEME = {"mode": "auto", "accent": "atomic", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
                  "backdrop": "vignette", "glass": "normal", "surface": "glass", "panel_gap": "tight",
                  "sidebar_width": "normal", "chrome": "full"}
 
@@ -53,6 +53,7 @@ def _moved(tree: dict) -> dict:
 class UI:
     def __init__(self, core):
         self.core = core
+        core.ui = self
 
     # layout
 
@@ -109,6 +110,23 @@ class UI:
             if len(app) > 2 and (app in k or app in v.lower() or (len(v) > 2 and v.lower() in app)):
                 return k
         raise ToolError(f"There is no panel called {app!r}. Panels: {', '.join(sorted(names))}.")
+
+    def show(self, app: str, params: dict) -> None:
+        """Bring an app's panel into view (opening it if needed) and point it at one item."""
+        app = self.check_app(app)
+        lay, names = self.layout, self.names()
+        there = next((p for p in L.panels(lay) if p["app"] == app), None)
+        if there:
+            same = all(there.get("params", {}).get(k) == v for k, v in params.items())
+            new, leaf, changed = L.focus_panel(lay, there["id"], names, params)
+        else:
+            same, changed = False, True
+            new, leaf = L.open_panel(lay, app, "right", params=params, names=names)
+        if changed:
+            self.set_layout(new, undoable=False)
+        self.core.bus.publish("focus", panel=leaf["id"])
+        if same:   # the layout says it is already there, but the owner may have moved on inside the panel
+            self.core.bus.publish("navigate", panel=leaf["id"], params=params)
 
     # saved layouts
 

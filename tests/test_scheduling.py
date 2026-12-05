@@ -102,7 +102,7 @@ async def test_a_reminder_notifies_at_its_time_and_stays_open(srv, monkeypatch):
     import asyncio
     sent = []
 
-    async def fake_notify(title, text):
+    async def fake_notify(title, text, sound):
         sent.append((title, text))
         return True
 
@@ -116,3 +116,12 @@ async def test_a_reminder_notifies_at_its_time_and_stays_open(srv, monkeypatch):
     assert sent == [("Reminder", "tea")]
     assert srv.db.app_get("reminders", "reminders", r["id"])["status"] == "open"   # only the owner completes it
     assert len(srv.core.undo.order) == undo_before   # scheduled work leaves nothing for Undo to take back
+
+
+async def test_edit_todo_keeps_the_reminder(srv):
+    async def call(tool, **args):
+        return (await srv.core.call_app_tool("reminders", tool, args, origin="owner"))[0]
+
+    r = await call("add_todo", text="cal Sam", when="at 4")
+    edited = await call("edit_todo", todo=r["id"], text=" call Sam ")
+    assert edited["text"] == "call Sam" and edited["when"] == r["when"]

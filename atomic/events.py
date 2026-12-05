@@ -14,6 +14,8 @@ class Bus:
         self.db = db
         self.subs: set[asyncio.Queue] = set()
         self.desktop_subs: set[asyncio.Queue] = set()   # pages allowed to show desktop notifications
+        self.level = lambda app: "all"   # the owner's choice for an app's notifications: "all", "bell" or "off"
+        self.sound = lambda: "default"     # the owner's choice of notification sound
 
     def notifications(self) -> list[dict]:
         """Newest first."""
@@ -27,6 +29,8 @@ class Bus:
 
     def publish(self, kind: str, **data) -> None:
         if kind == "notification":
+            if not data.pop("always", False) and self.level(data.get("app")) == "off":
+                return
             # Kept, so one that arrives while no page is open is still seen later.
             data = {**data, "id": uuid.uuid4().hex[:8], "at": time.time(), "read": False}
             if self.db:

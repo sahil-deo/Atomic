@@ -72,6 +72,8 @@ await suite("Approval keys, delete undo, panel sizes, narrow screen", async (pag
   const saved = await page.ev("JSON.stringify(window.atomic.state.layout)");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
   assert(await until(() => page.ev("!!document.querySelector('.tabs.compact') && document.querySelectorAll('.panel:not(.tab-hidden)').length === 1"), 4000), "narrow screen did not show one panel");
+  assert(await page.ev("getComputedStyle(document.querySelector('.panel-chat .chat-header')).display === 'none' && !!document.querySelector('.chat-options .chat-model') && !!document.querySelector('.compact .tabbar .chat-new-tab-btn')"), "narrow chat did not move its header controls");
+  assert(await until(() => page.ev("getComputedStyle(document.querySelector('.compact .tabbar .panel-more')).opacity === '1'"), 2000), "the panel menu is hidden on a narrow screen");
   await page.ev("[...document.querySelectorAll('.compact .tab')].find((t) => t.textContent === 'Files').click(); true");
   assert(await until(() => page.ev("document.querySelector('.panel-files').getBoundingClientRect().width > 340"), 3000), "tab did not switch");
   await page.ev("window.atomic.commands.run('sidebar.toggle'); true");
@@ -80,5 +82,6 @@ await suite("Approval keys, delete undo, panel sizes, narrow screen", async (pag
   assert(await page.ev("JSON.stringify(window.atomic.state.layout)") === saved, "narrow view changed the saved layout");
   await page.send("Emulation.clearDeviceMetricsOverride");
   assert(await until(() => page.ev("!document.querySelector('.tabs.compact') && !!document.querySelector('.split-row')"), 4000), "wide layout did not come back");
+  assert(await page.ev("!!document.querySelector('.chat-header .chat-model')"), "the model picker did not return to the header");
   console.log("ok   Narrow screen shows one panel at a time without changing the layout");
 });

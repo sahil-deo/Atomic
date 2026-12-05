@@ -71,7 +71,7 @@ export function install() {
       const lmap = leaderBindings();
       const exact = lmap[pending];
       const more = Object.keys(lmap).some((k) => k.startsWith(pending + " "));
-      if (exact && !more) { endLeader(); commands.run(exact).catch((err) => emit("toast", { text: err.message })); }
+      if (exact && !more) { endLeader(); commands.run(exact).catch((err) => emit("toast", { text: err.message, error: true })); }
       else if (!more) endLeader();
       else emit("leader", pending);
       return;
@@ -89,7 +89,7 @@ export function install() {
     const cmd = commands.get(id);
     if (!cmd || (cmd.when && !cmd.when(e))) return;
     e.preventDefault();
-    Promise.resolve(commands.run(id)).catch((err) => emit("toast", { text: err.message }));
+    Promise.resolve(commands.run(id)).catch((err) => emit("toast", { text: err.message, error: true }));
   }, true);
 }
 

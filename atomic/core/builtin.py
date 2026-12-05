@@ -1,6 +1,7 @@
 """The starting set of core tools: files, app tables, fetch, notifications."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import difflib
 import mimetypes
@@ -15,7 +16,8 @@ from pathlib import Path
 import httpx
 
 from .. import config
-from .errors import ToolError
+from . import documents, ocr
+from .errors import Denied, ToolError
 from .notify import notify_owner
 from .registry import CoreTool
 
@@ -66,7 +68,12 @@ async def fs_list(ctx, path: str = "", pattern: str = "*", recursive: bool = Fal
         if len(items) >= limit:
             break
     items.sort(key=lambda i: (not i["dir"], i["name"].lower()))
-    return {"path": str(p), "items": items}
+    # top: nothing above this folder is shared, so there is nowhere to go up to
+    try:
+        top = p.parent == p or not _path(ctx, str(p.parent))
+    except Denied:
+        top = True
+    return {"path": str(p), "items": items, "top": top}
 
 
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache", "Library", "AppData", ".Trash"}
@@ -158,6 +165,23 @@ async def fs_mkdir(ctx, path: str) -> dict:
         raise ToolError(f"{p} already exists.")
     p.mkdir(parents=True, exist_ok=True)
     return {"created": str(p)}
+
+
+# doc: PDF, Office, OpenDocument and CSV files
+
+async def doc_read(ctx, path: str) -> dict:
+    p = _path(ctx, path)
+    if not p.is_file():
+        raise ToolError(f"{p} is not a file.")
+    doc = await asyncio.to_thread(documents.parse, p)
+    return {"path": str(p), "size": p.stat().st_size, **doc}
+
+
+async def doc_ocr(ctx, path: str) -> dict:
+    p = _path(ctx, path)
+    if not p.is_file():
+        raise ToolError(f"{p} is not a file.")
+    return {"path": str(p), **await asyncio.to_thread(ocr.read, p)}
 
 
 # db: an app's own tables
@@ -287,10 +311,17 @@ def _table_exists(db, name: str) -> bool:
 
 
 def _memory_mb() -> float:
+    """Memory in use now: the footprint Activity Monitor shows on macOS, RSS on Linux, 0 where unknown."""
     try:
-        import resource
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        return round(rss / (1024 * 1024 if sys.platform == "darwin" else 1024), 1)
+        if sys.platform == "darwin":
+            import ctypes
+            info = (ctypes.c_uint64 * 32)()   # rusage_info_v0: a 16 byte id, then counters; the 8th is the footprint
+            if ctypes.CDLL(None).proc_pid_rusage(os.getpid(), 0, ctypes.byref(info)):
+                return 0.0
+            used = info[9]
+        else:
+            used = int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        return round(used / (1024 * 1024), 1)
     except Exception:
         return 0.0
 
@@ -315,7 +346,26 @@ def _latency_summary(rows: list[dict]) -> dict:
     }
 
 
-async def telemetry_snapshot(ctx) -> dict:
+def _model_events(events: list[dict], model: str) -> list[dict]:
+    """The model's own calls, and the tool and MCP calls made in a run while it was the one answering.
+
+    events are newest first. Tool rows do not name a model, so each belongs to the last model call of its run.
+    """
+    answering: dict[str, str] = {}
+    mine = []
+    for ev in reversed(events):
+        run = ev["run_id"]
+        if ev["kind"] == "model":
+            answering[run] = ev["name"]
+            name = ev["name"]
+        else:
+            name = answering.get(run) if run else None
+        if name == model:
+            mine.append(ev)
+    return mine[::-1]
+
+
+async def telemetry_snapshot(ctx, model: str = "") -> dict:
     db = ctx.core.db
     now_dt = ctx.core.now()
     now_ts = now_dt.timestamp()
@@ -332,6 +382,9 @@ async def telemetry_snapshot(ctx) -> dict:
     start_day = (now_dt - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
     day_ts_start = start_day.timestamp()
     recent_msgs = db.q("SELECT created FROM messages WHERE created >= ?", (day_ts_start,))
+    if model:   # for one model the chart counts its calls: messages do not record which model wrote them
+        recent_msgs = db.q("SELECT ts AS created FROM telemetry_events WHERE kind='model' AND name=? AND ts >= ?",
+                           (model, day_ts_start))
     counts_by_day: dict[str, int] = {}
     for m in recent_msgs:
         day_key = now_dt.fromtimestamp(m["created"], now_dt.tzinfo).strftime("%Y-%m-%d")
@@ -378,6 +431,11 @@ async def telemetry_snapshot(ctx) -> dict:
     events = db.q(
         "SELECT id,ts,kind,name,target,run_id,conversation,ok,duration_ms,tokens,tok_per_sec,detail FROM telemetry_events ORDER BY id DESC LIMIT 500"
     ) if _table_exists(db, "telemetry_events") else []
+
+    # Every model seen, for the picker, whichever one is selected.
+    models = sorted({ev["name"] for ev in events if ev["kind"] == "model"})
+    if model:
+        events = _model_events(events, model)
 
     by_kind: dict[str, list[dict]] = {"model": [], "tool": [], "mcp": []}
     tool_groups: dict[str, list[dict]] = {}
@@ -461,15 +519,26 @@ async def telemetry_snapshot(ctx) -> dict:
         "by_tool": by_tool,
         "by_mcp": {"servers": mcp_servers, "tools": mcp_tools},
         "by_model": by_model,
+        "model": model,
+        "models": models,
         "traces": traces,
         "apps": sorted(ctx.core.apps.keys()),
     }
 
 
+async def ui_open(ctx, panel: str, params: dict) -> dict:
+    ctx.core.ui.show(panel, params)
+    return {"opened": panel}
+
+
 def register(reg) -> None:
+    # Only changes what is on screen, so it never needs a card.
+    reg.add(CoreTool("ui.open", "read", ui_open, describe="Show an item in {panel}", limits=("panel",)))
     # Reads of credential folders (.ssh, .aws, keys) ask first: classify makes every other read a plain read.
     reg.add(CoreTool("fs.read", "write", fs_read, describe="Read {path}", limits=("path",), untrusted=True, classify=_secret_path))
     reg.add(CoreTool("fs.list", "write", fs_list, describe="List {path}", limits=("path",), classify=_secret_path))
+    reg.add(CoreTool("doc.read", "write", doc_read, describe="Read {path}", limits=("path",), untrusted=True, classify=_secret_path))
+    reg.add(CoreTool("doc.ocr", "write", doc_ocr, describe="Read the words in {path}", limits=("path",), untrusted=True, classify=_secret_path))
     reg.add(CoreTool("fs.search", "read", fs_search, describe="Search files for {query}", limits=("path",), untrusted=True))
     reg.add(CoreTool("fs.write", "write", fs_write, describe="Write {path}", limits=("path",), detail=fs_write_detail))
     reg.add(CoreTool("fs.move", "write", fs_move, describe="Move {path} to {to}", limits=("path", "to")))

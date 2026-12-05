@@ -3,8 +3,8 @@
 import { cardContent } from "/static/js/cards.js";
 import { controls, scoped } from "./common.js";
 
-const WHEN = [["github_issue", "A new GitHub issue"], ["github_pr", "A new pull request"], ["email", "A new email"], ["slack_message", "A new Slack message"]];
-const THEN = [["notify", "Notify me"], ["slack", "Post to Slack"], ["note", "Add to a note"]];
+const WHEN = [["github_issue", "A new GitHub issue"], ["github_pr", "A new pull request"], ["email", "A new email"], ["slack_message", "A new Slack message"], ["telegram_message", "A new Telegram message"]];
+const THEN = [["notify", "Notify me"], ["slack", "Post to Slack"], ["telegram", "Send on Telegram"], ["note", "Add to a note"]];
 
 export function rules(base, host) {
   const ctx = scoped(base, "automations");
@@ -21,12 +21,12 @@ export function rules(base, host) {
   const button = (label, onclick, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
 
   async function act(tool, args, done) {
-    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); } catch (e) { ctx.toast(e.message); }
+    try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); } catch (e) { ctx.toast(e.message, true); }
   }
 
   function approvalCards(a) {
     return approvals.filter((c) => c.conversation === `automation:${a.id}`).map((c) => {
-      const answer = (approved) => ctx.api.post(`/api/approvals/${c.id}`, { approved }).then(load).catch((e) => ctx.toast(e.message));
+      const answer = (approved) => ctx.api.post(`/api/approvals/${c.id}`, { approved }).then(load).catch((e) => ctx.toast(e.message, true));
       return h("div", { class: "card waiting" }, ...cardContent(c),
         h("div", { class: "card-actions" }, button("Approve", () => answer(true), "primary"), button("Deny", () => answer(false))));
     });
@@ -37,7 +37,7 @@ export function rules(base, host) {
       const n = (await ctx.call("run_automation", { automation: a.id })).new_items;
       ctx.toast(n === undefined ? "Started." : n ? `${n} new: running.` : "Nothing new.");
       await load();
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function draw() {
@@ -46,7 +46,7 @@ export function rules(base, host) {
     const a = current();
     if (!a) return;
     let runs = [];
-    try { runs = await ctx.call("automation_runs", { automation: a.id }); } catch (e) { ctx.toast(e.message); }
+    try { runs = await ctx.call("automation_runs", { automation: a.id }); } catch (e) { ctx.toast(e.message, true); }
     if (mine !== showing || edit || a.id !== selected) return;
     view.replaceChildren(h("div", { class: "app-pad" },
       button("← Automations", () => host.close(), "pane-back-btn"),
@@ -87,6 +87,12 @@ export function rules(base, host) {
     let names;
     if (kind === "account") names = ((await ctx.api.get("/api/accounts").catch(() => ({}))).google?.accounts || []).map((x) => x.email);
     else if (kind === "repo") names = (await Promise.all([get("github", "saved_repos"), get("github", "my_repos")])).flat().map((r) => r.name);
+    else if (kind === "tgchat" || kind === "tgsend") {
+      // The name, unless two chats share it: then the @username or id, which the Telegram app also understands.
+      const chats = await get("telegram", "list_chats");
+      const shared = (c) => chats.filter((x) => x.name.toLowerCase() === c.name.toLowerCase()).length > 1;
+      names = chats.filter((c) => kind === "tgchat" || c.can_send).map((c) => (!shared(c) ? c.name : c.username ? `@${c.username}` : c.id));
+    }
     else if (kind === "channel") names = (await get("slack", "list_channels")).map((c) => c.name);
     else names = (await get("notes", "list_pages")).map((p) => p.title);
     choices[kind] = [...new Set(names)];
@@ -124,10 +130,12 @@ export function rules(base, host) {
       when.type === "email" ? accountRow(when) : null,
       when.type === "email" ? row("From (optional)", input(when, "from", { placeholder: "anyone" })) : null,
       when.type === "slack_message" ? pick("Channel", "channel", when, "channel", "Choose a channel") : null,
+      when.type === "telegram_message" ? pick("Chat", "tgchat", when, "channel", "Choose a chat") : null,
       row("Ask the model (optional)", h("textarea", { rows: 3, placeholder: "Summarize it and rate its importance", oninput: (e) => { edit.ask = e.target.value; } }, edit.ask)),
       row("Only if (optional)", h("textarea", { rows: 2, class: "auto-if", placeholder: "it is assigned to me, or it looks urgent", oninput: (e) => { edit.only_if = e.target.value; } }, edit.only_if)),
       row("Then", dropdown("Then", THEN, then.type, (v) => { edit.then = { type: v }; drawEditor(); })),
       then.type === "slack" ? pick("Post to", "channel", then, "channel", "Choose a channel") : null,
+      then.type === "telegram" ? pick("Send to", "tgsend", then, "channel", "Choose a chat") : null,
       then.type === "note" ? pick("Note", "page", then, "page", "Choose a note") : null,
       h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Save"), button("Cancel", () => { edit = null; if (current()) draw(); host.changed(); }))));
   }
@@ -139,13 +147,13 @@ export function rules(base, host) {
       edit = null;
       ctx.toast(r.enabled ? "Saved." : "Saved. Turn it on when you are ready.");
       await load();
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
   }
 
   async function load() {
     try {
       [items, approvals] = await Promise.all([ctx.call("details"), ctx.api.get("/api/state").then((s) => s.approvals)]);
-    } catch (e) { ctx.toast(e.message); }
+    } catch (e) { ctx.toast(e.message, true); }
     if (selected && !current()) selected = null;
     host.changed();
     if (!edit) draw();   // never redraw over what is being typed

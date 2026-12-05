@@ -4,5 +4,6 @@
   {"text": "I want a dedicated agent to watch the support slack channel and tell me about complaints", "tool": "agents_create_agent", "args": {"task": "support"}},
   {"text": "show my agents", "tool": "agents_list_agents"},
   {"text": "tell the standup agent to skip today", "tool": "agents_message_agent", "args": {"agent": "standup", "message": "skip"}},
-  {"text": "turn off the support agent", "tool": "agents_disable_agent", "args": {"agent": "support"}}
+  {"text": "turn off the support agent", "tool": "agents_disable_agent", "args": {"agent": "support"}},
+  {"text": "open the morning digest agent", "tool": "agents_open_agent", "args": {"agent": "digest"}}
 ]

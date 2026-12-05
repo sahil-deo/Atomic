@@ -21,6 +21,10 @@ dependencies = [
   "send2trash>=1.8",     # fs.delete goes to the trash
   "cronsim>=2.5",        # cron schedules
   "mcp>=1.9",            # MCP client and server
+  "telethon>=1.36",      # Telegram, signed in as you
+  "pypdfium2>=4.30",     # PDF text, and page images for OCR
+  "rapidocr>=3",         # OCR for pictures and scanned PDFs
+  "onnxruntime>=1.20",   # runs the OCR models
   "ptyprocess>=0.7; sys_platform != 'win32'",
   "pywinpty>=2; sys_platform == 'win32'",
 ]

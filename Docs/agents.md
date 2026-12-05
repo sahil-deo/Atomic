@@ -12,7 +12,7 @@ Example task:
 An agent wakes when its schedule fires, you answer or message it, or something new arrives on what it watches. Between
 wakes it keeps its notes and a log of what it did, so it survives restarts.
 
-It can ask you a question, notify you, keep notes, and watch a Slack channel or message, email, or GitHub issues and
+It can ask you a question, notify you, keep notes, and watch a Slack channel or message, a Telegram chat, email, or GitHub issues and
 pull requests (checked every 2 minutes, for 12 hours unless it asks for longer).
 
 **Off** means off: nothing starts it, and **Run now** and messages (from chat too) are refused until you turn it on.

@@ -12,11 +12,16 @@ function inline(s) {
 }
 
 export function md(text) {
-  const lines = esc(text || "").split("\n");
+  return blocks(esc(text || "").split("\n"));
+}
+
+// `lines` are already escaped.
+function blocks(lines) {
   const out = [];
-  let list = null;
+  const lists = [];   // open lists, outermost first: {kind, indent}
   let i = 0;
-  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const popList = () => out.push(`</li></${lists.pop().kind}>`);
+  const closeList = () => { while (lists.length) popList(); };
   while (i < lines.length) {
     const line = lines[i];
     if (line.startsWith("```")) {
@@ -39,13 +44,25 @@ export function md(text) {
       continue;
     }
     const hm = line.match(/^(#{1,4})\s+(.*)$/);
-    const ul = line.match(/^\s*[-*]\s+(.*)$/);
-    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const ul = line.match(/^(\s*)[-*]\s+(.*)$/);
+    const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
+    if (/^\s*&gt;/.test(line)) {
+      closeList();
+      const quoted = [];
+      while (i < lines.length && /^\s*&gt;/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*&gt; ?/, ""));
+      out.push(`<blockquote>${blocks(quoted)}</blockquote>`);
+      continue;
+    }
     if (hm) { closeList(); out.push(`<h${hm[1].length + 2}>${inline(hm[2])}</h${hm[1].length + 2}>`); }
     else if (ul || ol) {
       const kind = ul ? "ul" : "ol";
-      if (list !== kind) { closeList(); out.push(`<${kind}>`); list = kind; }
-      out.push(`<li>${inline((ul || ol)[1])}</li>`);
+      const indent = (ul || ol)[1].length;
+      while (lists.length && indent < lists.at(-1).indent) popList();
+      // Two or more spaces further in starts a list inside the item above.
+      if (!lists.length || indent >= lists.at(-1).indent + 2) { out.push(`<${kind}>`); lists.push({ kind, indent }); }
+      else if (lists.at(-1).kind !== kind) { popList(); out.push(`<${kind}>`); lists.push({ kind, indent }); }
+      else out.push("</li>");
+      out.push(`<li>${inline((ul || ol)[2])}`);
     } else if (!line.trim()) { closeList(); }
     else { closeList(); out.push(`<p>${inline(line)}</p>`); }
     i++;

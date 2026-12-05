@@ -20,7 +20,7 @@ const STEPS = [
 // done: a client is already saved. onSaved redraws the page.
 export function googleSetup({ done, onSaved, toast }) {
   const save = async (body) => {
-    try { await api.post("/api/accounts/google/client", body); toast("Saved the Google client."); onSaved(); } catch (e) { toast(e.message); }
+    try { await api.post("/api/accounts/google/client", body); toast("Saved the Google client."); onSaved(); } catch (e) { toast(e.message, true); }
   };
   const file = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Google client file",
     onchange: async () => { const f = file.files[0]; if (!f) return; await save({ json: await f.text() }); file.value = ""; } });

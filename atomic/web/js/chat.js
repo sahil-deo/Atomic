@@ -8,7 +8,7 @@ import { h, clear, icon, uiSelect } from "./dom.js";
 import { md } from "./markdown.js";
 import { modelForm } from "./model-form.js";
 import * as panels from "./panels.js";
-import { state, emit } from "./store.js";
+import { state, emit, load as loadLocal, save as saveLocal } from "./store.js";
 
 // Offered in an empty conversation. Each only reads or rearranges, so one click is safe to send.
 const STARTERS = [
@@ -39,7 +39,17 @@ export function render(el, ctx) {
   const promptBar = h("div", { class: "prompt-bar" });
   const refBar = h("div", { class: "ref-bar" });
   const composer = h("div", { class: "composer" }, input, stopBtn, sendBtn);
-  el.append(h("div", { class: "chat" }, header, list, promptBar, refBar, composer));
+  const options = h("div", { class: "chat-options" });
+  const jump = h("button", { type: "button", class: "jump-latest", hidden: true, onclick: () => { list.scrollTop = list.scrollHeight; } }, icon("chevron_down", 13), "Latest");
+  const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 160;
+  list.addEventListener("scroll", () => { jump.hidden = nearBottom(); });
+  el.append(h("div", { class: "chat" }, header, list, h("div", { class: "jump-wrap" }, jump), promptBar, refBar, options, composer));
+  // A narrow screen has no chat header: the model sits by the message box and "New" is in the tab bar.
+  const narrow = window.matchMedia("(max-width: 720px)");
+  const placeOptions = () => (narrow.matches ? options.append(where, modelSel) : header.querySelector(".chat-new-btn").before(where, modelSel));
+  placeOptions();
+  narrow.addEventListener("change", placeOptions);
+  ctx.onClose(() => narrow.removeEventListener("change", placeOptions));
 
   function drawRefs() {
     const refs = panels.pinnedRefs();
@@ -57,6 +67,22 @@ export function render(el, ctx) {
   function resizeInput() {
     input.style.height = "auto";
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+    saveDraft();
+  }
+
+  // Unsent text is kept per conversation, and across reloads.
+  let draftKey = state.conversation || "new";
+  function saveDraft() {
+    const drafts = loadLocal("drafts", {});
+    if (input.value) drafts[draftKey] = input.value;
+    else delete drafts[draftKey];
+    saveLocal("drafts", drafts);
+  }
+  function showDraft(id) {
+    draftKey = id || "new";
+    input.value = loadLocal("drafts", {})[draftKey] || "";
+    closeAtMenu();
+    resizeInput();
   }
 
   let atPop = null;
@@ -162,17 +188,25 @@ export function render(el, ctx) {
       }
     }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    // Up in an empty box brings back the last thing asked.
+    if (e.key === "ArrowUp" && !input.value) {
+      const last = lastAsked();
+      if (last) { e.preventDefault(); fillInput(last); }
+    }
   });
   input.addEventListener("input", () => { resizeInput(); updateAtMenu(); });
   input.addEventListener("blur", () => setTimeout(closeAtMenu, 120));
   ctx.onClose(closeAtMenu);
 
-  function loadPrompt(p) {
-    input.value = p.text;
+  function fillInput(text) {
+    input.value = text;
     resizeInput();
     input.focus();
-    const pos = input.value.length;
-    input.setSelectionRange(pos, pos);
+    input.setSelectionRange(text.length, text.length);
+  }
+
+  function loadPrompt(p) {
+    fillInput(p.text);
     input.classList.remove("loaded-flash");
     void input.offsetWidth;
     input.classList.add("loaded-flash");
@@ -247,7 +281,7 @@ export function render(el, ctx) {
           h("button", { type: "button", class: "prompt-action prompt-edit", title: "Edit saved prompt", "aria-label": "Edit saved prompt",
             onclick: () => openPromptModal(p) }, icon("edit", 11)),
           h("button", { type: "button", class: "prompt-action prompt-del", title: "Remove saved prompt", "aria-label": "Remove saved prompt",
-            onclick: () => savePrompts(saved.filter((x) => x.id !== p.id)).catch((e) => emit("toast", { text: e.message })) }, icon("x", 11))),
+            onclick: () => savePrompts(saved.filter((x) => x.id !== p.id)).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("x", 11))),
       );
     }
     promptBar.append(
@@ -275,8 +309,8 @@ export function render(el, ctx) {
   }
 
   function scroll() {
-    const near = list.scrollHeight - list.scrollTop - list.clientHeight < 160;
-    if (near) list.scrollTop = list.scrollHeight;
+    if (nearBottom()) list.scrollTop = list.scrollHeight;
+    jump.hidden = nearBottom();
   }
 
   let health = {};          // model id -> {ok}; a model not checked yet counts as active
@@ -315,9 +349,32 @@ export function render(el, ctx) {
     await load(conv.id);
   }
 
+  function copyBtn(text, cls) {
+    return h("button", { type: "button", class: `icon-btn ${cls}`, title: "Copy", "aria-label": "Copy", onclick: async () => {
+      try { await navigator.clipboard.writeText(text); emit("toast", { text: "Copied." }); }
+      catch { emit("toast", { text: "This browser did not allow copying.", error: true }); }
+    } }, icon("copy", 13));
+  }
+
+  // Copy buttons on a finished reply and on each of its code blocks.
+  function addCopy(wrap, bubble, text) {
+    for (const pre of bubble.querySelectorAll("pre")) pre.append(copyBtn(pre.textContent, "code-copy"));
+    wrap.append(h("div", { class: "msg-actions" }, copyBtn(text, "msg-copy")));
+    return wrap;
+  }
+
   function msgEl(role, content) {
-    if (role === "user") return h("div", { class: "msg user" }, h("div", { class: "bubble" }, content));
-    return h("div", { class: "msg assistant" }, h("div", { class: "bubble md", html: md(content) }));
+    if (role === "user") {
+      const act = (title, glyph, run) => h("button", { type: "button", class: "icon-btn", title, "aria-label": title, onclick: run }, icon(glyph, 13));
+      return h("div", { class: "msg user" }, h("div", { class: "bubble" }, content),
+        h("div", { class: "msg-actions" }, act("Edit and send again", "edit", () => fillInput(content)), act("Ask again", "refresh", () => send(content))));
+    }
+    const bubble = h("div", { class: "bubble md", html: md(content) });
+    return addCopy(h("div", { class: "msg assistant" }, bubble), bubble, content);
+  }
+
+  function lastAsked() {
+    return [...list.querySelectorAll(".msg.user .bubble")].pop()?.textContent || "";
   }
 
   function toolChip(name, args, status) {
@@ -348,7 +405,7 @@ export function render(el, ctx) {
     const b = h("button", { class: "undo-btn", title: "Undo", onclick: async (e) => {
       e.preventDefault();
       try { const r = await api.post("/api/undo", { id }); b.replaceWith(h("span", { class: "undone" }, "undone")); emit("toast", { text: `Undid: ${r.undone}` }); }
-      catch (err) { emit("toast", { text: err.message }); }
+      catch (err) { emit("toast", { text: err.message, error: true }); }
     } }, icon("undo", 12), "Undo");
     return b;
   }
@@ -367,7 +424,7 @@ export function render(el, ctx) {
   }
 
   async function resolve(id, approved, always = false) {
-    try { await api.post(`/api/approvals/${id}`, { approved, always }); } catch (e) { emit("toast", { text: e.message }); }
+    try { await api.post(`/api/approvals/${id}`, { approved, always }); } catch (e) { emit("toast", { text: e.message, error: true }); }
   }
 
   function renderMessages(msgs) {
@@ -397,11 +454,11 @@ export function render(el, ctx) {
     if (!needsModel()) return h("div", { class: "chat-empty" }, h("h2", {}, "What can I do for you?"),
       h("p", {}, "Ask about your to-dos, files, mail or calendar, or ask me to rearrange the screen."),
       h("div", { class: "starters" }, ...STARTERS.filter(([app]) => !app || state.panels?.[app]).map(([, glyph, text]) =>
-        h("button", { type: "button", class: "starter", onclick: () => { input.value = text; send(); } }, icon(glyph, 15), h("span", {}, text)))));
+        h("button", { type: "button", class: "starter", onclick: () => send(text) }, icon(glyph, 15), h("span", {}, text)))));
     const holder = h("div");
-    const toast = (text) => emit("toast", { text });
+    const toast = (text, error) => emit("toast", { text, error });
     api.get("/api/settings").then((settings) => holder.append(modelForm({ settings, onError: toast,
-      onSaved: () => toast("Model added. You can start chatting.") }))).catch((e) => toast(e.message));
+      onSaved: () => toast("Model added. You can start chatting.") }))).catch((e) => toast(e.message, true));
     return h("div", { class: "chat-empty setup" }, h("h2", {}, "Connect a model"),
       h("p", {}, "Atomic needs a model before it can answer. Use one on this computer, or a cloud service with your own key."), holder);
   }
@@ -410,6 +467,17 @@ export function render(el, ctx) {
   function refreshEmpty() {
     const empty = list.querySelector(".chat-empty");
     if (empty && empty.classList.contains("setup") !== needsModel()) empty.replaceWith(emptyEl());
+    syncComposer();
+  }
+
+  // Nothing can be sent before a model is connected, so the box says so and the prompt row is hidden.
+  function syncComposer() {
+    const none = needsModel();
+    input.disabled = none;
+    sendBtn.disabled = none;
+    input.placeholder = none ? "Connect a model above to start chatting" : "Ask Atomic…";
+    promptBar.hidden = none;
+    composer.classList.toggle("no-model", none);
   }
 
   function startLive() {
@@ -454,7 +522,7 @@ export function render(el, ctx) {
         list.append(h("div", { class: "notice" }, ev.text));
         break;
       case "done":
-        if (live.attached) live.bubble.classList.remove("streaming");
+        if (live.attached) { live.bubble.classList.remove("streaming"); addCopy(live.wrap, live.bubble, live.text); }
         else if (ev.answer) list.append(msgEl("assistant", ev.answer));
         live = null;
         break;
@@ -464,6 +532,7 @@ export function render(el, ctx) {
   }
 
   async function load(id) {
+    if ((id || "new") !== draftKey) showDraft(id);
     if (!id) {
       conv = null;
       title.textContent = "New conversation";
@@ -493,33 +562,52 @@ export function render(el, ctx) {
     fillModels();
     setBusy();
     list.scrollTop = list.scrollHeight;
+    jump.hidden = true;
   }
 
-  async function send() {
-    const text = input.value.trim();
-    if (!text || running()) return;
+  // Sends what is typed, or `given` text, which leaves the message box alone.
+  async function send(given) {
+    const typed = given === undefined;
+    const text = (typed ? input.value : given).trim();
+    if (!text) return;
+    if (running()) {
+      if (!typed) {
+        fillInput(input.value ? `${input.value}\n${text}` : text);
+        emit("toast", { text: "Still working. Your question is in the message box." });
+      }
+      return;
+    }
+    const kept = typed ? "" : input.value;
+    let bubble = null;
+    let refs = [];
     try {
       if (!state.conversation) {
         const c = await api.post("/api/conversations", { project: state.project });
         state.conversation = c.id;
+        if (typed) { input.value = ""; saveDraft(); }   // it moves out of the "new" draft
         emit("conversation-changed", c.id);
         await load(c.id);
+        if (!typed && kept) fillInput(kept);
       }
       list.querySelector(".chat-empty")?.remove();
-      list.append(msgEl("user", text));
-      input.value = "";
-      resizeInput();
+      bubble = msgEl("user", text);
+      list.append(bubble);
+      if (typed) { input.value = ""; resizeInput(); }
       state.running[conv.id] = { run: null };
       setBusy();
       live = null;
       list.scrollTop = list.scrollHeight;
       const screen = panels.screen();
+      refs = panels.pinnedRefs();
       panels.clearPins();
       await api.post(`/api/conversations/${conv.id}/send`, { text, screen });
     } catch (e) {
       delete state.running[conv?.id];
       setBusy();
-      emit("toast", { text: e.message });
+      bubble?.remove();
+      if (typed && !input.value) fillInput(text);
+      for (const r of refs) panels.pin(r.id);
+      emit("toast", { text: e.message, error: true });
     }
   }
 
@@ -548,6 +636,7 @@ export function render(el, ctx) {
   });
   ctx.on("conversation-changed", (id) => load(id));
   ctx.on("models-changed", () => { fillModels(); refreshEmpty(); });
+  syncComposer();
   ctx.on("prefs-changed", drawPrompts);
   ctx.on("refs-changed", drawRefs);
   ctx.on("server:prefs", (m) => { if (m?.prefs) state.prefs = m.prefs; drawPrompts(); });
@@ -557,11 +646,12 @@ export function render(el, ctx) {
   ctx.expose({
     refresh: () => load(state.conversation),
     current: () => "",
-    sendText: (text) => { input.value = text; send(); },
+    sendText: (text) => send(text),
   });
 
   drawPrompts();
   drawRefs();
+  showDraft(state.conversation);
   load(state.conversation);
   setTimeout(() => input.focus(), 50);
 }

@@ -8,16 +8,22 @@ Handle (passed to every handler as `h`):
     h.now()                               the current time, time-zone aware (tests fix it)
     h.app_id, h.project, h.conversation
 
-Helpers (pure functions): parse_when / human (times), extract_text / passages / bm25 (web pages and ranking).
+Helpers (pure functions): parse_when / human (times), extract_text / passages / bm25 (web pages and ranking),
+DOCUMENT_EXTENSIONS / document_text (what the core tool doc.read returns, as plain text),
+OCR_IMAGE_EXTENSIONS (the pictures the core tool doc.ocr can read).
 """
 from __future__ import annotations
 
 from .app import App, Setting, Tool
 from .core import Handle
+from .documents import EXTENSIONS as DOCUMENT_EXTENSIONS
+from .documents import to_text as document_text
 from .errors import Denied, ToolError
+from .ocr import IMAGE_EXTENSIONS as OCR_IMAGE_EXTENSIONS
 from .text import bm25, extract_text, passages
 from .timeparse import human, parse_when
 from .timers import describe as describe_schedule
 
 __all__ = ["App", "Tool", "Setting", "Handle", "ToolError", "Denied", "parse_when", "human", "describe_schedule",
-           "extract_text", "passages", "bm25"]
+           "extract_text", "passages", "bm25",
+           "DOCUMENT_EXTENSIONS", "document_text", "OCR_IMAGE_EXTENSIONS"]

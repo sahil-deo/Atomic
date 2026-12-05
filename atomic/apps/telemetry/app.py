@@ -17,8 +17,8 @@ def _fmt_uptime(seconds: int) -> str:
     return f"{sec}s"
 
 
-async def get_stats(h) -> dict:
-    return await h.call("telemetry.snapshot")
+async def get_stats(h, model: str = "") -> dict:
+    return await h.call("telemetry.snapshot", model=model)
 
 
 def render_stats(result: dict, args: dict) -> str:
@@ -31,10 +31,10 @@ def render_stats(result: dict, args: dict) -> str:
     by_tool = result.get("by_tool", [])
     by_mcp = result.get("by_mcp", {}).get("servers", [])
     lines = [
-        "**Atomic Telemetry**",
+        "**Atomic Telemetry**" + (f" for {result['model']}" if result.get("model") else ""),
         f"- **System**: {sys_info.get('os')} ({sys_info.get('arch')}), Python {sys_info.get('python')}, "
         f"{sys_info.get('cpu_count')} CPUs, uptime {_fmt_uptime(sys_info.get('uptime_seconds', 0))}",
-        f"- **Memory & Disk**: {sys_info.get('memory_mb', 0)} MB RSS · "
+        f"- **Memory & Disk**: {sys_info.get('memory_mb', 0)} MB in use · "
         f"Disk {disk.get('used_pct', 0)}% used ({disk.get('free_gb', 0)} GB free) · "
         f"DB {storage.get('db_size_kb', 0)} KB",
         f"- **Activity**: {act.get('conversations', 0)} conversations, {act.get('messages', 0)} messages, "
@@ -61,6 +61,8 @@ APP = App(
     keywords=("telemetry", "stats", "metrics", "usage", "uptime", "memory", "disk", "health"),
     uses={"telemetry.snapshot": {}},
     tools=[
-        Tool("get_stats", "Get system, storage, and activity telemetry stats.", get_stats, render=render_stats),
+        Tool("get_stats", "Get system, storage, and activity telemetry stats.", get_stats,
+             params={"model": {"type": "string", "description": "Exact model name, to see only that model"}},
+             render=render_stats),
     ],
 )

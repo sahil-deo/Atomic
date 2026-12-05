@@ -5,9 +5,9 @@ sign-in does not give every app everything. An app declares the entries it uses 
 """
 from __future__ import annotations
 
-from . import generic, github, google, slack
+from . import generic, github, google, slack, telegram
 
 
 def setup(srv) -> None:
-    for mod in (google, github, slack, generic):
+    for mod in (google, github, slack, telegram, generic):
         mod.setup(srv)

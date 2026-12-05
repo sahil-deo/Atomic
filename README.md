@@ -13,7 +13,7 @@ Atomic pairs a tool-calling agent harness with a customizable, multi-pane worksp
   - **Notes**: Notion-style pages with seamless text, headings (`H1`/`H2`), bullet/numbered/checklist (`toggle`) lists, tables, and drag-and-drop block reordering.
   - **Gmail**: Combined multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** views, thread reader, and compose.
   - **Calendar**: Day, week, month, and agenda views across Google accounts.
-  - **Files**: Browse project and shared folders with search and previews.
+  - **Files**: Browse and search your folders; read PDFs, images, Word documents, slides, spreadsheets and CSVs; get text out of scans with offline OCR.
   - **To-dos**: A to-do list with optional one-off or repeating reminders, system notifications and snooze.
   - **Automations**: Rules, agents and scheduled scripts in one list, with one run history.
   - **Terminal**: Live interactive shell over WebSocket.
@@ -55,7 +55,7 @@ CLI options:
   - Windows: `%LOCALAPPDATA%\atomic`
   - Override with `ATOMIC_HOME=/path/to/dir`
 - **Secrets** (API keys, OAuth tokens, MCP secrets) are stored in your OS credential store via `keyring`.
-- **Shared folders**: Files, Terminal, and the agent can access `~/Documents` by default (configurable in **Settings → General** or per project).
+- **Shared folders**: Files, Terminal, and the agent can access `~/Documents` by default (configurable in **Settings → General → Shared folders** or per project).
 
 ---
 
