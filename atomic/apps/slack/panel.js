@@ -185,7 +185,8 @@ export function render(el, ctx) {
     const back = (show) => h("button", {
       type: "button", class: show ? "ghost" : "ghost pane-back-btn",
       onclick: () => (query ? select(channel) : thread ? select(channel) : select("")),
-    }, "← Back");
+      title: "Back", "aria-label": "Back",
+    }, "←");
     try {
       if (query) {
         const found = await ctx.call("search_messages", { query });
@@ -228,6 +229,7 @@ export function render(el, ctx) {
 
   ctx.on("server:accounts", refresh);
   ctx.on("server:app_data", (m) => { if (m.app === ctx.app) refresh(); });
+  ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app) refresh(); });
   ctx.on("server:undone", load);
   ctx.expose({
     refresh,

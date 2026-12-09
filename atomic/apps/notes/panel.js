@@ -723,9 +723,11 @@ export function render(el, ctx) {
           {
             type: "button",
             class: "pane-back-btn",
+            title: "Back",
+            "aria-label": "Back",
             onclick: () => selectPage(null),
           },
-          "← Pages",
+          "←",
         ),
         titleInput,
         h("button", { type: "button", class: "notes-mini-btn", title: "Reference this page in chat", onclick: () => ctx.reference?.() }, "Ask AI"),

@@ -1,7 +1,8 @@
 // Agents: a chat with each one. Its task and extra actions sit in a menu; past runs have their own tab.
 
 import { cardContent } from "/static/js/cards.js";
-import { scoped } from "./common.js";
+import { pickers, scoped } from "./common.js";
+import { describeSteps, flowEditor, newFlow } from "./flow-editor.js";
 
 const EXAMPLE = `Every day, ask me "Schedule today's standup?" If I say yes with a time, schedule a Google Meet then with sam@example.com and priya@example.com, post the time in the Slack channel standup, and watch for replies. Tell me if someone cannot make it. If everyone cannot, cancel the meet and tell me.`;
 
@@ -21,10 +22,11 @@ export function agents(base, host) {
   let chat = null;     // the open conversation's elements; built once so typing is never interrupted
   let tab = "chat";
   let showTask = false;
+  const fields = pickers(base, () => { if (edit) drawEditor(); });   // made once, so the names it loaded stay
 
   const current = () => items.find((a) => a.id === selected);
   const button = (label, onclick, cls = "") => h("button", { type: "button", class: cls, onclick }, label);
-  const status = (a) => (a.question ? "asks you" : a.waiting ? "approve" : a.running ? "Working" : a.watches.length ? "Watching" : a.enabled ? "On" : "Off");
+  const status = (a) => (a.question ? "asks you" : a.waiting ? "approve" : a.running ? "Working" : a.watches.length || (a.flow && a.enabled) ? "Watching" : a.enabled ? "On" : "Off");
 
   async function act(tool, args, done) {
     try { await ctx.call(tool, args); if (done) ctx.toast(done); await load(); return true; } catch (e) { ctx.toast(e.message, true); return false; }
@@ -156,9 +158,9 @@ export function agents(base, host) {
       a.enabled ? button("Turn off", () => act("enable_agent", { agent: a.id, enabled: false }))
         : button("Turn on", () => act("enable_agent", { agent: a.id, enabled: true }), "primary"),
       menu(a));
-    chat.task.replaceChildren(...(showTask ? [
+    chat.task.replaceChildren(a.check_error ? h("div", { class: "bad" }, `Could not check: ${a.check_error}`) : "", ...(showTask ? [
       h("div", { class: "meta" }, `${a.enabled ? "On" : "Off"} · ${a.when} · uses ${a.apps.join(", ") || "no apps"}`),
-      h("pre", { class: "cmd" }, a.task),
+      h("pre", { class: "cmd" }, a.flow ? describeSteps(a.flow) : a.task),
       a.watches.length ? h("div", { class: "meta" }, `Watching: ${a.watches.map((w) => `${w.what} ${w.target}`.trim()).join(", ")}`) : "",
       a.notes ? h("div", {}, h("div", { class: "meta" }, "Its notes"), h("pre", { class: "tool-result" }, a.notes)) : "",
     ] : []));
@@ -166,20 +168,22 @@ export function agents(base, host) {
       ...chatItems(a, data.entries, data.runs), questionCard(a), ...approvalCards(a),
       a.running && !a.waiting ? h("div", { class: "thinking", role: "status", "aria-label": "Working" }, h("i"), h("i"), h("i")) : null,
     ].filter(Boolean);
-    const empty = h("p", { class: "meta" }, tab === "runs" ? "It has not run yet." : a.enabled ? "Send it something, or choose Run now from the menu." : "Turn it on to start it.");
+    const empty = h("p", { class: "meta" }, tab === "runs" ? "It has not run yet." : !a.enabled ? "Turn it on to start it."
+      : a.flow ? "It starts by itself when something new arrives. Run now, in the menu, looks straight away." : "Send it something, or choose Run now from the menu.");
     const list = chat.list;
     // Follow new messages, unless the reader has scrolled up.
     const follow = chat.drawn !== tab || list.scrollHeight - list.scrollTop - list.clientHeight < 160;
     list.replaceChildren(...(items.length ? items : [empty]));
     if (follow) list.scrollTop = tab === "runs" ? 0 : list.scrollHeight;
     chat.drawn = tab;
-    chat.composer.hidden = tab === "runs" || !a.enabled;
+    chat.composer.hidden = tab === "runs" || !a.enabled || !!a.flow;   // it follows its steps
     chat.input.placeholder = a.question ? "Type your answer…" : "Message this agent…";
   }
 
   function openEditor(a) {
-    edit = a ? { id: a.id, name: a.name, task: a.task, schedule: a.schedule, apps: [...a.apps], allow: [...a.allow], model: a.model, report: !!a.report }
-      : { id: "", name: "", task: "", schedule: "", apps: [], allow: [], model: "", report: true };
+    edit = a ? { id: a.id, mode: a.flow ? "steps" : "task", name: a.name, task: a.task, schedule: a.schedule, apps: [...a.apps], allow: [...a.allow],
+      model: a.model, report: !!a.report, flow: a.flow ? structuredClone({ when: a.flow.when, steps: a.flow.steps }) : newFlow() }
+      : { id: "", mode: "task", name: "", task: "", schedule: "", apps: [], allow: [], model: "", report: true, flow: newFlow() };
     drawEditor();
     host.changed();
     loadChoices();
@@ -202,9 +206,9 @@ export function agents(base, host) {
       if (redraw) drawEditor();
     } }), label);
 
-  function drawEditor() {
+  function taskFields() {
     const chosen = apps.filter((x) => edit.apps.includes(x.id));
-    view.replaceChildren(h("form", { class: "app-pad auto-form agent-form", onsubmit: (e) => { e.preventDefault(); save(); } },
+    return [
       row("Task", h("textarea", { rows: 7, "aria-label": "Task", placeholder: EXAMPLE, oninput: (e) => { edit.task = e.target.value; } }, edit.task)),
       row("Starts (optional)", input("schedule", { label: "Starts", placeholder: "every weekday at 10am" })),
       row("Name (optional)", input("name", { label: "Name" })),
@@ -220,11 +224,20 @@ export function agents(base, host) {
         ariaLabel: "Model", value: edit.model, options: [{ value: "", label: "Default model" }, ...models.map((m) => ({ value: m, label: m }))],
         onchange: ({ value }) => { edit.model = value; },
       })) : null,
+    ];
+  }
+
+  function drawEditor() {
+    const mode = (id, label) => button(label, () => { edit.mode = id; drawEditor(); }, `agent-tab${edit.mode === id ? " sel" : ""}`);
+    view.replaceChildren(h("form", { class: "app-pad auto-form agent-form", onsubmit: (e) => { e.preventDefault(); save(); } },
+      edit.id ? null : h("div", { class: "row" }, mode("task", "Describe a task"), mode("steps", "Build steps")),
+      ...(edit.mode === "steps" ? [flowEditor(base, fields, edit, drawEditor), row("Name (optional)", input("name", { label: "Name" }))] : taskFields()),
       h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Save"), button("Cancel", () => { edit = null; view.replaceChildren(); chat = null; if (current()) drawDetail(); host.changed(); }))));
   }
 
   async function save() {
-    const { id, ...definition } = edit;
+    const { id, mode, flow, ...rest } = edit;
+    const definition = mode === "steps" ? { name: rest.name, allow: rest.allow, flow } : rest;
     try {
       const r = await ctx.call("save_agent", { definition, id });
       selected = r.id;

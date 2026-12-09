@@ -8,7 +8,7 @@ Atomic pairs a tool-calling agent harness with a customizable, multi-pane worksp
 
 ## Highlights
 
-- **Local-first & model-flexible**: Add a local Ollama model (such as `qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini.
+- **Local-first & model-flexible**: Add a local Ollama model (such as `qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini. Or use the Claude Code already logged in on your computer, with no API key.
 - **Built-in Apps**:
   - **Notes**: Notion-style pages with seamless text, headings (`H1`/`H2`), bullet/numbered/checklist (`toggle`) lists, tables, and drag-and-drop block reordering.
   - **Gmail**: Combined multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** views, thread reader, and compose.

@@ -294,6 +294,7 @@ export function render(el, ctx) {
   ctx.onClose(() => clearInterval(timer));
   ctx.on("server:accounts", reload);
   ctx.on("server:app_data", (m) => { if (m.app === ctx.app) reload(); });
+  ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app) reload(); });
   ctx.on("server:undone", load);
   ctx.expose({
     refresh: reload,

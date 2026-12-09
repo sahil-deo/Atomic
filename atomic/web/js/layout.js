@@ -273,7 +273,8 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
     holdSelection();
     const sx = e.clientX, sy = e.clientY;
     let dragging = false;
-    let ghost = null, preview = null, floatZone = null, target = null;
+    let ghost = null, preview = null, floatZone = null, target = null, order = null;
+    const bar = isTab ? handle.closest(".tabbar") : null;
     const label = isGroup ? `panel (${tabCount} tabs)` : panels.appInfo(panelApp).name;
 
     const cleanup = () => {
@@ -302,6 +303,18 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
       }
       ghost.style.left = `${ev.clientX + 12}px`;
       ghost.style.top = `${ev.clientY + 12}px`;
+      // Inside its own tab bar a tab is reordered: it follows the pointer and the others slide aside.
+      const br = bar?.getBoundingClientRect();
+      if (br && ev.clientX > br.left && ev.clientX < br.right && ev.clientY > br.top - 10 && ev.clientY < br.bottom + 10) {
+        ghost.style.display = "none";
+        preview.style.display = "none";
+        floatZone?.classList.remove("active");
+        target = { where: "reorder" };
+        order = shiftTabs(bar, handle, ev.clientX - sx);
+        return;
+      }
+      if (bar) { shiftTabs(bar); order = null; }
+      ghost.style.display = "";
       target = dockedTarget(ev.clientX, ev.clientY, panelId, floatZone, dragGroupSet);
       if (target) {
         const rr = root.getBoundingClientRect();
@@ -321,16 +334,25 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
     const up = () => {
       const drop = target;
       const wasDragging = dragging;
+      const shown = tabRects();   // where the tabs are on screen right now
       cleanup();
+      if (wasDragging && drop?.where === "reorder" && order) {
+        const p = order.indexOf(handle);
+        const same = order.every((t, i) => t === [...bar.querySelectorAll(".tab[data-panel]")][i]);
+        if (same) { shiftTabs(bar, null, 0, true); glideTabs(shown); return; }
+        // The tabs stay where they are until the new layout replaces them, so nothing flickers.
+        const after = p === order.length - 1;
+        api.post("/api/layout/op", { op: "reorder_tab", args: { panel: panelId, of: order[after ? p - 1 : p + 1].dataset.panel, after } })
+          .then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); glideTabs(shown); } })
+          .catch((err) => { shiftTabs(bar, null, 0, true); emit("toast", { text: err.message, error: true }); });
+        return;
+      }
+      if (bar) shiftTabs(bar, null, 0, true);
       if (!wasDragging || !drop) return;
       const op = isGroup ? "move_group" : "move";
       if (drop.where === "floating" && !isGroup) {
         api.post("/api/layout/op", { op: "move", args: { panel: panelId, where: "floating" } }).catch((err) => emit("toast", { text: err.message, error: true }));
       } else if (drop.of && !(isGroup ? dragGroupSet.has(drop.of) : drop.of === panelId)) {
-        if (isTab && drop.where === "tab") {
-          const sameTabs = handle.closest(".tabs")?.querySelector(`.tab[data-panel="${drop.of}"]`);
-          if (sameTabs) return;
-        }
         api.post("/api/layout/op", { op, args: { panel: panelId, where: drop.where, of: drop.of } }).catch((err) => emit("toast", { text: err.message, error: true }));
       }
     };
@@ -339,6 +361,55 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
     document.addEventListener("pointerup", up);
     document.addEventListener("pointercancel", up);
   };
+}
+
+// Tabs slide to their new places after a reorder instead of snapping (FLIP).
+const tabRects = () => new Map([...document.querySelectorAll(".tabbar .tab[data-panel]")].map((t) => [t.dataset.panel, t.getBoundingClientRect()]));
+/**
+ * While `dragged` is held `dx` pixels from its place, the other tabs slide to leave a slot where it would land.
+ * Returns the tabs in their new order. With no `dragged` every tab goes back to its place.
+ */
+function shiftTabs(bar, dragged, dx = 0, instant = false) {
+  const tabs = [...bar.querySelectorAll(".tab[data-panel]")];
+  const slide = instant ? "none" : "transform .22s cubic-bezier(.22,1,.36,1)";
+  if (!dragged) {
+    for (const t of tabs) Object.assign(t.style, { transition: instant ? "none" : slide, transform: "", position: "", zIndex: "", boxShadow: "" });
+    return tabs;
+  }
+  // offsetLeft ignores transforms, so tabs mid-slide measure the same as at rest and their transitions keep running.
+  const others = tabs.filter((t) => t !== dragged);
+  const lo = tabs[0].offsetLeft - dragged.offsetLeft;
+  const last = tabs[tabs.length - 1];
+  const hi = last.offsetLeft + last.offsetWidth - dragged.offsetLeft - dragged.offsetWidth;
+  dx = Math.min(Math.max(dx, lo), hi);
+  // A tab steps aside once the dragged one's leading edge passes its middle.
+  const left = dragged.offsetLeft + dx, right = left + dragged.offsetWidth;
+  const at = others.filter((t) => {
+    const mid = t.offsetLeft + t.offsetWidth / 2;
+    return t.offsetLeft > dragged.offsetLeft ? right > mid : left >= mid;
+  }).length;
+  const order = [...others.slice(0, at), dragged, ...others.slice(at)];
+  const gap = tabs.length > 1 ? Math.max(0, tabs[1].offsetLeft - tabs[0].offsetLeft - tabs[0].offsetWidth) : 0;
+  let x = tabs[0].offsetLeft;
+  for (const t of order) {
+    if (t !== dragged) {
+      t.style.transition = slide;
+      t.style.transform = x - t.offsetLeft ? `translateX(${x - t.offsetLeft}px)` : "";
+    }
+    x += t.offsetWidth + gap;
+  }
+  Object.assign(dragged.style, { transition: "none", transform: `translateX(${dx}px)`, position: "relative", zIndex: "5", boxShadow: "var(--shadow)" });
+  return order;
+}
+
+function glideTabs(from) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const t of document.querySelectorAll(".tabbar .tab[data-panel]")) {
+    const was = from.get(t.dataset.panel);
+    if (!was) continue;
+    const dx = was.left - t.getBoundingClientRect().left;
+    if (Math.abs(dx) > 0.5) t.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
+  }
 }
 
 function tabsEl(node) {

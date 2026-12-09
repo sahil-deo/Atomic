@@ -657,6 +657,7 @@ export function render(el, ctx) {
   }
 
   ctx.on("server:accounts", load);
+  ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app && m.tool === "week") load(); });
   ctx.on("server:prefs", (m) => applyAppAccounts(m?.prefs?.app_accounts?.gcal));
   ctx.on("prefs-changed", () => api.get("/api/prefs").then((p) => applyAppAccounts(p?.app_accounts?.gcal)).catch(() => {}));
   load();

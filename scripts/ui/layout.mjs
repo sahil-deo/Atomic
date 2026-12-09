@@ -184,7 +184,7 @@ await suite("Panel layout and status bar", async (page) => {
 
   // 2c. Bottom status bar: logo-only buttons (Open panel + unified Layouts popup for save/load/delete).
   assert(await page.ev("document.querySelectorAll('select').length === 0"), "Native browser <select> elements still present");
-  assert(await page.ev("getComputedStyle(document.querySelector('.topbar')).backdropFilter.includes('blur')"), "macOS glass backdrop blur is not applied");
+  assert(await page.ev("getComputedStyle(document.querySelector('.topbar')).backdropFilter === 'none'"), "Top bar should be flat: no backdrop blur");
   assert(await page.ev("document.querySelectorAll('.statusbar .status-btn').length === 3 && [...document.querySelectorAll('.statusbar .status-btn')].every((el) => el.textContent.trim() === '' && !!el.querySelector('svg.icon'))"), "Status bar should have 3 icon-only logo buttons without text labels");
   await page.ev("document.querySelector('.statusbar .status-panel-sel').click(); true");
   assert(await until(() => page.ev("(() => { const m = document.querySelector('.ui-menu.up'); const sb = document.querySelector('.statusbar'); return !!m && m.getBoundingClientRect().bottom <= sb.getBoundingClientRect().top + 2; })()"), 4000), "Status bar custom Open panel glass menu did not open above status bar");

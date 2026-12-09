@@ -10,6 +10,21 @@ const DENSITY = { compact: 0.75, normal: 1, comfortable: 1.3 };
 const SIDEBAR_W = { compact: "190px", normal: "240px", wide: "300px" };
 const GAPS = { flush: ["0px", "1px"], tight: ["8px", "7px"], airy: ["12px", "11px"] };
 
+/** The accent actually painted. "none" is the ink colour (monochrome); otherwise the chosen hue with its saturation capped,
+ *  so it reads as a quiet tint rather than a brand colour. */
+export function accentColor(pick, level, dark) {
+  if (level === "none") return "var(--ink)";
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(pick || "");
+  if (!m) return "var(--ink)";
+  const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  let hue = 0;
+  if (d) hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  hue = Math.round(((hue * 60) + 360) % 360);
+  const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  return `hsl(${hue} ${Math.round(Math.min(sat, 0.24) * 100)}% ${dark ? 58 : 48}%)`;
+}
+
 export function applyPrefs(prefs) {
   if (!prefs) return;
   const t = prefs.theme || {};
@@ -18,13 +33,13 @@ export function applyPrefs(prefs) {
   const next = dark ? "dark" : "light";
   if (root.dataset.theme && root.dataset.theme !== next) themeFade();
   root.dataset.theme = next;
-  root.dataset.backdrop = t.backdrop || "vignette";
-  root.dataset.glass = t.glass || "normal";
-  root.dataset.surface = t.surface || "glass";
   root.dataset.panelGap = t.panel_gap || "tight";
   root.dataset.chrome = t.chrome || "full";
   const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.atomic);
-  root.style.setProperty("--accent", acc);
+  const level = t.accent_level === "none" ? "none" : "normal";
+  root.dataset.accent = level;
+  root.style.setProperty("--accent", accentColor(acc, level, dark));
+  root.style.setProperty("--on-accent", level === "none" ? "var(--on-ink)" : "#ffffff");
   root.style.setProperty("--font", FONTS[t.font] || FONTS.inter);
   root.style.setProperty("--fs", `${t.font_size || 14}px`);
   root.style.setProperty("--dens", DENSITY[t.density] || 1);

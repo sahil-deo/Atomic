@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import argparse
-import logging
 
 
 def main() -> None:
     from . import config
+    from .logs import AccessLog
     from .server import Server, create_app
 
     ap = argparse.ArgumentParser(prog="atomic", description="Start Atomic.")
@@ -15,10 +15,12 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true", help=argparse.SUPPRESS)   # the default now; still accepted
     args = ap.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    from .logs import setup as setup_logging
+    setup_logging(config.home())
     srv = Server()
     host = args.host or srv.settings.get("server", "host")
     port = args.port or srv.settings.get("server", "port")
+    srv.address = (host, port)
     print(f"Atomic is running at http://{host}:{port}  (data: {config.home()})")
 
     import asyncio
@@ -34,7 +36,7 @@ def main() -> None:
                 pass
             super().handle_exit(sig, frame)
 
-    config = uvicorn.Config(create_app(srv), host=host, port=port, log_level="warning", timeout_graceful_shutdown=3)
+    config = uvicorn.Config(AccessLog(create_app(srv)), host=host, port=port, log_level="warning", timeout_graceful_shutdown=3)
     _Server(config).run()
 
 

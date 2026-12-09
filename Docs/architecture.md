@@ -16,6 +16,7 @@ atomic/
 ├── jobs.py              # Scheduled scripts
 ├── automations.py       # When something happens, ask the model, then act (see automations.md)
 ├── agents.py            # Dedicated agents that stay on one task (see agents.md)
+├── flows.py             # Agents with written-out steps: triggers, scripts, waiting for files (see agents.md)
 ├── watching.py          # How rules and agents look for new issues, mail, Slack and Telegram messages
 ├── core/                # Capability enforcement, DB, layout, approvals, undo
 │   ├── api.py           # Public surface imported by apps
@@ -33,7 +34,7 @@ atomic/
 │   ├── router.py        # Intent/app routing for small models
 │   ├── core_tools.py    # Core tools exposed to the model (ui_*, memory, etc.)
 │   ├── guards.py        # Safety & untrusted-content guards
-│   ├── providers/       # Ollama, OpenAI-compatible, Anthropic, Gemini
+│   ├── providers/       # Ollama, OpenAI-compatible, Anthropic, Gemini, Claude Code
 │   └── ...
 ├── connectors/          # Outside service integrations (google, github, slack, telegram, generic)
 ├── apps/                # Sandboxed apps (notes, gmail, gcal, files, reminders, scheduler, automations, agents, terminal, github, slack, telegram)
@@ -41,6 +42,10 @@ atomic/
 ```
 
 ---
+
+## Claude Code backend
+
+A saved model with the provider `claude-code` runs `claude -p` on this computer, using its own login. Claude Code's built-in tools, settings, hooks and MCP servers are left out; `agent/claude_code.py` serves Atomic's tools to it over MCP (`/mcp/claude`, with a token that lasts one request), so approvals and undo work as usual. It is offered every tool, counts as a cloud model, and is not used as a fallback.
 
 ## Security & Trust Model
 

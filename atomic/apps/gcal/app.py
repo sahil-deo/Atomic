@@ -521,7 +521,7 @@ APP = App(
              {"day": {"type": "string"}, "minutes": {"type": "integer"}, "account": ACCOUNT}, render=render_free),
         Tool("week", "Events for the panel.", week,
              {"start": {"type": "string"}, "days": {"type": "integer"}, "account": ACCOUNT,
-              "accounts": {"type": "array", "items": {"type": "string"}}}, ("start",), model=False),
+              "accounts": {"type": "array", "items": {"type": "string"}}}, ("start",), model=False, cache=True),
         Tool("get_event", "Event details for the panel.", get_event, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
         Tool("save_event", "Create event from panel.", save_event,
              {"title": {"type": "string"}, "start": {"type": "string"}, "end": {"type": "string"}, "all_day": {"type": "boolean"},

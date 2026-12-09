@@ -13,6 +13,7 @@ const SERVICES = {
   gemini: { label: "Google Gemini", provider: "gemini", key: true, profile: "medium" },
   openai: { label: "OpenAI", provider: "openai", key: true, profile: "medium" },
   anthropic: { label: "Anthropic", provider: "anthropic", key: true, profile: "medium" },
+  "claude-code": { label: "Claude Code (your login on this computer)", provider: "claude-code", profile: "large" },
   compatible: { label: "Other (OpenAI-compatible)", provider: "openai", profile: "medium" },
 };
 
@@ -96,7 +97,7 @@ export function modelForm({ settings, id = null, onSaved, onError }) {
   async function discover() {
     const s = SERVICES[service];
     const mine = ++asked;
-    keyField.style.display = service === "ollama" ? "none" : "";
+    keyField.style.display = service === "ollama" || service === "claude-code" ? "none" : "";
     list.style.display = "none";
     model.style.display = "";
     status.textContent = "";

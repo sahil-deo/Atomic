@@ -20,6 +20,7 @@ class Tool:
     required: tuple[str, ...] = ()
     render: Callable[[Any, dict], str] | None = None
     model: bool = True                               # False: only the app's panel can call it
+    cache: bool = False                              # a slow read: the panel may show the last answer while a new one is fetched
 
     def schema(self) -> dict:
         return {"type": "object", "properties": self.params, "required": list(self.required)}

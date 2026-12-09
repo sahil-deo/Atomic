@@ -272,7 +272,7 @@ APP = App(
     uses={"ui.open": {"panel": ["slack"]}, "slack.read": {}, "slack.send": {}, "cache.get": {}, "cache.put": {}, "notify": {},
           "schedule.get": {}, "schedule.set": {}},
     tools=[
-        Tool("list_channels", "List your Slack channels and chats.", list_channels, render=render_channels),
+        Tool("list_channels", "List your Slack channels and chats.", list_channels, render=render_channels, cache=True),
         Tool("read_channel", "Read recent messages in one Slack channel or chat.", read_channel,
              {"channel": CHANNEL, "hours": {"type": "number", "description": "only the last N hours"}}),
         Tool("open_channel", "Open one Slack channel or chat on screen in the Slack panel.", open_channel,

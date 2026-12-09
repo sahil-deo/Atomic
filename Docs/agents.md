@@ -18,6 +18,44 @@ pull requests (checked every 2 minutes, for 12 hours unless it asks for longer).
 **Off** means off: nothing starts it, and **Run now** and messages (from chat too) are refused until you turn it on.
 Turning it off, or pressing **Stop**, drops what it watches and asks. Its notes and log are kept.
 
+## Steps
+
+Instead of describing a task, press **Build steps** for an agent that does exactly what you list, with no model deciding.
+It has a trigger, then steps in order.
+
+- **When:** a new pull request, GitHub issue, email, Slack or Telegram message (as in a [rule](automations.md)), or a new
+  file in a folder.
+- **Steps:** notify you, run a script, wait for a file, post to Slack, send on Telegram, add to a note.
+
+Every new item at the trigger starts its own run, so three new pull requests are three runs, each at its own step.
+The **Runs** tab lists them; a run waiting for a file says so and carries on by itself, also after Atomic restarts.
+
+Example: when a pull request arrives in `me/app`, notify me, run `./review.sh`, wait for `pr-{number}.md` in
+`~/reports`, then post to Slack:
+
+```
+PR Title:
+{title}
+
+PR Report:
+{report}
+```
+
+- **`{name}` in text** is a field of the item (`{title}`, `{number}`, `{url}`; the editor lists them for each trigger) or
+  what an earlier step produced: `{output}` for a script, `{report}` and `{report_file}` for a file. Both names can be
+  changed in the step. A name that is not available there is refused when you save.
+- **A script** runs in your shell with the same values as environment variables (`$ATOMIC_NUMBER`, `$ATOMIC_TITLE`).
+  Nothing is pasted into the command, so what others write in a pull request cannot become code. A non-zero exit ends
+  the run as failed. You approve the command by writing it here; it then runs without asking.
+- **Waiting for a file** looks in the folder every minute. Only a file written after the run began counts, and only
+  once it has stopped changing. Put the item in the name (`pr-{number}.md`) so each run gets its own report. It gives up
+  after the hours you set (24 by default), and the run fails.
+- **Posting** shows an approval card each time unless you tick *without asking*, as for any agent.
+
+GitHub, mail and chats are checked every 5 minutes, a folder every minute. What is already there when you turn it on is
+ignored. **Run now** looks straight away. **Off** ends every run in progress. A flow takes no messages and uses no model.
+Steps are written in the panel; the chat can add only the free-form kind.
+
 ## On a schedule
 
 A prompt that should run on a schedule is an agent too. With **Notify me with the result when it runs** ticked, you
@@ -42,5 +80,5 @@ message could talk the model into misusing an allowed tool: allow only what you 
 - Atomic must be running. A question left unanswered is dropped at the next scheduled start.
 - The model decides the steps. A multi-step task needs a capable model; choose one per agent.
 
-The engine is `atomic/agents.py`; its tools are `atomic/apps/agents/`, its view
-`atomic/web/js/auto/agents.js`.
+The engine is `atomic/agents.py`, and `atomic/flows.py` for steps; its tools are `atomic/apps/agents/`, its views
+`atomic/web/js/auto/agents.js` and `flow-editor.js`.

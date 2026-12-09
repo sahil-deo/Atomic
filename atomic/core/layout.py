@@ -432,6 +432,30 @@ def close_others(layout: dict, keep: str, names: dict | None = None, app_id: str
     return normalize(lay), kept, [label(p) for p in closed]
 
 
+def reorder_tab(layout: dict, panel: str, of: str, after: bool = False) -> dict:
+    """Move a tab next to another tab of the same tab group (before it, or after it)."""
+    lay = copy.deepcopy(layout)
+
+    def walk(n):
+        if n["type"] == "panel":
+            return False
+        ids = [c["id"] for c in n["children"] if c["type"] == "panel"]
+        if n["type"] == "tabs" and panel in ids and of in ids and panel != of:
+            active = n["children"][n.get("active", 0)]["id"] if n["children"] else None
+            kids = [c for c in n["children"] if c["id"] != panel]
+            moved = next(c for c in n["children"] if c["id"] == panel)
+            at = next(i for i, c in enumerate(kids) if c["id"] == of) + (1 if after else 0)
+            kids.insert(at, moved)
+            n["children"] = kids
+            n["active"] = next(i for i, c in enumerate(kids) if c["id"] == active)
+            return True
+        return any(walk(c) for c in n["children"])
+
+    if not walk(lay["root"]):
+        raise ToolError("Those tabs are not in the same panel.")
+    return lay
+
+
 def set_params(layout: dict, pid: str, params: dict) -> dict:
     lay = copy.deepcopy(layout)
     for p in panels(lay):

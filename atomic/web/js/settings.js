@@ -9,7 +9,7 @@ import { LEADER, KEYS, LEADER_KEYS } from "./keymap-defaults.js";
 import { keyName, currentLeader, effectiveKeys, effectiveLeaderKeys } from "./keys.js";
 import { modelForm } from "./model-form.js";
 import { state, on, emit, load, save as store } from "./store.js";
-import { applyPrefs } from "./theme.js";
+import { applyPrefs, accentColor } from "./theme.js";
 
 const ACCENTS = [
   ["atomic", "#5a5cf0"], ["blue", "#3b6fe0"], ["teal", "#11867f"], ["green", "#2f8a3e"],
@@ -62,9 +62,11 @@ export function render(el, ctx) {
   body.addEventListener("input", () => { dirty = true; });
   const view = () => `${current}/${ctx.state[`tab_${current}`] || ""}`;
   const go = (change) => {
-    if (dirty) kept.set(view(), [...body.childNodes]);
-    dirty = false;
+    const from = view(), page = [...body.childNodes];
     change();
+    if (view() === from) return;   // rebuilding the page on screen would wipe text typed while it loads
+    if (dirty) kept.set(from, page);
+    dirty = false;
     show();
   };
   // A redraw after a save or an update starts the page afresh.
@@ -174,6 +176,7 @@ export function render(el, ctx) {
   const tabs = (section, list) => {
     const key = `tab_${section}`;
     const tab = list.some(([id]) => id === ctx.state[key]) ? ctx.state[key] : list[0][0];
+    ctx.state[key] = tab;   // so the default tab and a click on it count as the same page
     body.append(h("div", { class: "segmented set-tabs" }, ...list.map(([id, name]) =>
       h("button", { class: id === tab ? "active" : "", "aria-pressed": String(id === tab), onclick: () => go(() => { ctx.state[key] = id; }) }, name))));
     return tab;
@@ -201,34 +204,11 @@ export function render(el, ctx) {
         ariaLabel: "Theme mode",
         onchange: ({ value }) => saveTheme({ mode: value }),
       });
-      const glassSel = uiSelect({
-        options: [
-          { value: "subtle", label: "Subtle" },
-          { value: "normal", label: "Normal" },
-          { value: "frosted", label: "Frosted" },
-        ],
-        value: t.glass || "normal",
-        ariaLabel: "Glass translucency",
-        onchange: ({ value }) => saveTheme({ glass: value }),
-      });
-      const surfaceSel = uiSelect({
-        options: [
-          { value: "glass", label: "Neutral" },
-          { value: "tinted", label: "Accent-tinted" },
-        ],
-        value: t.surface === "tinted" ? "tinted" : "glass",
-        ariaLabel: "Surface tint",
-        onchange: ({ value }) => saveTheme({ surface: value }),
-      });
-      const backdropSel = uiSelect({
-        options: [
-          { value: "flat", label: "Flat" },
-          { value: "vignette", label: "Subtle vignette" },
-          { value: "dots", label: "Dot grid" },
-        ],
-        value: t.backdrop || "vignette",
-        ariaLabel: "Backdrop texture",
-        onchange: ({ value }) => saveTheme({ backdrop: value }),
+      const accentLevelSel = uiSelect({
+        options: [{ value: "normal", label: "Normal" }, { value: "none", label: "None (monochrome)" }],
+        value: t.accent_level === "none" ? "none" : "normal",
+        ariaLabel: "Accent level",
+        onchange: ({ value }) => { swatches.dataset.off = String(value === "none"); saveTheme({ accent_level: value }); },
       });
       const gapSel = uiSelect({
         options: [
@@ -304,7 +284,7 @@ export function render(el, ctx) {
               },
             }),
             lbl)));
-      const swatches = h("div", { class: "theme-swatches" });
+      const swatches = h("div", { class: "theme-swatches", "data-off": String(t.accent_level === "none") });
       const accentHex = (v) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : (Object.fromEntries(ACCENTS)[v] || "#5a5cf0"));
       const drawSwatches = () => {
         const isCustom = /^#[0-9a-f]{6}$/i.test(curAccent);
@@ -315,7 +295,8 @@ export function render(el, ctx) {
           title: "Custom accent color",
           "aria-label": "Custom accent color",
           oninput: (e) => {
-            document.documentElement.style.setProperty("--accent", e.target.value);
+            const root = document.documentElement;
+            root.style.setProperty("--accent", accentColor(e.target.value, root.dataset.accent, root.dataset.theme === "dark"));
           },
           onchange: (e) => {
             curAccent = e.target.value.toLowerCase();
@@ -330,7 +311,7 @@ export function render(el, ctx) {
               class: `theme-swatch${curAccent === name ? " active" : ""}`,
               title: name,
               "aria-label": `Accent ${name}`,
-              style: { "--sw": hex },
+              style: { "--sw": accentColor(hex, "normal", document.documentElement.dataset.theme === "dark") },
               onclick: () => { curAccent = name; drawSwatches(); saveTheme({ accent: name }); },
             })),
           picker,
@@ -349,13 +330,10 @@ export function render(el, ctx) {
             field("Density", densSel),
             field("Font size (px)", fontSize),
             field("Font", fontSel)),
-          group("Accent color", swatches),
+          group("Accent", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Level", accentLevelSel)), swatches)),
           h("details", { class: "proj set-advanced" },
             h("summary", {}, "Advanced appearance"),
             h("div", { class: "grid2" },
-              field("Glass effect", glassSel),
-              field("Surface tint", surfaceSel),
-              field("Backdrop", backdropSel),
               field("Panel gap", gapSel),
               field("Panel headers", chromeSel),
               field("Sidebar width", sideSel),
@@ -403,7 +381,7 @@ export function render(el, ctx) {
             h("div", { class: "model-actions" },
               h("button", { onclick: () => loadForm(id) }, "Edit"),
               isDefault ? null : h("button", { onclick: () => save({ models: { ...settings.models, default: id } }).then(draw) }, "Make default"),
-              fallbacks.includes(id)
+              m.provider === "claude-code" ? null : fallbacks.includes(id)
                 ? h("button", { onclick: () => setFallbacks(fallbacks.filter((x) => x !== id)) }, "Remove fallback")
                 : h("button", { onclick: () => setFallbacks([...fallbacks, id]) }, "Use as fallback"),
               h("button", { class: "danger", onclick: async () => {

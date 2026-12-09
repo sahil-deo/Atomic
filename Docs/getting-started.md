@@ -43,6 +43,7 @@ On a new setup the chat shows **Connect a model**: pick a provider, paste a key 
   ```
   A new setup has no models: add one here, with its id, before chatting. The first model you add becomes the default.
 - **Cloud / OpenAI-compatible APIs**: Add providers for OpenAI, Anthropic, Gemini, Groq, OpenRouter, LM Studio, llama.cpp, or vLLM. API keys are saved in your OS credential store (`keyring`).
+- **Claude Code**: if the `claude` command is installed and logged in on this computer, choose **Claude Code** as the provider and pick a model. No API key is needed and usage counts against your Claude plan. It acts only through Atomic's tools, so approvals still apply.
 - **Private / Local-only apps**: You can mark apps as local-only so their data is never sent to cloud models.
 
 ---

@@ -404,7 +404,7 @@ export function render(el, ctx) {
     const single = msgs.length === 1;
     const replyArgs = last ? { reply_to: last.id, to: last.from, subject: last.subject.startsWith("Re:") ? last.subject : `Re: ${last.subject}`, account: openAccount } : {};
     const head = h("div", { class: "app-toolbar mail-view-head" },
-      h("button", { type: "button", class: "pane-back-btn", onclick: backToList }, "← Inbox"),
+      h("button", { type: "button", class: "pane-back-btn", title: "Back", "aria-label": "Back", onclick: backToList }, "←"),
       h("strong", { class: "mail-view-subject" }, last?.subject || "(no subject)"),
       msgs.length > 1 ? h("span", { class: "badge" }, `${msgs.length} messages`) : null,
       acctPill(openAccount, openAccount),
@@ -491,7 +491,7 @@ export function render(el, ctx) {
       } catch (err) { ctx.toast(err.message, true); }
     } },
     h("div", { class: "mail-compose-head" },
-      h("button", { type: "button", class: "pane-back-btn", onclick: () => { if (open && threadData) show(open, { account: openAccount }); else backToList(); } }, "← Back"),
+      h("button", { type: "button", class: "pane-back-btn", onclick: () => { if (open && threadData) show(open, { account: openAccount }); else backToList(); } }, "←"),
       h("strong", {}, reply_to ? "Reply" : "New message"),
       h("span", { class: "meta" }, "From "), fromCtrl,
       h("span", { class: "grow" }),
@@ -539,6 +539,7 @@ export function render(el, ctx) {
   }
 
   ctx.on("server:accounts", () => load());
+  ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app && m.tool === "inbox") load(); });   // a newer answer than the one shown
   ctx.on("server:prefs", (m) => applyAppAccounts(m?.prefs?.app_accounts?.gmail));
   ctx.on("prefs-changed", () => api.get("/api/prefs").then((p) => applyAppAccounts(p?.app_accounts?.gmail)).catch(() => {}));
   load();

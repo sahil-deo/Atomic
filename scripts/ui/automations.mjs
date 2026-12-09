@@ -88,4 +88,23 @@ await suite("Automations", async (page) => {
   await page.ev(`document.querySelector('.ui-dialog button.danger').click(); true`);
   assert(await until(async () => (await rows()) === 2, 4000), "Delete did not remove the script");
   console.log("ok   Delete asks, then removes");
+
+  // An agent that follows steps: a trigger, a wait for a file, a notification. It is saved off, and takes no messages.
+  await create("agent");
+  await click("Build steps");
+  await type(".flow-form input", "me/app");
+  await type(".flow-form textarea", "New pull request {title}");
+  await page.ev(`document.querySelector('${P} [aria-label="Add a step"]').click(); true`);
+  await choose("wait_file");
+  await type(".flow-form [aria-label=\"Folder\"]", "~/reports");
+  await type(".flow-form [aria-label=\"File name\"]", "pr-{number}.md");
+  await type(".agent-form [aria-label=\"Name\"]", "PR review");
+  page.errors.splice(0, page.errors.length, ...page.errors.filter((e) => !/status of 400 .*\/api\/apps\/github\/call\//.test(e)));
+  await click("Save");
+  assert(await titled(".agent-chat .chat-title", "PR review"), "Saved flow did not show");
+  assert(await page.ev(`document.querySelector('${P} .agent-chat .composer').hidden`), "A flow that is off took messages");
+  await click("Turn on");
+  assert(await until(() => page.ev(`document.querySelector('${P} .agent-chat .badge')?.textContent === 'Watching'`), 4000), "A flow that is on did not say it was watching");
+  assert(await page.ev(`document.querySelector('${P} .agent-chat .composer').hidden`), "A flow took messages");
+  console.log("ok   Flow agent (steps, save, watching)");
 });

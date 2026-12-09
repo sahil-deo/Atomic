@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ from typing import Protocol
 from . import guards
 from .providers import Provider, ProviderError
 from .run import BudgetExceeded, Cancelled, Run
+
+log = logging.getLogger("atomic.agent")
 
 
 @dataclass
@@ -77,6 +80,7 @@ async def _call_model(run: Run, provider: Provider, messages: list[dict], tools:
         run._last_usage = {}
         run.emit("model_start", attempt=attempt)
         gen = _stream(run, provider, messages, tools, options)
+        t_model = time.monotonic()
         try:
             async for chunk in gen:
                 if "content" in chunk:
@@ -94,6 +98,9 @@ async def _call_model(run: Run, provider: Provider, messages: list[dict], tools:
                     run._last_usage = chunk["usage"]
         finally:
             await gen.aclose()
+            log.info("model call run=%s %s attempt=%d tools=%d out_chars=%d %.1fs usage=%s", run.id,
+                     getattr(provider, "model", None) or getattr(provider, "cfg", {}).get("model", "?"), attempt, len(calls),
+                     len(text), time.monotonic() - t_model, run._last_usage or "-")
         if not looped:
             return text, calls, None
         run.emit("discard", reason="repetition")
@@ -238,6 +245,8 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                     except Exception as e:  # a bug in a tool must not kill the run
                         res = ToolResult(False, f"The tool failed: {type(e).__name__}: {e}"[:300])
                     dur_ms = round((time.monotonic() - t_tool) * 1000, 1)
+                    (log.info if res.ok else log.warning)("tool %s run=%s ok=%s %.0f ms%s", name, run.id, res.ok, dur_ms,
+                                                          "" if res.ok else ": " + res.content[:200])
                     if db is not None:
                         db.record_telemetry(
                             "tool",

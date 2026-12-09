@@ -12,7 +12,7 @@ import json
 import logging
 import time
 
-from . import watching
+from . import flows, watching
 from .agent import prompt as P
 from .agent import skills
 from .agent.loop import ToolResult, run_agent
@@ -109,9 +109,9 @@ class Agents:
             raise ToolError(f"{'Several agents match' if hits else 'No agent matches'} {ref!r}. Agents: {names}.")
         return hits[0]
 
-    def log(self, aid: str, kind: str, text: str, data: dict | None = None) -> int:
+    def log(self, aid: str, kind: str, text: str, data: dict | None = None, run: int | None = None) -> int:
         entry = self.db.x("INSERT INTO agent_log (agent, at, kind, text, run, data) VALUES (?,?,?,?,?,?)",
-                  (aid, self.srv.core.now().timestamp(), kind, text[:8000], self.current.get(aid),
+                  (aid, self.srv.core.now().timestamp(), kind, text[:8000], run or self.current.get(aid),
                    json.dumps(data) if data else None))
         self.db.x("DELETE FROM agent_log WHERE agent=? AND id NOT IN "
                   "(SELECT id FROM agent_log WHERE agent=? ORDER BY id DESC LIMIT ?)", (aid, aid, KEEP_LOG))
@@ -141,12 +141,13 @@ class Agents:
 
     def clean(self, raw: dict, old: dict | None = None) -> dict:
         """A definition as it will be saved, or a ToolError saying what to change."""
-        task = str(raw.get("task") or "").strip()
+        flow = self.srv.flows.clean(raw["flow"]) if raw.get("flow") else None
+        task = flows.describe(flow) if flow else str(raw.get("task") or "").strip()
         if not task:
             raise ToolError("Say what the agent should do.")
         if len(task) > MAX_TASK:   # refuse rather than silently cut off the end
             raise ToolError(f"The task is {len(task):,} characters: keep it under {MAX_TASK:,}.")
-        said = str(raw.get("schedule") or "").strip()
+        said = "" if flow else str(raw.get("schedule") or "").strip()
         spec = None
         if said:
             before = old or {}
@@ -154,14 +155,15 @@ class Agents:
         available = self.apps_available((old or {}).get("project"))
         known = {g["id"]: g for g in available}
         # None chosen: the ones the task talks about. It may need none at all.
-        apps = [x for x in raw.get("apps") or [] if x in known] or self.mentioned(task, known)
+        apps = [x for x in flows.apps_used(flow) if x in known] if flow else \
+            [x for x in raw.get("apps") or [] if x in known] or self.mentioned(task, known)
         tools = {t["name"] for x in apps for t in known[x]["tools"]}
-        model = str(raw.get("model") or "")
+        model = "" if flow else str(raw.get("model") or "")
         if model and not self.srv.settings.get("models", "saved", model):
             raise ToolError(f"There is no saved model {model}.")
         keep = old or {"id": "g" + new_id()[:8], "enabled": False, "project": None, "created": time.time(),
                        "notes": "", "tainted": [], "question": None, "watches": [], "sent": []}
-        return {**keep, "name": str(raw.get("name") or "").strip()[:80] or task.splitlines()[0][:50], "task": task,
+        return {**keep, "flow": flow, "name": str(raw.get("name") or "").strip()[:80] or task.splitlines()[0][:50], "task": task,
                 "schedule": said, "spec": spec, "apps": apps, "model": model,
                 "report": bool(raw["report"]) if "report" in raw else (old or {}).get("report", True),
                 "allow": [x for x in raw.get("allow") or [] if x in tools]}
@@ -182,6 +184,9 @@ class Agents:
             except ToolError:
                 pass   # a one-off time that has passed
         self._watch_timer(a)
+        self.srv.core.timers.cancel(OWNER, f"{a['id']}:flow")
+        if a["enabled"] and a.get("flow"):
+            self.srv.flows.arm(a)
 
     def _watch_timer(self, a: dict) -> None:
         timers, key = self.srv.core.timers, f"{a['id']}:watch"
@@ -192,7 +197,8 @@ class Agents:
 
     def delete(self, aid: str) -> None:
         self.stop(aid)
-        for key in (aid, f"{aid}:watch"):
+        self.srv.flows.forget(aid)
+        for key in (aid, f"{aid}:watch", f"{aid}:flow"):
             self.srv.core.timers.cancel(OWNER, key)
         self.db.x("DELETE FROM agent_events WHERE agent=?", (aid,))
         self.db.x("DELETE FROM agents WHERE id=?", (aid,))
@@ -206,7 +212,7 @@ class Agents:
         run = self.active.get(aid)
         if run:
             run.cancelled.set()
-        return bool(run)
+        return self.srv.flows.stop(aid) or bool(run)
 
     # events
 
@@ -249,6 +255,9 @@ class Agents:
             return
         if what == "watch":
             await self.check(a)
+            return
+        if what == "flow":
+            await self.srv.flows.tick(a)
             return
         if a["question"]:   # a new round makes yesterday's unanswered question stale
             self.update(aid, question=None)
@@ -446,8 +455,6 @@ class Agents:
         try:
             mid = a["model"] or srv.runs.model_id({"project": a["project"]})
             cfg = srv.runs.model_cfg(mid)
-            if cfg.get("provider") == "claude-code":
-                raise ProviderError("Agents cannot use the Claude Code backend. Choose another model.")
             local = srv.runs.is_local(mid)
             proj = srv.core.projects.get(a["project"])
             private = set(event["apps"]) & set(srv.settings.get("local_only_apps") or [])
@@ -463,9 +470,13 @@ class Agents:
             system = RULES + system[len(P.SYSTEM):]
             user = self._prompt(a, event["text"])
             _, tools = P.fit(system, [], user, [*own, *tools], lambda t: t.schema(profile["desc_chars"]), profile, tools[::-1])
-            turn = await run_agent(run, srv.runs.provider_with_fallbacks(mid, a["project"]),
-                                   [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                                   ToolSet(tools, profile["desc_chars"]), a["task"], db=self.db)
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+            toolset = ToolSet(tools, profile["desc_chars"])
+            if cfg.get("provider") == "claude-code":
+                turn = await srv.claude_code.ask(run, cfg, messages, toolset, db=self.db)
+            else:
+                turn = await run_agent(run, srv.runs.provider_with_fallbacks(mid, a["project"]), messages, toolset,
+                                       a["task"], db=self.db)
             if turn.answer:
                 self.log(aid, "said", turn.answer)
                 # The result of a round it was started for, unless it already asked or told the owner.
@@ -569,9 +580,11 @@ def setup(srv) -> None:
 
     def view(a: dict) -> dict:
         run = agents.active.get(a["id"])
+        flow = {**a["flow"], **srv.flows.state(a["id"])} if a.get("flow") else None
         return {**{k: v for k, v in a.items() if k not in ("sent", "tainted")},
-                "when": describe(a["spec"]) if a["spec"] else "only when you run it",
-                "running": run is not None, "waiting": bool(run and run.waiting),
+                "when": f"when {flows.where(a['flow']['when'])}" if flow else describe(a["spec"]) if a["spec"] else "only when you run it",
+                "flow": flow, "running": run is not None or bool(flow and flow["open"]),
+                "waiting": bool(run and run.waiting) or bool(flow and flow["approve"]),
                 "watches": [{"what": w["what"], "target": w["target"], "until": w["until"]} for w in a["watches"]]}
 
     def owner_only(ctx) -> None:
@@ -601,6 +614,8 @@ def setup(srv) -> None:
             if not old:
                 raise ToolError("That agent no longer exists.")
         elif ctx.origin != "owner":
+            if definition.get("flow"):
+                raise Denied("Steps are written by the owner, in the Automations panel.")
             definition = {**definition, "allow": []}   # only the owner lets an agent act without asking
         a = agents.clean(definition, old)
         if not old:
@@ -640,6 +655,10 @@ def setup(srv) -> None:
         if not a["enabled"]:
             raise ToolError(f"{a['name']} is off. Turn it on in the Automations panel first.")
         message = message.strip()
+        if a.get("flow"):   # it follows its steps: run now looks for what is new
+            if message:
+                raise ToolError(f"{a['name']} follows its steps and takes no messages.")
+            return {"agent": a["name"], "new_items": await srv.flows.tick(a, force=True)}
         entry = agents.log(a["id"], "owner", message) if message else None
         agents.post(a["id"], f"The owner says: \"{message}\"" if message else
                     "The owner asked you to run your task now. Start a round of it.",

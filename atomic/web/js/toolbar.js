@@ -7,6 +7,29 @@ const BARS = ".app-toolbar, .cal-bar";
 const items = (bar) => [...bar.children].flatMap((c) => (c.classList.contains("cal-bar-group") ? [...c.children] : [c]))
   .filter((c) => !c.classList.contains("tb-more"));
 
+// Smooth hand-over when buttons come and go: those that stay slide to their new place (FLIP), new ones fade in.
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const seen = new WeakSet();   // bars that have been laid out once; the first layout does not animate
+const kids = (bar) => [...bar.querySelectorAll(":scope > *, :scope > .cal-bar-group > *")].filter((c) => c.offsetWidth);
+
+function animated(bar, change) {
+  if (reduced.matches || !seen.has(bar)) { change(); seen.add(bar); return; }
+  const before = new Map(kids(bar).map((c) => [c, c.getBoundingClientRect()]));   // where they are on screen now
+  const more = bar.querySelector(":scope > .tb-more");
+  bar.getAnimations({ subtree: true }).forEach((a) => a.cancel());
+  change();
+  for (const c of kids(bar)) {
+    const was = before.get(c) || (c.classList.contains("tb-more") && more ? before.get(more) : null);
+    const now = c.getBoundingClientRect();
+    if (was) {
+      const dx = was.left - now.left, dy = was.top - now.top;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+    } else {
+      c.animate([{ opacity: 0, transform: "scale(.82)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }
+  }
+}
+
 function fit(bar, expanded) {
   bar.querySelector(":scope > .tb-more")?.remove();
   bar.classList.remove("tb-fitted", "tb-open");
@@ -39,9 +62,11 @@ function fit(bar, expanded) {
   const more = h("button", { type: "button", class: "icon-btn tb-more", title: "More", "aria-label": "More",
     "aria-expanded": String(expanded.has(bar)),
     onclick: () => {
-      expanded.has(bar) ? expanded.delete(bar) : expanded.add(bar);
-      bar.classList.toggle("tb-open", expanded.has(bar));
-      more.setAttribute("aria-expanded", String(expanded.has(bar)));
+      animated(bar, () => {
+        expanded.has(bar) ? expanded.delete(bar) : expanded.add(bar);
+        bar.classList.toggle("tb-open", expanded.has(bar));
+        more.setAttribute("aria-expanded", String(expanded.has(bar)));
+      });
     } }, icon("more", 14));
   bar.append(more);
 }
@@ -55,7 +80,7 @@ export function fitToolbars(body) {
   const run = () => {
     frame = 0;
     mutations.disconnect();
-    for (const bar of body.querySelectorAll(BARS)) fit(bar, expanded);
+    for (const bar of body.querySelectorAll(BARS)) animated(bar, () => fit(bar, expanded));
     watch();
   };
   const schedule = () => { frame ||= requestAnimationFrame(run); };

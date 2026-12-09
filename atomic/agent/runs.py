@@ -12,7 +12,7 @@ from . import skills
 from .loop import run_agent
 from .providers import ProviderError, make_provider, profile_for
 from .providers.fallback import FallbackProvider
-from .router import last_app, rank_for_dropping, route
+from .router import last_app, named, rank_for_dropping, route
 from .run import Run
 from .tools import ToolSet
 
@@ -109,9 +109,7 @@ class Runs:
             if proj and proj.get("local_only") and not self.is_local(mid):
                 raise ProviderError(f"The {proj['name']} project is set to local models only. Choose a local model for this conversation.")
             if cfg.get("provider") == "claude-code":
-                if not srv.claude_code:
-                    raise ProviderError("The Claude Code backend is planned for v2. Choose another model for this conversation.")
-                answer, notice = await srv.claude_code.run(run, conversation, text, model_text, screen)
+                answer, notice = await self._claude_code(run, conversation, text, model_text, cfg)
             else:
                 answer, notice = await self._local_loop(run, conversation, text, model_text, screen, mid, cfg)
         except ProviderError as e:
@@ -152,6 +150,25 @@ class Runs:
         run.emit("tools", names=[t.name for t in toolset.tools])
         messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
         turn = await run_agent(run, provider, messages, toolset if toolset.tools else None, text, db=core.db)
+        return self._keep(cid, turn, toolset)
+
+    async def _claude_code(self, run, conversation, text, model_text, cfg):
+        """Claude Code runs its own loop and has the room for every tool, so nothing is routed."""
+        core, srv = self.srv.core, self.srv
+        cid = conversation["id"]
+        groups = [g for g in srv.groups(run.project, False) if not g.named_only or named(g, text)]
+        profile = profile_for(cfg)
+        toolset = ToolSet([t for g in groups for t in g.tools], profile["desc_chars"])
+        run.emit("tools", names=[t.name for t in toolset.tools])
+        system = P.system_prompt(core.projects.instructions(run.project), srv.memory.block(run.project), discovery=False)
+        hist = P.history_messages(core.db.messages(cid)[:-1], profile["context"] * 3 // 2)
+        messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
+        turn = await srv.claude_code.ask(run, cfg, messages, toolset, db=core.db)
+        return self._keep(cid, turn, toolset)
+
+    def _keep(self, cid, turn, toolset):
+        """Save the turn's tool calls and results as history."""
+        core = self.srv.core
         group_of = {t.name: t.group for t in toolset.tools}
         for m in turn.messages:
             if m["role"] == "assistant":

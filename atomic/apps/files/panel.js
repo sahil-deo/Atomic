@@ -246,7 +246,7 @@ export function render(el, ctx) {
       const ocrBtn = r.kind === "pdf" || (r.kind === "image" && !/\.(svg|ico|avif)$/i.test(path)) ? textButton(path, r, bodySlot, name) : null;
       preview.replaceChildren(
         h("div", { class: "files-preview-head" },
-          h("button", { type: "button", class: "pane-back-btn", onclick: closePreview }, "← Files"),
+          h("button", { type: "button", class: "pane-back-btn", title: "Back", "aria-label": "Back", onclick: closePreview }, "←"),
           h("strong", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, name),
           h("span", { class: "grow" }),
           rawBtn,
@@ -258,7 +258,7 @@ export function render(el, ctx) {
         bodySlot);
     } catch (e) {
       preview.replaceChildren(h("div", { class: "app-pad" },
-        h("button", { type: "button", class: "pane-back-btn", style: { marginBottom: "8px" }, onclick: closePreview }, "← Files"),
+        h("button", { type: "button", class: "pane-back-btn", style: { marginBottom: "8px" }, title: "Back", "aria-label": "Back", onclick: closePreview }, "←"),
         h("div", { class: "app-empty" }, e.message)));
     }
   }

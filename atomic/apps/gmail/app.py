@@ -434,7 +434,7 @@ APP = App(
              {"id": {"type": "string"}, "label": {"type": "string"}, "remove": {"type": "boolean"}, "account": ACCOUNT}, ("id", "label")),
         Tool("inbox", "A page of the inbox.", inbox,
              {"query": {"type": "string"}, "account": ACCOUNT, "page": {"type": ["string", "object", "null"]},
-              "accounts": {"type": "array", "items": {"type": "string"}}}, model=False),
+              "accounts": {"type": "array", "items": {"type": "string"}}}, model=False, cache=True),
         Tool("thread", "A whole thread.", thread, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
         Tool("get_attachment", "Download an attachment.", get_attachment,
              {"message_id": {"type": "string"}, "attachment_id": {"type": "string"}, "account": ACCOUNT}, ("message_id", "attachment_id"), model=False),

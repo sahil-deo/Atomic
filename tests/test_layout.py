@@ -293,3 +293,21 @@ def test_move_group_moves_and_merges_entire_tab_groups():
     merged = lay["root"]["children"][1]
     assert merged["type"] == "tabs" and [c["app"] for c in merged["children"]] == ["files", "reminders", "notes"]
     assert merged["children"][merged["active"]]["app"] == "notes"
+
+
+def test_reordering_tabs_keeps_the_active_tab():
+    lay, _ = L.open_panel(L.default_layout(), "terminal", "bottom", names=NAMES)
+    lay, _ = L.open_panel(lay, "files", "tab", "terminal", names=NAMES)
+    lay, _ = L.open_panel(lay, "reminders", "tab", "terminal", names=NAMES)
+    tabs = next(n for n in lay["root"]["children"] if n["type"] == "tabs")
+    ids = {c["app"]: c["id"] for c in tabs["children"]}
+    active = tabs["children"][tabs["active"]]["app"]
+    lay = L.reorder_tab(lay, ids["reminders"], ids["terminal"])
+    tabs = next(n for n in lay["root"]["children"] if n["type"] == "tabs")
+    assert [c["app"] for c in tabs["children"]][0] == "reminders"
+    assert tabs["children"][tabs["active"]]["app"] == active
+    lay = L.reorder_tab(lay, ids["reminders"], ids["files"], after=True)
+    tabs = next(n for n in lay["root"]["children"] if n["type"] == "tabs")
+    assert [c["app"] for c in tabs["children"]].index("reminders") == len(tabs["children"]) - 1
+    with pytest.raises(ToolError):
+        L.reorder_tab(lay, ids["reminders"], next(p["id"] for p in L.panels(lay) if p["app"] == "chat"))

@@ -176,7 +176,7 @@ APP = App(
     uses={"ui.open": {"panel": ["telegram"]}, "telegram.read": {}, "telegram.send": {}, "cache.get": {}, "cache.put": {}, "notify": {},
           "schedule.get": {}, "schedule.set": {}},
     tools=[
-        Tool("list_chats", "List your Telegram chats with unread counts.", list_chats, render=render_chats),
+        Tool("list_chats", "List your Telegram chats with unread counts.", list_chats, render=render_chats, cache=True),
         Tool("read_chat", "Read recent messages in one Telegram chat.", read_chat,
              {"chat": CHAT, "hours": {"type": "number", "description": "only the last N hours"}}, ("chat",)),
         Tool("open_chat", "Open one Telegram chat on screen in the Telegram panel.", open_chat,

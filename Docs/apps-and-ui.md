@@ -1,6 +1,6 @@
 # Apps & Workspace UI
 
-Atomic pairs an agent harness with interactive app panels in a flexible, frosted-glass workspace.
+Atomic pairs an agent harness with interactive app panels in a flexible, flat and minimal workspace.
 
 ---
 

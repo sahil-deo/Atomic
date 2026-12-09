@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import contextlib
 import logging
 import time
@@ -66,6 +67,7 @@ class Server:
         self.account_sections: list = []    # () -> dict, merged into GET /api/accounts
         self.closers: list = []             # async () to run at shutdown (open connections)
         self.claude_code = None
+        self.address: tuple | None = None   # (host, port) being served, when started by `atomic`
         self.mcp = None
         self._extensions()
 
@@ -79,7 +81,7 @@ class Server:
         """Optional parts that register core tools, tool groups or routes. Each is a module with setup(srv)."""
         import importlib
         self.routes_extra: list = terminal.routes(self)
-        for name in ("atomic.connectors", "atomic.mcp_client", "atomic.mcp_server", "atomic.jobs", "atomic.automations", "atomic.agents", "atomic.agent.claude_code"):
+        for name in ("atomic.connectors", "atomic.mcp_client", "atomic.mcp_server", "atomic.jobs", "atomic.automations", "atomic.flows", "atomic.agents", "atomic.agent.claude_code"):
             try:
                 mod = importlib.import_module(name)
             except ModuleNotFoundError as e:
@@ -146,9 +148,10 @@ class Server:
             pty.close()
         if self.core.timers.task:
             self.core.timers.task.cancel()
-        for run in [*self.runs.active.values(), *self.automations.active.values(), *self.agents.active.values()]:
+        for run in [*self.runs.active.values(), *self.automations.active.values(), *self.agents.active.values(),
+                    *(r for _, r in self.flows.live.values())]:
             run.cancelled.set()
-        for task in [*self.automations.tasks, *self.agents.workers.values()]:
+        for task in [*self.automations.tasks, *self.agents.workers.values(), *self.flows.tasks.values(), *self.flows.later]:
             task.cancel()
         for close in self.closers:
             await close()
@@ -355,6 +358,8 @@ def create_app(srv: Server | None = None) -> Starlette:
             lay, label = L.move_panel(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
         elif op == "move_group":
             lay, label = L.move_group(lay, a["panel"], a["where"], a.get("of"), a.get("size"), names), "Moved a panel"
+        elif op == "reorder_tab":
+            lay, label = L.reorder_tab(lay, a["panel"], a["of"], bool(a.get("after"))), None
         elif op == "maximize":
             lay, label = L.maximize_panel(lay, a.get("panel"), names), "Maximised a panel"
         elif op == "focus":
@@ -419,10 +424,45 @@ def create_app(srv: Server | None = None) -> Starlette:
 
     # apps (owner acting from a panel)
 
+    # Slow reads (Tool.cache) answer at once from the last result; a newer one is fetched behind it and, if it differs,
+    # announced as "app_fresh" so the panel redraws. Any other call to the same app drops that app's saved results.
+    last_reads: dict[tuple, tuple[float, object]] = {}
+    refreshing: set[tuple] = set()
+
+    async def refetch(key, app_id, tool, args, project):
+        try:
+            value, _ = await srv.core.call_app_tool(app_id, tool, args, project=project, origin="owner")
+            old = last_reads.get(key)
+            last_reads[key] = (time.monotonic(), value)
+            if old and old[1] != value:
+                srv.bus.publish("app_fresh", app=app_id, tool=tool)
+        except Exception:
+            pass   # the panel already has an answer; the next call will show the problem
+        finally:
+            refreshing.discard(key)
+
     async def app_call(req):
         data = await body(req)
         app_id, tool = req.path_params["app"], req.path_params["tool"]
-        value, ctx = await srv.core.call_app_tool(app_id, tool, data.get("args") or {}, project=data.get("project"), origin="owner")
+        args, project = data.get("args") or {}, data.get("project")
+        app = srv.core.apps.get(app_id)
+        spec = app.tool(tool) if app else None
+        if spec and spec.cache:
+            key = (app_id, tool, project, json.dumps(args, sort_keys=True, default=str))
+            hit = last_reads.get(key)
+            if hit and time.monotonic() - hit[0] < 6 * 3600:
+                if time.monotonic() - hit[0] > 15 and key not in refreshing:
+                    refreshing.add(key)
+                    asyncio.ensure_future(refetch(key, app_id, tool, args, project))
+                return JSONResponse({"result": hit[1], "undo": None}, headers={"Cache-Control": "no-store"})
+            value, ctx = await srv.core.call_app_tool(app_id, tool, args, project=project, origin="owner")
+            if len(last_reads) > 300:
+                last_reads.clear()
+            last_reads[key] = (time.monotonic(), value)
+            return JSONResponse({"result": value, "undo": ctx.undo[-1] if ctx.undo else None}, headers={"Cache-Control": "no-store"})
+        value, ctx = await srv.core.call_app_tool(app_id, tool, args, project=project, origin="owner")
+        for k in [k for k in last_reads if k[0] == app_id]:
+            del last_reads[k]
         return JSONResponse({"result": value, "undo": ctx.undo[-1] if ctx.undo else None}, headers={"Cache-Control": "no-store"})
 
     # settings, secrets, memory, projects
@@ -502,8 +542,6 @@ def create_app(srv: Server | None = None) -> Starlette:
 
     async def model_health(req):
         async def check(mid, cfg):
-            if cfg.get("provider") == "claude-code":
-                return await srv.claude_code.health() if srv.claude_code else {"ok": False, "error": "Not available."}
             try:
                 return await srv.runs.provider(mid).health()
             except Exception as e:

@@ -23,8 +23,9 @@ SURFACES = ("clean", "glass", "tinted")
 PANEL_GAPS = ("flush", "tight", "airy")
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")
 CHROME = ("full", "minimal")
+ACCENT_LEVELS = ("none", "normal")
 PARTS = ("sidebar", "statusbar", "topbar")
-DEFAULT_THEME = {"mode": "auto", "accent": "atomic", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
+DEFAULT_THEME = {"mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
                  "backdrop": "vignette", "glass": "normal", "surface": "glass", "panel_gap": "tight",
                  "sidebar_width": "normal", "chrome": "full"}
 
@@ -235,6 +236,8 @@ class UI:
                 t[k] = v
             elif k == "accent" and (str(v).lower() in ACCENTS or re.fullmatch(r"#[0-9a-f]{6}", str(v).strip().lower())):
                 t[k] = str(v).strip().lower()
+            elif k == "accent_level" and v in ACCENT_LEVELS:
+                t[k] = v
             elif k == "font" and v in FONTS:
                 t[k] = v
             elif k == "font_size" and isinstance(v, (int, float)) and 11 <= v <= 22:
@@ -256,7 +259,7 @@ class UI:
             elif k == "chrome" and v in CHROME:
                 t[k] = v
             else:
-                raise ToolError(f"{k}={v!r} is not allowed. Accents: {', '.join(ACCENTS)}; fonts: {', '.join(FONTS)}; "
+                raise ToolError(f"{k}={v!r} is not allowed. Accents: {', '.join(ACCENTS)}; accent_level: {', '.join(ACCENT_LEVELS)}; fonts: {', '.join(FONTS)}; "
                                 f"font_size 11-22; density: {', '.join(DENSITY)}; radius 0-16; mode: {', '.join(MODES)}; "
                                 f"backdrop: {', '.join(BACKDROPS)}; surface: {', '.join(SURFACES)}; "
                                 f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}; chrome: {', '.join(CHROME)}.")

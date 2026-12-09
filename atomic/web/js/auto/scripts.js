@@ -49,7 +49,7 @@ export function scripts(base, host) {
     try { runs = (await ctx.call("job_runs", { job: j.id })).runs; } catch (e) { ctx.toast(e.message, true); }
     if (mine !== showing || edit || j.id !== selected) return;
     view.replaceChildren(h("div", { class: "app-pad sched-detail" },
-      button("← Automations", () => host.close(), "pane-back-btn"),
+      button("←", () => host.close(), "pane-back-btn"),
       h("h3", { class: "sched-title" }, j.name),
       h("div", { class: "meta" }, `Script · ${j.paused ? "Off" : "On"} · ${j.when}${!j.paused && j.next ? ` · next ${j.next}` : ""}`),
       controls(ctx, {

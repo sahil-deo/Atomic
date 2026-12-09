@@ -103,6 +103,9 @@ export async function stubAccounts(page) {
         if (tool === 'list_issues') {
           return new Response(JSON.stringify({ result: { repo: body.repo, issues: [{ number: 12, title: 'Improve README support', state: 'open', author: 'sahil', labels: ['enhancement'] }] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
+        if (tool === 'read_issue') {
+          return new Response(JSON.stringify({ result: { number: body.number, title: 'Improve README support', state: 'open', author: 'sahil', body: 'issue words', thread: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
         if (tool === 'list_prs') {
           return new Response(JSON.stringify({ result: { repo: body.repo, pulls: [{ number: 15, title: 'Add glass UI', state: 'open', author: 'sahil', branch: 'feat/glass', draft: false }] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
         }
