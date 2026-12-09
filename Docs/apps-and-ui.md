@@ -25,7 +25,14 @@ Atomic pairs an agent harness with interactive app panels in a flexible, flat an
 - **Open panels**: Use the **Open panel** (`apps` icon) button in the bottom status bar, the Command Bar, or ask the agent (e.g., *"open notes on the right"*).
 - **Split & Tab**: Every panel header has controls to split horizontally, split vertically, add a tab, maximize, or close.
 - **Drag & Drop**: Drag a panel by its grip (`⋮⋮`) to dock it left/right/top/bottom of another panel, merge it into a tab group, or drag an entire tab group at once.
+- **Reorder Tabs**: Drag a tab sideways inside its own tab bar. It follows the pointer and the other tabs slide aside to open its slot; release to drop it. Moving the pointer out of the bar switches back to docking.
 - **Floating Panels**: Panels can also be floated and positioned freely.
+
+### Motion
+- Toolbar buttons that move behind or out of the **More** button slide to their new place, and new ones fade in (`toolbar.js`).
+- In narrow panels the list/detail swap slides: the detail pane in from the right, the list back from the left.
+- Dragged tabs slide live and glide into place on drop.
+- All of it is skipped when the system asks for reduced motion.
 
 ### Saved Layouts
 - Click the **Layouts** (`layers` icon) button in the bottom status bar to save, load, or delete named layouts.

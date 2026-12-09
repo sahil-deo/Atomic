@@ -29,6 +29,7 @@ This creates:
   - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `doc.read` (PDF, Office and CSV files), `doc.ocr`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch`.
 - **Keep tools focused**: Use `verb_noun` names (the model sees `<app>_<tool>`), one-sentence descriptions, and plain argument names.
 - **Panel-only tools**: Pass `model=False` on `Tool(...)` for UI-only actions (such as auto-saving editor state) so the model doesn't see or call them.
+- **Slow reads**: Pass `cache=True` on a panel read that calls an outside service (inbox, repository lists). When the panel asks again it gets the last result at once; if that is over 15 seconds old, a new one is fetched behind it and, if it differs, the server publishes `app_fresh` (`app`, `tool`). Listen with `ctx.on("server:app_fresh", (m) => ...)` and redraw. Results are kept in memory, and any other panel call to the same app drops that app's saved results.
 - **Plain-lookup rendering**: Provide a `render(result, args) -> str` function on read tools when the formatted Markdown can be returned directly without a second model call.
 - **Actionable errors**: Raise `ToolError("what is wrong and what to do")` for user-fixable errors.
 
