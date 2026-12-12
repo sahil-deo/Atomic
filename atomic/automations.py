@@ -321,7 +321,7 @@ class Automations:
         else:
             run.granted = True   # the owner chose this note; it stays inside Atomic
             try:
-                await self._call("notes_add_block", {"page": then["page"], "kind": "text", "text": text}, run)
+                await self._call("notes_add_to_note", {"note": then["page"], "text": text}, run)
             finally:
                 run.granted = False
 

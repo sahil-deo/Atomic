@@ -70,6 +70,7 @@ const ICONS = {
   bot: "M5 8h14v11H5zM12 8V4M9 13h.01M15 13h.01M9 16h6M2 12v3M22 12v3",
   slack: "M10 3L8 21M16 3l-2 18M4 9h17M3 15h17",
   telegram: "M21 4L3 11l6 2.5L11 20l3-4 5 3.5zM9 13.5L21 4",
+  pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v8",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 

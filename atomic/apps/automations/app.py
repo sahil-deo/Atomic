@@ -117,7 +117,7 @@ APP = App(
             "ask": {"type": "string", "description": "what to do with the item, like 'summarize it'"},
             "then": {"type": "string", "enum": ["notify", "slack", "telegram", "note"]},
             "post_to": {"type": "string", "description": "Slack channel or Telegram chat to post to"},
-            "note": {"type": "string", "description": "note page to add to"}}),
+            "note": {"type": "string", "description": "note to add to"}}),
         Tool("list_automations", "List automations.", list_automations, render=render_list),
         Tool("open_automation", "Open one automation on screen in the Automations panel.", open_automation,
              {"automation": {"type": "string", "description": "words from its name"}}, ("automation",), render=render_opened),

@@ -1,299 +1,234 @@
-"""Notes: simple Notion-like pages with text, lists, toggles, and tables."""
+"""Notes: Google Keep-style cards. A note is a title plus text or a checklist, with a color, pin and archive."""
 from __future__ import annotations
 
 import uuid
 
 from atomic.core.api import App, Tool, ToolError
 
-TABLE = "pages"
-BLOCK_TYPES = ("text", "list", "table")
-TEXT_STYLES = ("text", "h1", "h2")
-LIST_STYLES = ("bullet", "numbered", "toggle")
+TABLE = "notes"
+OLD_TABLE = "pages"   # the previous Notion-style pages; converted into notes the first time they are seen
+COLORS = ("default", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray")
 
 
-def _new_id(prefix: str = "b") -> str:
-    return prefix + uuid.uuid4().hex[:8]
+def _new_id() -> str:
+    return "n" + uuid.uuid4().hex[:8]
 
 
-def _normalize_list_items(raw_items) -> list[dict]:
-    items = []
-    if isinstance(raw_items, list):
-        for x in raw_items:
-            if isinstance(x, dict):
-                items.append({"text": str(x.get("text", "")), "done": bool(x.get("done", False))})
-            else:
-                items.append({"text": str(x), "done": False})
-    return items or [{"text": "", "done": False}]
+def _items(raw) -> list[dict]:
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, dict):
+            out.append({"text": str(x.get("text", "")), "done": bool(x.get("done", False))})
+        else:
+            out.append({"text": str(x), "done": False})
+    return out
 
 
-def _normalize_block(raw: dict) -> dict:
-    if not isinstance(raw, dict):
-        raise ToolError("Each block must be an object.")
-    kind = raw.get("type", "text")
-    bid = str(raw.get("id") or _new_id())
-    if kind == "heading":
-        kind = "text"
-        raw = {**raw, "style": "h2" if raw.get("level") == 2 else "h1"}
-    elif kind == "toggle_list":
-        kind = "list"
-        raw = {**raw, "style": "toggle"}
-    if kind not in BLOCK_TYPES:
-        raise ToolError(f"Unsupported block type {kind!r}. Use one of: {', '.join(BLOCK_TYPES)}.")
-    if kind == "text":
-        style = raw.get("style", "text")
-        if style not in TEXT_STYLES:
-            style = "text"
-        return {"id": bid, "type": "text", "style": style, "text": str(raw.get("text", ""))}
-    if kind == "list":
-        style = raw.get("style", "bullet")
-        if style not in LIST_STYLES:
-            style = "bullet"
-        return {"id": bid, "type": "list", "style": style, "items": _normalize_list_items(raw.get("items"))}
-    # table
-    raw_rows = raw.get("rows")
-    if not isinstance(raw_rows, list) or not raw_rows:
-        rows = [["Column 1", "Column 2"], ["", ""]]
-    else:
-        width = max((len(r) for r in raw_rows if isinstance(r, list)), default=2)
-        width = max(1, width)
-        rows = [
-            [str(r[i]) if i < len(r) else "" for i in range(width)]
-            for r in raw_rows
-            if isinstance(r, list)
-        ]
-        if not rows:
-            rows = [["Column 1", "Column 2"], ["", ""]]
-    return {"id": bid, "type": "table", "rows": rows}
+def _clean(raw: dict, base: dict | None = None) -> dict:
+    """A well-formed note from untrusted input; `base` supplies what the input leaves out."""
+    b = base or {}
+    checklist = bool(raw.get("checklist", b.get("checklist", False)))
+    color = raw.get("color", b.get("color", "default"))
+    return {
+        "id": b.get("id") or str(raw.get("id") or _new_id()),
+        "title": str(raw.get("title", b.get("title", ""))).strip(),
+        "text": str(raw.get("text", b.get("text", ""))),
+        "checklist": checklist,
+        "items": _items(raw.get("items", b.get("items", []))),
+        "color": color if color in COLORS else "default",
+        "pinned": bool(raw.get("pinned", b.get("pinned", False))),
+        "archived": bool(raw.get("archived", b.get("archived", False))),
+        "pos": b.get("pos"),   # the owner's drag order, lowest first; None until the note has been placed
+        "created": b.get("created", ""),
+        "updated": b.get("updated", ""),
+    }
 
 
-async def _all_pages(h) -> list[dict]:
-    pages = [r["value"] for r in await h.call("db.query", table=TABLE)]
-    pages.sort(key=lambda p: p.get("updated") or p.get("created") or "", reverse=True)
-    return pages
+def _convert_page(p: dict) -> dict:
+    """Old page (title + blocks) to a note: all text becomes the body, a lone list becomes a checklist."""
+    blocks = p.get("blocks", [])
+    lists = [b for b in blocks if b.get("type") == "list"]
+    if len(blocks) == 1 and lists:
+        return {"id": p["id"], "title": p.get("title", ""), "checklist": True, "items": _items(lists[0].get("items")),
+                "created": p.get("created", ""), "updated": p.get("updated", "")}
+    parts = []
+    for b in blocks:
+        kind = b.get("type")
+        if kind == "text" and b.get("text"):
+            parts.append(b["text"])
+        elif kind == "list":
+            it = _items(b.get("items"))
+            parts.append("\n".join(f"{i}. {x['text']}" if b.get("style") == "numbered" else f"- {x['text']}"
+                                   for i, x in enumerate(it, 1)))
+        elif kind == "table":
+            parts.append("\n".join(" | ".join(r) for r in b.get("rows", [])))
+    return {"id": p["id"], "title": p.get("title", ""), "text": "\n\n".join(parts),
+            "created": p.get("created", ""), "updated": p.get("updated", "")}
 
 
-async def _find_page(h, ref: str) -> dict:
+async def _migrate(h) -> None:
+    for r in await h.call("db.query", table=OLD_TABLE):
+        note = _clean(_convert_page(r["value"]))
+        await h.call("db.put", table=TABLE, key=note["id"], value=note)
+        await h.call("db.delete", table=OLD_TABLE, key=note["id"])
+
+
+async def _all_notes(h) -> list[dict]:
+    await _migrate(h)
+    notes = [r["value"] for r in await h.call("db.query", table=TABLE)]
+    notes.sort(key=lambda n: n.get("updated") or n.get("created") or "", reverse=True)
+    return notes
+
+
+def _label(n: dict) -> str:
+    return n["title"] or (n["text"].strip().splitlines() or [x["text"] for x in n["items"]] or ["Untitled"])[0][:40] or "Untitled"
+
+
+async def _find(h, ref: str) -> dict:
     ref_s = str(ref).strip()
     if not ref_s:
-        raise ToolError("Say which page you mean.")
-    pages = await _all_pages(h)
-    for p in pages:
-        if p["id"] == ref_s:
-            return p
+        raise ToolError("Say which note you mean.")
+    notes = await _all_notes(h)
+    for n in notes:
+        if n["id"] == ref_s:
+            return n
     ref_l = ref_s.lower()
-    exact = [p for p in pages if p["title"].strip().lower() == ref_l]
-    if exact:
-        return exact[0]
-    partial = [p for p in pages if ref_l in p["title"].lower()]
-    if partial:
-        return partial[0]
-    titles = [p["title"] for p in pages[:10]]
-    raise ToolError(f"No page matches {ref!r}. Pages: {', '.join(titles) or 'none'}.")
+    for test in (lambda n: _label(n).lower() == ref_l,
+                 lambda n: ref_l in _label(n).lower(),
+                 lambda n: ref_l in (n["text"] + " ".join(x["text"] for x in n["items"])).lower()):
+        hit = [n for n in notes if test(n)]
+        if hit:
+            return hit[0]
+    raise ToolError(f"No note matches {ref!r}. Notes: {', '.join(_label(n) for n in notes[:10]) or 'none'}.")
 
 
-async def create_page(h, title: str, text: str = "") -> dict:
-    title = title.strip()
-    if not title:
-        raise ToolError("Give the page a title.")
+async def create_note(h, title: str = "", text: str = "", items: list[str] | None = None, color: str = "default") -> dict:
+    if not (title.strip() or text.strip() or items):
+        raise ToolError("Give the note a title, some text, or checklist items.")
     now = h.now().isoformat()
-    blocks = [_normalize_block({"type": "text", "text": text})] if text.strip() else []
-    page = {
-        "id": _new_id("p"),
-        "title": title,
-        "blocks": blocks,
-        "created": now,
-        "updated": now,
-    }
-    await h.call("db.put", table=TABLE, key=page["id"], value=page)
-    return page
+    note = _clean({"title": title, "text": text, "items": items or [], "checklist": bool(items), "color": color})
+    note["created"] = note["updated"] = now
+    placed = [n["pos"] for n in await _all_notes(h) if n.get("pos") is not None]
+    note["pos"] = min(placed) - 1 if placed else None   # a new note goes first
+    await h.call("db.put", table=TABLE, key=note["id"], value=note)
+    return note
 
 
-async def list_pages(h) -> list[dict]:
-    pages = await _all_pages(h)
-    return [
-        {
-            "id": p["id"],
-            "title": p["title"],
-            "updated": p.get("updated", ""),
-            "block_count": len(p.get("blocks", [])),
-        }
-        for p in pages
-    ]
+async def list_notes(h, archived: bool = False) -> list[dict]:
+    notes = [n for n in await _all_notes(h) if n["archived"] == archived]
+    # Stable: pinned first, then the dragged order, then newest first for notes never placed.
+    notes.sort(key=lambda n: (not n["pinned"], n.get("pos") is None, n.get("pos") or 0))
+    return notes
 
 
-def render_pages(result: list[dict], args: dict) -> str:
+def render_notes(result: list[dict], args: dict) -> str:
     if not result:
-        return "No note pages yet."
-    return "\n".join(f"- **{p['title']}** ({p['block_count']} blocks)" for p in result)
+        return "No notes."
+    rows = []
+    for n in result:
+        kind = f"{len(n['items'])} items" if n["checklist"] else "note"
+        rows.append(f"- {'📌 ' if n['pinned'] else ''}**{_label(n)}** ({kind})")
+    return "\n".join(rows)
 
 
-async def read_page(h, page: str) -> dict:
-    return await _find_page(h, page)
+async def read_note(h, note: str) -> dict:
+    return await _find(h, note)
 
 
-async def open_page(h, page: str) -> dict:
-    p = await _find_page(h, page)
-    await h.call("ui.open", panel="notes", params={"page": p["id"]})
-    return {"opened": p["title"], "id": p["id"]}
+def render_note(result: dict, args: dict) -> str:
+    out = [f"# {_label(result)}"]
+    if result["text"].strip():
+        out.append(result["text"].strip())
+    if result["items"]:
+        out.append("\n".join(f"- [{'x' if i['done'] else ' '}] {i['text']}" for i in result["items"]))
+    return "\n\n".join(out)
 
 
-def render_opened_page(result: dict, args: dict) -> str:
+async def open_note(h, note: str) -> dict:
+    n = await _find(h, note)
+    await h.call("ui.open", panel="notes", params={"note": n["id"]})
+    return {"opened": _label(n), "id": n["id"]}
+
+
+def render_opened(result: dict, args: dict) -> str:
     return f"Opened the note “{result['opened']}”."
 
 
-def render_page(result: dict, args: dict) -> str:
-    sections = [f"# {result['title']}"]
-    for b in result.get("blocks", []):
-        kind = b.get("type")
-        if kind == "text":
-            txt = b.get("text", "")
-            if txt:
-                style = b.get("style", "text")
-                if style == "h1":
-                    sections.append(f"# {txt}")
-                elif style == "h2":
-                    sections.append(f"## {txt}")
-                else:
-                    sections.append(txt)
-        elif kind == "list":
-            items = b.get("items", [])
-            style = b.get("style", "bullet")
-            if style == "numbered":
-                rows = [
-                    f"{idx}. {item['text'] if isinstance(item, dict) else item}"
-                    for idx, item in enumerate(items, 1)
-                ]
-            elif style == "toggle":
-                rows = [
-                    f"- [{'x' if isinstance(item, dict) and item.get('done') else ' '}] {item['text'] if isinstance(item, dict) else item}"
-                    for item in items
-                ]
-            else:
-                rows = [
-                    f"- {item['text'] if isinstance(item, dict) else item}"
-                    for item in items
-                ]
-            if rows:
-                sections.append("\n".join(rows))
-        elif kind == "table":
-            rows = b.get("rows", [])
-            if rows:
-                clean = lambda r: "| " + " | ".join(str(c).replace("\n", " ").replace("|", "\\|") for c in r) + " |"
-                tbl_lines = [clean(rows[0]), "| " + " | ".join("---" for _ in rows[0]) + " |"]
-                tbl_lines.extend(clean(row) for row in rows[1:])
-                sections.append("\n".join(tbl_lines))
-    return "\n\n".join(sections)
-
-
-async def add_block(
-    h,
-    page: str,
-    kind: str,
-    text: str = "",
-    items: list[str] | None = None,
-    rows: list[list[str]] | None = None,
-    style: str = "",
-) -> dict:
-    p = await _find_page(h, page)
-    if kind not in BLOCK_TYPES:
-        raise ToolError(f"Unsupported block type {kind!r}. Use text, list, or table.")
-    if kind == "text":
-        block = _normalize_block({"type": "text", "style": style or "text", "text": text})
-    elif kind == "list":
-        list_items = items if items else [line.strip() for line in text.splitlines() if line.strip()]
-        block = _normalize_block({"type": "list", "style": style or "bullet", "items": list_items or [""]})
+async def add_to_note(h, note: str, text: str = "", items: list[str] | None = None) -> dict:
+    """Append text to a note, or checklist items if it is a checklist."""
+    n = await _find(h, note)
+    if not (text.strip() or items):
+        raise ToolError("Say what to add.")
+    new = {**n}
+    if items or n["checklist"]:
+        add = items or [line.strip() for line in text.splitlines() if line.strip()]
+        new["items"] = [*n["items"], *_items(add)]
+        new["checklist"] = True
     else:
-        block = _normalize_block({"type": "table", "rows": rows})
-
-    updated_page = {
-        **p,
-        "blocks": [*p.get("blocks", []), block],
-        "updated": h.now().isoformat(),
-    }
-    await h.call("db.put", table=TABLE, key=p["id"], value=updated_page)
-    return updated_page
+        new["text"] = (n["text"].rstrip() + "\n" + text).strip("\n") if n["text"].strip() else text
+    new["updated"] = h.now().isoformat()
+    await h.call("db.put", table=TABLE, key=n["id"], value=new)
+    return new
 
 
-async def delete_page(h, page: str) -> dict:
-    p = await _find_page(h, page)
-    await h.call("db.delete", table=TABLE, key=p["id"])
-    return {"deleted": p["title"]}
+async def delete_note(h, note: str) -> dict:
+    n = await _find(h, note)
+    await h.call("db.delete", table=TABLE, key=n["id"])
+    return {"deleted": _label(n)}
 
 
-async def save_page(h, page_id: str, title: str, blocks: list[dict]) -> dict:
-    cur = await h.call("db.get", table=TABLE, key=page_id)
+async def save_note(h, note_id: str, fields: dict) -> dict:
+    cur = await h.call("db.get", table=TABLE, key=note_id)
     if not cur:
-        raise ToolError("That page no longer exists.")
-    clean_title = title.strip() or "Untitled"
-    clean_blocks = [_normalize_block(b) for b in (blocks or [])]
-    updated = {
-        **cur,
-        "title": clean_title,
-        "blocks": clean_blocks,
-        "updated": h.now().isoformat(),
-    }
-    await h.call("db.put", table=TABLE, key=page_id, value=updated)
-    return updated
+        raise ToolError("That note no longer exists.")
+    new = _clean(fields or {}, cur)
+    new["updated"] = h.now().isoformat() if any(new[k] != cur.get(k) for k in ("title", "text", "items", "checklist")) \
+        else cur.get("updated", "")
+    await h.call("db.put", table=TABLE, key=note_id, value=new)
+    return new
+
+
+async def reorder_notes(h, ids: list[str]) -> dict:
+    for i, note_id in enumerate(ids):
+        cur = await h.call("db.get", table=TABLE, key=note_id)
+        if cur and cur.get("pos") != i:
+            await h.call("db.put", table=TABLE, key=note_id, value={**cur, "pos": i})
+    return {"ok": True}
 
 
 APP = App(
     id="notes",
     name="Notes",
     icon="edit",
-    description="Simple Notion-like pages with text, lists, toggles, and tables.",
-    keywords=("note", "notes", "page", "pages", "memo", "jot"),
+    description="Quick notes and checklists as colored cards, with pinning and archive, like Google Keep.",
+    keywords=("note", "notes", "memo", "jot", "checklist"),
     uses={"ui.open": {"panel": ["notes"]}, "db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool(
-            "create_page",
-            "Create a new note page with a title and optional text.",
-            create_page,
-            {"title": {"type": "string"}, "text": {"type": "string"}},
-            ("title",),
-        ),
-        Tool("open_page", "Open one note page on screen in the Notes panel.", open_page,
-             {"page": {"type": "string", "description": "words from the page title"}}, ("page",), render=render_opened_page),
-        Tool("list_pages", "List all note pages (only when no specific note is named).", list_pages, render=render_pages),
-        Tool(
-            "read_page",
-            "Read or open a note page directly by words from its title (no need to list first).",
-            read_page,
-            {"page": {"type": "string"}},
-            ("page",),
-            render=render_page,
-        ),
-        Tool(
-            "add_block",
-            "Append a text, list, or table block to a note page.",
-            add_block,
+            "create_note",
+            "Create a note with a title and text, or a checklist when items are given.",
+            create_note,
             {
-                "page": {"type": "string"},
-                "kind": {"type": "string", "enum": ["text", "list", "table"]},
-                "text": {"type": "string"},
-                "items": {"type": "array", "items": {"type": "string"}},
-                "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
-                "style": {"type": "string", "enum": ["text", "h1", "h2", "bullet", "numbered", "toggle"]},
-            },
-            ("page", "kind"),
-        ),
-        Tool(
-            "delete_page",
-            "Delete a note page by its title or id.",
-            delete_page,
-            {"page": {"type": "string"}},
-            ("page",),
-        ),
-        Tool(
-            "save_page",
-            "Save a note page title and blocks.",
-            save_page,
-            {
-                "page_id": {"type": "string"},
                 "title": {"type": "string"},
-                "blocks": {"type": "array"},
+                "text": {"type": "string"},
+                "items": {"type": "array", "items": {"type": "string"}, "description": "checklist items"},
+                "color": {"type": "string", "enum": list(COLORS)},
             },
-            ("page_id", "title", "blocks"),
-            model=False,
         ),
+        Tool("open_note", "Open one note on screen in the Notes panel.", open_note,
+             {"note": {"type": "string", "description": "words from the note's title or text"}}, ("note",), render=render_opened),
+        Tool("list_notes", "List notes (only when no specific note is named).", list_notes,
+             {"archived": {"type": "boolean"}}, render=render_notes),
+        Tool("read_note", "Read a note by words from its title or text (no need to list first).", read_note,
+             {"note": {"type": "string"}}, ("note",), render=render_note),
+        Tool("add_to_note", "Add text, or checklist items, to the end of an existing note.", add_to_note,
+             {"note": {"type": "string"}, "text": {"type": "string"},
+              "items": {"type": "array", "items": {"type": "string"}}}, ("note",)),
+        Tool("delete_note", "Delete a note by words from its title or text.", delete_note,
+             {"note": {"type": "string"}}, ("note",)),
+        Tool("reorder_notes", "Set the order of notes.", reorder_notes,
+             {"ids": {"type": "array", "items": {"type": "string"}}}, ("ids",), model=False),
+        Tool("save_note", "Save edits to a note.", save_note,
+             {"note_id": {"type": "string"}, "fields": {"type": "object"}}, ("note_id", "fields"), model=False),
     ],
 )

@@ -562,9 +562,9 @@ def _migrate(srv) -> None:
             task += f"\nPost the result in the Slack channel {then['channel']}."
             apps.append("slack")
         elif then["type"] == "note":   # adding to the chosen note never asked
-            task += f"\nAdd the result to the note page {then['page']}."
+            task += f"\nAdd the result to the note {then['page']}."
             apps.append("notes")
-            allow = ["notes_add_block"]
+            allow = ["notes_add_to_note"]
         runs = [{**r, "output": r["error"] or json.loads(r["data"]).get("output")}
                 for r in db.q("SELECT * FROM automation_runs WHERE automation=? AND test=0 ORDER BY id", (a["id"],))]
         _adopt(agents, runs, name=a["name"], task=task, spec=a["when"]["spec"], project=a["project"], enabled=a["enabled"],

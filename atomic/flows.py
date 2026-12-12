@@ -471,7 +471,7 @@ class Flows:
             text = render(step["text"], values)
             tool, args = {"slack": ("slack_send_message", {"channel": step.get("channel"), "text": text[:39000]}),
                           "telegram": ("telegram_send_message", {"chat": step.get("channel"), "text": text[:4000]}),
-                          "note": ("notes_add_block", {"page": step.get("page"), "kind": "text", "text": text})}[kind]
+                          "note": ("notes_add_to_note", {"note": step.get("page"), "text": text})}[kind]
             run = self._new_run(a, row)
             run.granted = kind == "note" or tool in a["allow"]   # a note stays inside Atomic; sending asks unless allowed
             await watching.call(self.srv, tool, args, run)

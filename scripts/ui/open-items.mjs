@@ -38,13 +38,13 @@ await suite("Open items", async (page) => {
   const has = (js, why) => until(() => page.ev(js), 5000).then((ok) => assert(ok, why));
 
   // Notes: opens the panel on the page asked for, then moves the open panel to another one.
-  await call("notes", "create_page", { title: "Alpha plan" });
-  await call("notes", "create_page", { title: "Beta plan" });
-  const noteTitle = (t) => `[...document.querySelectorAll('.panel-notes .notes-list li.sel')].some((li) => li.textContent.includes('${t}'))`;
-  await call("notes", "open_page", { page: "alpha" });
-  await has(noteTitle("Alpha plan"), "open_page did not open the note");
-  await call("notes", "open_page", { page: "beta" });
-  await has(noteTitle("Beta plan"), "open_page did not switch the open Notes panel");
+  await call("notes", "create_note", { title: "Alpha plan" });
+  await call("notes", "create_note", { title: "Beta plan" });
+  const noteTitle = (t) => `[...document.querySelectorAll('.panel-notes .keep-modal .keep-title')].some((i) => i.value.includes('${t}'))`;
+  await call("notes", "open_note", { note: "alpha" });
+  await has(noteTitle("Alpha plan"), "open_note did not open the note");
+  await call("notes", "open_note", { note: "beta" });
+  await has(noteTitle("Beta plan"), "open_note did not switch the open Notes panel");
 
   // To-dos: the asked one is selected, also again after the owner picked another.
   await call("reminders", "add_todo", { text: "buy milk" });

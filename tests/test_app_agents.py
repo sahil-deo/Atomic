@@ -175,7 +175,7 @@ async def test_scheduled_prompts_and_automations_become_agents(srv, monkeypatch)
     assert (brief["task"], brief["enabled"], brief["report"]) == ("Summarise my day.", True, True)
     assert timers.get("agent", brief["id"])["schedule"] == {"daily": "08:00"}
     assert srv.agents.history(brief["id"])[0]["text"] == "All quiet."
-    assert "Journal" in greet["task"] and not greet["enabled"] and greet["allow"] == ["notes_add_block"]
+    assert "Journal" in greet["task"] and not greet["enabled"] and greet["allow"] == ["notes_add_to_note"]
     assert [j["name"] for j in srv.jobs.all()] == ["Backup"] and srv.automations.all() == []
     # editing keeps the schedule it came with
     edited = await call(srv, "save_agent", definition={"task": "New words.", "schedule": brief["schedule"]}, id=brief["id"])

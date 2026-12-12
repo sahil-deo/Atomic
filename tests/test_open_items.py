@@ -75,9 +75,9 @@ async def test_no_matching_mail_opens_nothing(srv, mail):
 
 
 async def test_open_note_todo_and_file(srv, tmp_path):
-    page = await call(srv, "notes", "create_page", {"title": "Trip plan"})
-    await call(srv, "notes", "open_page", {"page": "trip"})
-    assert shown(srv, "notes") == {"page": page["id"]}
+    note = await call(srv, "notes", "create_note", {"title": "Trip plan"})
+    await call(srv, "notes", "open_note", {"note": "trip"})
+    assert shown(srv, "notes") == {"note": note["id"]}
 
     todo = await call(srv, "reminders", "add_todo", {"text": "call the dentist"})
     await call(srv, "reminders", "open_todo", {"todo": "dentist"})

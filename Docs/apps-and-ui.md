@@ -8,7 +8,7 @@ Atomic pairs an agent harness with interactive app panels in a flexible, flat an
 
 | App | ID | What it does |
 |---|---|---|
-| **Notes** | `notes` | Notion-style pages with seamless blocks: text, `Heading 1`, `Heading 2`, bullet/numbered/checklist (`toggle`) lists, and editable tables, plus drag-and-drop block reordering. |
+| **Notes** | `notes` | Google Keep-style cards: text notes and checklists in a masonry grid, with colors, pinning, archive and search. Click a card to edit it. |
 | **Gmail** | `gmail` | Multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** filters, search, thread reader, and compose. |
 | **Calendar** | `gcal` | Day, week, month, and agenda views across connected Google accounts, plus event creation. |
 | **Files** | `files` | Browse project and shared folders, search filenames/contents, and preview files. |

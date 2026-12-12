@@ -1,4 +1,4 @@
-"""Tests for the Notes app: pages and text, list, toggle, and table blocks."""
+"""Tests for the Notes app: Keep-style notes and checklists with color, pin and archive."""
 from __future__ import annotations
 
 import pytest
@@ -7,114 +7,79 @@ from conftest import make_run
 from atomic.core.api import ToolError
 
 
-async def test_create_list_read_and_delete_page(srv):
-    core = srv.core
-    page, ctx = await core.call_app_tool(
-        "notes",
-        "create_page",
-        {"title": "Trip Plan", "text": "Flight at 8am"},
-        run=make_run(srv),
-    )
-    assert page["title"] == "Trip Plan"
-    assert len(page["blocks"]) == 1
-    assert page["blocks"][0]["type"] == "text"
-    assert ctx.undo
-
-    pages, _ = await core.call_app_tool("notes", "list_pages", {}, run=make_run(srv))
-    assert [p["title"] for p in pages] == ["Trip Plan"]
-    assert pages[0]["block_count"] == 1
-
-    fetched, _ = await core.call_app_tool("notes", "read_page", {"page": "trip"}, run=make_run(srv))
-    assert fetched["id"] == page["id"]
-
-    gone, _ = await core.call_app_tool("notes", "delete_page", {"page": "Trip Plan"}, run=make_run(srv))
-    assert gone == {"deleted": "Trip Plan"}
-
-    pages_after, _ = await core.call_app_tool("notes", "list_pages", {}, run=make_run(srv))
-    assert pages_after == []
+async def call(srv, tool, args, **kw):
+    out, _ = await srv.core.call_app_tool("notes", tool, args, run=make_run(srv), **kw)
+    return out
 
 
-async def test_add_blocks_all_types_and_render(srv):
-    core = srv.core
-    page, _ = await core.call_app_tool("notes", "create_page", {"title": "Meeting Notes"}, run=make_run(srv))
+async def test_create_list_read_and_delete(srv):
+    note = await call(srv, "create_note", {"title": "Trip Plan", "text": "Flight at 8am", "color": "blue"})
+    assert note["title"] == "Trip Plan" and note["color"] == "blue" and not note["checklist"]
 
-    await core.call_app_tool(
-        "notes",
-        "add_block",
-        {"page": page["id"], "kind": "text", "style": "h1", "text": "Overview"},
-        run=make_run(srv),
-    )
-    await core.call_app_tool(
-        "notes",
-        "add_block",
-        {"page": page["id"], "kind": "text", "text": "Agenda overview"},
-        run=make_run(srv),
-    )
-    await core.call_app_tool(
-        "notes",
-        "add_block",
-        {"page": "Meeting Notes", "kind": "list", "style": "bullet", "items": ["Intro", "Demo"]},
-        run=make_run(srv),
-    )
-    await core.call_app_tool(
-        "notes",
-        "add_block",
-        {"page": "Meeting Notes", "kind": "list", "style": "toggle", "text": "Send follow-up email\nBook room"},
-        run=make_run(srv),
-    )
-    updated, _ = await core.call_app_tool(
-        "notes",
-        "add_block",
-        {
-            "page": "Meeting Notes",
-            "kind": "table",
-            "rows": [["Owner", "Task"], ["Alice", "Slides"]],
-        },
-        run=make_run(srv),
-    )
+    assert [n["title"] for n in await call(srv, "list_notes", {})] == ["Trip Plan"]
+    assert (await call(srv, "read_note", {"note": "trip"}))["id"] == note["id"]
+    assert (await call(srv, "read_note", {"note": "8am"}))["id"] == note["id"]   # found by its text too
 
-    types = [b["type"] for b in updated["blocks"]]
-    assert types == ["text", "text", "list", "list", "table"]
-
-    from atomic.apps.notes.app import render_page
-
-    md = render_page(updated, {})
-    assert "# Meeting Notes" in md
-    assert "# Overview" in md
-    assert "Agenda overview" in md
-    assert "- Intro\n- Demo" in md
-    assert "- [ ] Send follow-up email\n- [ ] Book room" in md
-    assert "| Owner | Task |\n| --- | --- |\n| Alice | Slides |" in md
-
-
-async def test_save_page_normalizes_blocks_and_validation(srv):
-    core = srv.core
+    assert await call(srv, "delete_note", {"note": "Trip Plan"}) == {"deleted": "Trip Plan"}
+    assert await call(srv, "list_notes", {}) == []
     with pytest.raises(ToolError):
-        await core.call_app_tool("notes", "create_page", {"title": "   "}, run=make_run(srv))
+        await call(srv, "read_note", {"note": "trip"})
 
-    page, _ = await core.call_app_tool("notes", "create_page", {"title": "Draft"}, run=make_run(srv))
-    saved, _ = await core.call_app_tool(
-        "notes",
-        "save_page",
-        {
-            "page_id": page["id"],
-            "title": "  Project Spec  ",
-            "blocks": [
-                {"type": "text", "style": "h2", "text": "Section"},
-                {"type": "list", "style": "numbered", "items": ["One", "Two"]},
-                {"type": "list", "style": "toggle", "items": [{"text": "Task A", "done": True}, "Task B"]},
-                {"type": "table", "rows": [["A", "B"], ["1"]]},
-            ],
-        },
-        run=make_run(srv),
-        origin="owner",
-    )
-    assert saved["title"] == "Project Spec"
-    assert saved["blocks"][0]["style"] == "h2"
-    assert saved["blocks"][1]["style"] == "numbered"
-    assert saved["blocks"][2]["style"] == "toggle"
-    assert saved["blocks"][2]["items"] == [
-        {"text": "Task A", "done": True},
-        {"text": "Task B", "done": False},
-    ]
-    assert saved["blocks"][3]["rows"] == [["A", "B"], ["1", ""]]
+
+async def test_checklist_and_add_to_note(srv):
+    shop = await call(srv, "create_note", {"title": "Shopping", "items": ["milk", "eggs"]})
+    assert shop["checklist"] and [i["text"] for i in shop["items"]] == ["milk", "eggs"]
+
+    added = await call(srv, "add_to_note", {"note": "shopping", "text": "bread\nbutter"})
+    assert [i["text"] for i in added["items"]] == ["milk", "eggs", "bread", "butter"]
+
+    await call(srv, "create_note", {"title": "Ideas", "text": "one"})
+    plain = await call(srv, "add_to_note", {"note": "ideas", "text": "two"})
+    assert plain["text"] == "one\ntwo"
+
+    from atomic.apps.notes.app import render_note
+    md = render_note(added, {})
+    assert "# Shopping" in md and "- [ ] milk" in md
+
+    with pytest.raises(ToolError):
+        await call(srv, "create_note", {})
+    with pytest.raises(ToolError):
+        await call(srv, "add_to_note", {"note": "ideas"})
+
+
+async def test_save_pin_archive_and_order(srv):
+    a = await call(srv, "create_note", {"title": "A", "text": "a"})
+    b = await call(srv, "create_note", {"title": "B", "text": "b"})
+
+    saved = await call(srv, "save_note", {"note_id": a["id"], "fields": {
+        "title": "  A2 ", "pinned": True, "color": "nope", "checklist": True,
+        "items": [{"text": "x", "done": True}, "y"]}}, origin="owner")
+    assert saved["title"] == "A2" and saved["pinned"] and saved["color"] == "default"
+    assert saved["items"] == [{"text": "x", "done": True}, {"text": "y", "done": False}]
+
+    assert [n["title"] for n in await call(srv, "list_notes", {})] == ["A2", "B"]   # pinned first
+
+    await call(srv, "save_note", {"note_id": b["id"], "fields": {"archived": True}}, origin="owner")
+    assert [n["title"] for n in await call(srv, "list_notes", {})] == ["A2"]
+    assert [n["title"] for n in await call(srv, "list_notes", {"archived": True})] == ["B"]
+
+
+async def test_reorder_and_new_note_goes_first(srv):
+    a = await call(srv, "create_note", {"title": "A"})
+    b = await call(srv, "create_note", {"title": "B"})
+    c = await call(srv, "create_note", {"title": "C"})
+    await call(srv, "reorder_notes", {"ids": [b["id"], c["id"], a["id"]]}, origin="owner")
+    assert [n["title"] for n in await call(srv, "list_notes", {})] == ["B", "C", "A"]
+    await call(srv, "create_note", {"title": "D"})
+    assert [n["title"] for n in await call(srv, "list_notes", {})] == ["D", "B", "C", "A"]
+
+
+def test_old_pages_become_notes():
+    from atomic.apps.notes.app import _convert_page
+
+    todo = _convert_page({"id": "p1", "title": "Todo", "blocks": [
+        {"type": "list", "style": "toggle", "items": [{"text": "a", "done": True}]}]})
+    assert todo["checklist"] and todo["items"] == [{"text": "a", "done": True}]
+    doc = _convert_page({"id": "p2", "title": "Doc", "blocks": [
+        {"type": "text", "text": "hello"}, {"type": "table", "rows": [["a", "b"], ["1", "2"]]}]})
+    assert doc["text"] == "hello\n\na | b\n1 | 2"

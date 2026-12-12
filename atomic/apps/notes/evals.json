@@ -1,7 +1,9 @@
 [
-  {"text": "create a note page called Groceries", "tool": "notes_create_page", "args": {"title": "Groceries"}},
-  {"text": "list my note pages", "tool": "notes_list_pages"},
-  {"text": "read my Groceries note", "tool": "notes_read_page", "args": {"page": "Groceries"}},
-  {"text": "delete the Groceries note", "tool": "notes_delete_page", "args": {"page": "Groceries"}},
-  {"text": "open my note about the trip plan", "tool": "notes_open_page", "args": {"page": "trip"}}
+  {"text": "make a note called Groceries", "tool": "notes_create_note", "args": {"title": "Groceries"}},
+  {"text": "make a checklist of milk, eggs and bread", "tool": "notes_create_note", "args": {"items": "milk"}},
+  {"text": "list my notes", "tool": "notes_list_notes"},
+  {"text": "read my Groceries note", "tool": "notes_read_note", "args": {"note": "Groceries"}},
+  {"text": "add butter to my Groceries note", "tool": "notes_add_to_note", "args": {"note": "Groceries", "text": "butter"}},
+  {"text": "delete the Groceries note", "tool": "notes_delete_note", "args": {"note": "Groceries"}},
+  {"text": "open my note about the trip plan", "tool": "notes_open_note", "args": {"note": "trip"}}
 ]

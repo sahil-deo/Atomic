@@ -36,7 +36,7 @@ export function pickers(base, redraw) {
       names = chats.filter((c) => kind === "tgchat" || c.can_send).map((c) => (!shared(c) ? c.name : c.username ? `@${c.username}` : c.id));
     }
     else if (kind === "channel") names = (await get("slack", "list_channels")).map((c) => c.name);
-    else names = (await get("notes", "list_pages")).map((p) => p.title);
+    else names = (await get("notes", "list_notes")).filter((n) => n.title).map((n) => n.title);
     choices[kind] = [...new Set(names)];
     if (choices[kind].length) redraw();
   }

@@ -1,799 +1,549 @@
-// Notes panel: simple Notion-like pages with text, lists, toggles, and tables.
+// Notes panel: Google Keep-style cards. Pinned and other notes in a grid, checklists, colors, archive.
+
+const COLORS = ["default", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"];
 
 export function render(el, ctx) {
   const { h, icon } = ctx;
-  let pages = [];
-  let selectedId = ctx.params.page || ctx.state.page || null;
-  let activePage = null;
+  let notes = [];
+  let showArchive = false;
   let filter = "";
+  let openId = ctx.params.note || ctx.state.note || null; // the note shown in the editor
+  let draft = null; // working copy of that note
   let saveTimer = null;
-  let pendingLocalSaves = 0;
-  let dragIdx = null;
+  let localSaves = 0;
 
-  const newTitle = h("input", {
-    placeholder: "New page title…",
-    "aria-label": "New page title",
-    style: { flex: "1 1 130px", minWidth: "100px" },
-  });
-  const searchInput = h("input", {
-    placeholder: "Search pages…",
-    "aria-label": "Search pages",
-    style: { flex: "1 1 110px", minWidth: "90px", maxWidth: "190px" },
-    oninput: () => {
-      filter = searchInput.value.trim().toLowerCase();
-      drawList();
-    },
-  });
+  const byId = (id) => notes.find((n) => n.id === id);
+  const label = (n) => n.title || (n.checklist ? n.items[0]?.text : n.text.split("\n")[0]) || "Untitled";
+  const matches = (n) =>
+    !filter || `${n.title}\n${n.text}\n${n.items.map((i) => i.text).join("\n")}`.toLowerCase().includes(filter);
 
-  const list = h("ul", { class: "app-list notes-list" });
-  const editor = h("div", { class: "notes-editor" });
-  const mainBox = h("div", { class: "notes-main" }, list, editor);
-  ctx.collapsible(mainBox);
-
-  el.append(
-    h(
-      "div",
-      { class: "notes" },
-      h(
-        "form",
-        {
-          class: "app-toolbar",
-          onsubmit: (e) => {
-            e.preventDefault();
-            createPage();
-          },
-        },
-        newTitle,
-        h("button", { class: "primary", type: "submit" }, "+ New page"),
-        searchInput,
-      ),
-      mainBox,
-    ),
-  );
-
-  // Text widths change once the web font has loaded.
-  document.fonts?.ready.then(() => editor.querySelectorAll("textarea").forEach((t) => autoSize(t)));
-
-  let editorWidth = 0;
-  const resizer = new ResizeObserver(() => {
-    if (editor.clientWidth === editorWidth) return;
-    editorWidth = editor.clientWidth;
-    editor.querySelectorAll("textarea").forEach(autoSize);
-  });
-  resizer.observe(editor);
-  ctx.onClose(() => resizer.disconnect());
-
-  function newBlockId() {
-    return "b" + Math.random().toString(36).slice(2, 10);
-  }
-
-  function makeBlock(kind, style = "") {
-    const id = newBlockId();
-    if (kind === "text") return { id, type: "text", style: style || "text", text: "" };
-    if (kind === "list") return { id, type: "list", style: style || "bullet", items: [{ text: "", done: false }] };
-    return { id, type: "table", rows: [["Column 1", "Column 2"], ["", ""]] };
-  }
-
-  function setStatus(text) {
-    const elStatus = editor.querySelector(".notes-status");
-    if (elStatus) elStatus.textContent = text;
-  }
-
-  async function flushSave() {
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-    if (!activePage) return;
-    setStatus("Saving…");
-    pendingLocalSaves += 1;
+  async function save(note, fields) {
+    localSaves += 1;
     try {
-      const saved = await ctx.call("save_page", {
-        page_id: activePage.id,
-        title: activePage.title,
-        blocks: activePage.blocks,
-      });
-      if (activePage && activePage.id === saved.id) {
-        activePage.title = saved.title;
-        activePage.updated = saved.updated;
-      }
-      const idx = pages.findIndex((p) => p.id === saved.id);
-      if (idx >= 0) {
-        pages[idx] = {
-          ...pages[idx],
-          title: saved.title,
-          updated: saved.updated,
-          block_count: saved.blocks.length,
-        };
-        drawList();
-      }
-      setStatus("Saved");
-    } catch (e) {
-      setStatus("Save failed");
-      ctx.toast(e.message, true);
-    } finally {
-      pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
-    }
-  }
-
-  function scheduleSave() {
-    setStatus("Editing…");
-    if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      flushSave();
-    }, 400);
-  }
-
-  async function createPage() {
-    const title = newTitle.value.trim() || "Untitled";
-    try {
-      pendingLocalSaves += 1;
-      const created = await ctx.call("create_page", { title });
-      newTitle.value = "";
-      activePage = created;
-      selectedId = created.id;
-      ctx.state.page = selectedId;
-      ctx.setParams({ page: selectedId });
-      await loadPages(false);
-      drawEditor(true);
+      const saved = await ctx.call("save_note", { note_id: note.id, fields });
+      const i = notes.findIndex((n) => n.id === saved.id);
+      if (i >= 0) notes[i] = saved;
+      return saved;
     } catch (e) {
       ctx.toast(e.message, true);
     } finally {
-      pendingLocalSaves = Math.max(0, pendingLocalSaves - 1);
+      localSaves -= 1;
     }
   }
 
-  async function deletePage(id) {
+  async function remove(note) {
+    localSaves += 1;
     try {
-      await ctx.call("delete_page", { page: id });
-      if (selectedId === id) {
-        selectedId = null;
-        activePage = null;
-        ctx.state.page = null;
-        ctx.setParams({ page: null });
-        mainBox.classList.remove("has-detail");
-      }
-      await loadPages();
+      await ctx.call("delete_note", { note: note.id });
+      notes = notes.filter((n) => n.id !== note.id);
+      if (openId === note.id) closeEditor(false);
+      drawGrid();
     } catch (e) {
       ctx.toast(e.message, true);
+    } finally {
+      localSaves -= 1;
     }
   }
 
-  async function selectPage(id) {
-    if (saveTimer) await flushSave();
-    selectedId = id;
-    ctx.state.page = id;
-    ctx.setParams({ page: id });
-    if (!id) {
-      activePage = null;
-      mainBox.classList.remove("has-detail");
-      drawList();
-      drawEditor();
+  async function patch(note, fields) {
+    Object.assign(note, fields);
+    drawGrid();
+    await save(note, fields);
+    drawGrid();
+  }
+
+  // ---- composer (the "Take a note…" bar) ----
+  const composer = h("div", { class: "keep-composer" });
+  let cmp = null;
+
+  function newCmp() {
+    return { title: "", text: "", checklist: false, items: [{ text: "", done: false }], color: "default" };
+  }
+
+  function drawComposer() {
+    if (!cmp) {
+      composer.className = "keep-composer";
+      composer.replaceChildren(
+        h(
+          "button",
+          { type: "button", class: "keep-compose-bar", onclick: () => { cmp = newCmp(); drawComposer(); } },
+          "Take a note…",
+        ),
+        h("button", {
+          type: "button",
+          class: "icon-btn",
+          title: "New checklist",
+          "aria-label": "New checklist",
+          onclick: () => { cmp = { ...newCmp(), checklist: true }; drawComposer(); },
+        }, icon("check", 16)),
+      );
       return;
     }
-    try {
-      activePage = await ctx.call("read_page", { page: id });
-      mainBox.classList.add("has-detail");
-      drawList();
-      drawEditor();
-    } catch (e) {
-      ctx.toast(e.message, true);
-    }
-  }
-
-  function drawList() {
-    searchInput.hidden = !pages.length;
-    const visible = filter
-      ? pages.filter((p) => p.title.toLowerCase().includes(filter))
-      : pages;
-    list.replaceChildren(
-      ...visible.map((p) =>
-        h(
-          "li",
-          {
-            class: p.id === selectedId ? "sel" : "",
-            onclick: () => selectPage(p.id),
-          },
-          icon("edit", 14),
-          h(
-            "div",
-            { style: { flex: "1", minWidth: "0" } },
-            h(
-              "div",
-              { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-              p.title,
-            ),
-            h("div", { class: "meta" }, `${p.block_count} ${p.block_count === 1 ? "block" : "blocks"}`),
-          ),
-          h(
-            "button",
-            {
-              class: "icon-btn",
-              type: "button",
-              title: "Delete page",
-              onclick: (e) => {
-                e.stopPropagation();
-                deletePage(p.id);
-              },
-            },
-            icon("x", 14),
-          ),
-        ),
+    composer.className = `keep-composer open keep-c-${cmp.color}`;
+    const title = h("input", {
+      class: "keep-title", placeholder: "Title", "aria-label": "Note title", value: cmp.title,
+      oninput: (e) => { cmp.title = e.target.value; },
+    });
+    const body = cmp.checklist
+      ? checklistEditor(cmp, () => {})
+      : autoArea({ class: "keep-text", placeholder: "Take a note…", "aria-label": "Note text", value: cmp.text }, (v) => { cmp.text = v; });
+    composer.replaceChildren(
+      title,
+      body,
+      h(
+        "div",
+        { class: "keep-actions" },
+        colorMenu(cmp.color, (c) => { cmp.color = c; drawComposer(); }),
+        h("button", { type: "button", class: "keep-btn", onclick: () => { toggleChecklist(cmp); drawComposer(); } },
+          cmp.checklist ? "Text" : "Checklist"),
+        h("span", { class: "keep-spacer" }),
+        h("button", { type: "button", class: "keep-btn", onclick: () => { cmp = null; drawComposer(); } }, "Cancel"),
+        h("button", { type: "button", class: "primary", onclick: addFromComposer }, "Add"),
       ),
     );
-    if (!visible.length) {
-      list.append(
-        h(
-          "li",
-          { class: "app-empty" },
-          pages.length ? "No matching pages." : "No pages yet.",
-          pages.length ? null : h("div", { class: "empty-actions" }, h("button", { type: "button", onclick: () => newTitle.focus() }, "Write your first page")),
-        ),
-      );
+    (cmp.checklist ? composer.querySelector(".keep-item-text") : body)?.focus();
+  }
+
+  async function addFromComposer() {
+    const c = cmp;
+    const items = c.checklist ? c.items.filter((i) => i.text.trim()) : [];
+    if (!c.title.trim() && !c.text.trim() && !items.length) {
+      cmp = null;
+      drawComposer();
+      return;
+    }
+    cmp = null;
+    drawComposer();
+    localSaves += 1;
+    try {
+      const made = await ctx.call("create_note", {
+        title: c.title, text: c.checklist ? "" : c.text, items: c.checklist ? items.map((i) => i.text) : [], color: c.color,
+      });
+      if (c.checklist) made.checklist = true;
+      notes.unshift(made);
+      showArchive = false;
+      syncTabs();
+      drawGrid();
+    } catch (e) {
+      ctx.toast(e.message, true);
+    } finally {
+      localSaves -= 1;
     }
   }
 
-  function clearDropMarks() {
-    editor.querySelectorAll(".notes-block.drop-before, .notes-block.drop-after").forEach((el) => {
-      el.classList.remove("drop-before", "drop-after");
-    });
-  }
-
-  function reorderBlock(fromIdx, toIdx) {
-    if (!activePage || fromIdx === null || fromIdx === toIdx) return;
-    const arr = activePage.blocks;
-    if (fromIdx < 0 || fromIdx >= arr.length) return;
-    const [moved] = arr.splice(fromIdx, 1);
-    const insertAt = Math.max(0, Math.min(arr.length, toIdx));
-    arr.splice(insertAt, 0, moved);
-    drawEditor();
-    scheduleSave();
-  }
-
-  function moveBlock(idx, delta) {
-    const target = idx + delta;
-    if (!activePage || target < 0 || target >= activePage.blocks.length) return;
-    const arr = activePage.blocks;
-    [arr[idx], arr[target]] = [arr[target], arr[idx]];
-    drawEditor();
-    scheduleSave();
-  }
-
-  function removeBlock(idx) {
-    if (!activePage) return;
-    activePage.blocks.splice(idx, 1);
-    drawEditor();
-    scheduleSave();
-  }
-
-  function insertBlock(kind, style = "bullet") {
-    if (!activePage) return;
-    const block = makeBlock(kind, style);
-    activePage.blocks.push(block);
-    drawEditor();
-    scheduleSave();
-    const last = editor.querySelector(`.notes-block[data-id="${block.id}"] input, .notes-block[data-id="${block.id}"] textarea`);
-    if (last) last.focus();
-  }
-
-  function renderListItems(block) {
-    const isChecklist = block.style === "toggle";
-    if (!Array.isArray(block.items) || !block.items.length) {
-      block.items = [{ text: "", done: false }];
+  function toggleChecklist(n) {
+    if (n.checklist) {
+      n.text = n.items.map((i) => i.text).filter(Boolean).join("\n");
+      n.checklist = false;
     } else {
-      block.items = block.items.map((x) => (typeof x === "object" && x !== null ? x : { text: String(x), done: false }));
+      const lines = n.text.split("\n").map((s) => s.trim()).filter(Boolean);
+      n.items = (lines.length ? lines : [""]).map((text) => ({ text, done: false }));
+      n.text = "";
+      n.checklist = true;
     }
-
-    const wrap = h("div", { class: "notes-list-items" });
-    const drawItems = (focusIdx = null) => {
-      wrap.replaceChildren(
-        ...block.items.map((item, idx) => {
-          const inp = wrapField(item.text || "", {
-            class: isChecklist ? "notes-item-text notes-check-text" : "notes-item-text",
-            placeholder: isChecklist ? "To-do item…" : "List item…",
-            oninput: (e) => {
-              block.items[idx].text = e.target.value;
-              scheduleSave();
-            },
-            onkeydown: (e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                block.items.splice(idx + 1, 0, { text: "", done: false });
-                drawItems(idx + 1);
-                scheduleSave();
-              } else if (e.key === "Backspace" && !block.items[idx].text && block.items.length > 1) {
-                e.preventDefault();
-                block.items.splice(idx, 1);
-                drawItems(Math.max(0, idx - 1));
-                scheduleSave();
-              }
-            },
-          });
-
-          const marker = isChecklist
-            ? h("input", {
-                type: "checkbox",
-                class: "notes-check",
-                checked: !!item.done,
-                "aria-label": "Toggle done",
-                onchange: (e) => {
-                  block.items[idx].done = e.target.checked;
-                  drawItems();
-                  scheduleSave();
-                },
-              })
-            : h("span", { class: "notes-list-marker" }, block.style === "numbered" ? `${idx + 1}.` : "•");
-
-          return h(
-            "div",
-            { class: `notes-list-row${isChecklist && item.done ? " done" : ""}` },
-            marker,
-            inp,
-            block.items.length > 1
-              ? h(
-                  "button",
-                  {
-                    class: "icon-btn notes-mini-btn",
-                    type: "button",
-                    title: "Remove item",
-                    onclick: () => {
-                      block.items.splice(idx, 1);
-                      drawItems(Math.max(0, idx - 1));
-                      scheduleSave();
-                    },
-                  },
-                  "×",
-                )
-              : null,
-          );
-        }),
-        h(
-          "div",
-          { class: "notes-block-subactions" },
-          h(
-            "button",
-            {
-              class: "notes-mini-btn",
-              type: "button",
-              onclick: () => {
-                block.items.push({ text: "", done: false });
-                drawItems(block.items.length - 1);
-                scheduleSave();
-              },
-            },
-            "+ Item",
-          ),
-        ),
-      );
-      if (focusIdx !== null) {
-        const inputs = wrap.querySelectorAll(".notes-item-text");
-        if (inputs[focusIdx]) inputs[focusIdx].focus();
-      }
-    };
-    drawItems();
-    return wrap;
   }
 
-  // A field measured before it is on the page reads 0 high; wait for it to be there.
+  // ---- small controls ----
   function autoSize(ta, tries = 8) {
     if (!ta.isConnected && tries) return requestAnimationFrame(() => autoSize(ta, tries - 1));
     ta.style.height = "auto";
     ta.style.height = `${Math.max(24, ta.scrollHeight)}px`;
   }
 
-  // A field that holds one line of text but wraps instead of running out of its box.
-  function wrapField(value, attrs) {
-    const { oninput, onkeydown, ...rest } = attrs;
+  function autoArea(attrs, onValue, singleLine = false) {
     const ta = h("textarea", {
       rows: 1,
-      ...rest,
-      value,
-      oninput: (e) => {
-        if (/[\r\n]/.test(ta.value)) ta.value = ta.value.replace(/[\r\n]+/g, " ");
+      ...attrs,
+      oninput: () => {
+        if (singleLine && /[\r\n]/.test(ta.value)) ta.value = ta.value.replace(/[\r\n]+/g, " ");
         autoSize(ta);
-        oninput(e);
-      },
-      onkeydown: (e) => {
-        if (e.key === "Enter") e.preventDefault();
-        onkeydown?.(e);
+        onValue(ta.value);
       },
     });
     requestAnimationFrame(() => autoSize(ta));
     return ta;
   }
 
-  function textClass(style) {
-    if (style === "h1") return "notes-text-input notes-h1";
-    if (style === "h2") return "notes-text-input notes-h2";
-    return "notes-text-input";
+  function colorMenu(current, onPick) {
+    const wrap = h("span", { class: "keep-colors" });
+    wrap.append(
+      ...COLORS.map((c) =>
+        h("button", {
+          type: "button",
+          class: `keep-swatch keep-sw-${c}${c === current ? " on" : ""}`,
+          title: c === "default" ? "No color" : c,
+          "aria-label": `Color ${c}`,
+          onclick: (e) => { e.stopPropagation(); onPick(c); },
+        }),
+      ),
+    );
+    return wrap;
   }
 
-  function renderBlockBody(block) {
-    if (block.type === "text") {
-      const style = block.style || "text";
-      const ta = h("textarea", {
-        class: textClass(style),
-        rows: 1,
-        placeholder: style === "h1" ? "Heading 1" : style === "h2" ? "Heading 2" : "Write something…",
-        value: block.text || "",
-        oninput: (e) => {
-          block.text = e.target.value;
-          autoSize(ta);
-          scheduleSave();
-        },
-      });
-      requestAnimationFrame(() => autoSize(ta));
-      return ta;
-    }
-
-    if (block.type === "list") {
-      return renderListItems(block);
-    }
-
-    // table
-    const container = h("div");
-    const drawTable = () => {
-      const rows = block.rows || [["Column 1", "Column 2"], ["", ""]];
-      const cols = rows[0]?.length || 1;
-      const tbl = h(
-        "table",
-        { class: "notes-table" },
-        ...rows.map((row, rIdx) =>
+  // Editable checklist: Enter adds an item, Backspace on an empty one removes it. `changed` runs after every edit.
+  function checklistEditor(n, changed) {
+    const wrap = h("div", { class: "keep-items" });
+    const draw = (focus = null) => {
+      if (!n.items.length) n.items = [{ text: "", done: false }];
+      wrap.replaceChildren(
+        ...n.items.map((it, idx) =>
           h(
-            "tr",
-            {},
-            ...row.map((cell, cIdx) =>
-              h(
-                rIdx === 0 ? "th" : "td",
-                {},
-                wrapField(cell, {
-                  placeholder: rIdx === 0 ? `Col ${cIdx + 1}` : "",
-                  oninput: (e) => {
-                    block.rows[rIdx][cIdx] = e.target.value;
-                    scheduleSave();
-                  },
-                }),
-              ),
+            "div",
+            { class: `keep-item${it.done ? " done" : ""}` },
+            h("input", {
+              type: "checkbox", class: "notes-check", checked: !!it.done, "aria-label": "Done",
+              onchange: (e) => { it.done = e.target.checked; draw(); changed(); },
+            }),
+            autoArea(
+              { class: "keep-item-text", placeholder: "List item", "aria-label": "List item", value: it.text,
+                onkeydown: (e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    n.items.splice(idx + 1, 0, { text: "", done: false });
+                    draw(idx + 1);
+                    changed();
+                  } else if (e.key === "Backspace" && !it.text && n.items.length > 1) {
+                    e.preventDefault();
+                    n.items.splice(idx, 1);
+                    draw(Math.max(0, idx - 1));
+                    changed();
+                  }
+                } },
+              (v) => { it.text = v; changed(); },
+              true,
             ),
+            h("button", {
+              type: "button", class: "icon-btn keep-item-x", title: "Remove item", "aria-label": "Remove item",
+              onclick: () => { n.items.splice(idx, 1); draw(); changed(); },
+            }, icon("x", 12)),
           ),
         ),
+        h("button", {
+          type: "button", class: "keep-btn keep-add-item",
+          onclick: () => { n.items.push({ text: "", done: false }); draw(n.items.length - 1); changed(); },
+        }, "+ Item"),
       );
-      container.replaceChildren(
-        h("div", { class: "notes-table-wrap" }, tbl),
-        h(
-          "div",
-          { class: "notes-block-subactions" },
-          h(
-            "button",
-            {
-              class: "notes-mini-btn",
-              type: "button",
-              onclick: () => {
-                block.rows.push(Array(cols).fill(""));
-                drawTable();
-                scheduleSave();
-              },
-            },
-            "+ Row",
-          ),
-          h(
-            "button",
-            {
-              class: "notes-mini-btn",
-              type: "button",
-              disabled: rows.length <= 1,
-              onclick: () => {
-                if (block.rows.length > 1) {
-                  block.rows.pop();
-                  drawTable();
-                  scheduleSave();
-                }
-              },
-            },
-            "- Row",
-          ),
-          h(
-            "button",
-            {
-              class: "notes-mini-btn",
-              type: "button",
-              onclick: () => {
-                block.rows.forEach((r, idx) => r.push(idx === 0 ? `Column ${r.length + 1}` : ""));
-                drawTable();
-                scheduleSave();
-              },
-            },
-            "+ Col",
-          ),
-          h(
-            "button",
-            {
-              class: "notes-mini-btn",
-              type: "button",
-              disabled: cols <= 1,
-              onclick: () => {
-                if (cols > 1) {
-                  block.rows.forEach((r) => r.pop());
-                  drawTable();
-                  scheduleSave();
-                }
-              },
-            },
-            "- Col",
-          ),
-        ),
-      );
+      if (focus !== null) wrap.querySelectorAll(".keep-item-text")[focus]?.focus();
     };
-    drawTable();
-    return container;
+    draw();
+    return wrap;
   }
 
-  function renderStyleSelect(block) {
-    if (block.type === "text") {
-      return ctx.uiSelect({
-        class: "notes-style-sel",
-        ariaLabel: "Text style",
-        value: block.style || "text",
-        options: [
-          { value: "text", label: "Text" },
-          { value: "h1", label: "Heading 1" },
-          { value: "h2", label: "Heading 2" },
-        ],
-        onchange: (e) => {
-          block.style = e.value;
-          drawEditor();
-          scheduleSave();
-        },
-      });
-    }
-    if (block.type === "list") {
-      return ctx.uiSelect({
-        class: "notes-style-sel",
-        ariaLabel: "List style",
-        value: block.style || "bullet",
-        options: [
-          { value: "bullet", label: "Bullet" },
-          { value: "numbered", label: "Numbered" },
-          { value: "toggle", label: "Toggle" },
-        ],
-        onchange: (e) => {
-          block.style = e.value;
-          drawEditor();
-          scheduleSave();
-        },
-      });
-    }
-    return null;
+  // ---- grid ----
+  const search = h("input", {
+    class: "keep-search", placeholder: "Search notes…", "aria-label": "Search notes", type: "search",
+    oninput: () => { filter = search.value.trim().toLowerCase(); drawGrid(); },
+  });
+  const tabNotes = h("button", { type: "button", class: "keep-tab", onclick: () => setArchive(false) }, "Notes");
+  const tabArchive = h("button", { type: "button", class: "keep-tab", onclick: () => setArchive(true) }, "Archive");
+  const grid = h("div", { class: "keep-body" });
+
+  function syncTabs() {
+    tabNotes.classList.toggle("on", !showArchive);
+    tabArchive.classList.toggle("on", showArchive);
+    composer.hidden = showArchive;
   }
 
-  function drawEditor(focusTitle = false) {
-    if (!activePage) {
-      editor.replaceChildren(
-        h("div", { class: "app-empty" }, "Select a page or create a new one."),
+  function setArchive(v) {
+    showArchive = v;
+    syncTabs();
+    drawGrid();
+  }
+
+  function card(n) {
+    const shown = n.checklist ? n.items : [];
+    const open = shown.filter((i) => !i.done);
+    const done = shown.filter((i) => i.done);
+    const row = (i) =>
+      h(
+        "div",
+        { class: `keep-item${i.done ? " done" : ""}`, onclick: (e) => e.stopPropagation() },
+        h("input", {
+          type: "checkbox", class: "notes-check", checked: !!i.done, "aria-label": "Done",
+          onchange: (e) => { i.done = e.target.checked; patch(n, { items: n.items }); },
+        }),
+        h("span", { class: "keep-item-label" }, i.text),
+      );
+    const tools = h(
+      "div",
+      { class: "keep-card-tools", onclick: (e) => e.stopPropagation() },
+      h("button", {
+        type: "button", class: `icon-btn${n.pinned ? " on" : ""}`, title: n.pinned ? "Unpin" : "Pin", "aria-label": n.pinned ? "Unpin" : "Pin",
+        onclick: () => patch(n, { pinned: !n.pinned }),
+      }, icon("pin", 14)),
+      h("button", {
+        type: "button", class: "icon-btn", title: n.archived ? "Unarchive" : "Archive", "aria-label": n.archived ? "Unarchive" : "Archive",
+        onclick: () => patch(n, { archived: !n.archived, pinned: false }),
+      }, icon("box", 14)),
+      h("button", {
+        type: "button", class: "icon-btn", title: "Delete", "aria-label": "Delete note", onclick: () => remove(n),
+      }, icon("trash", 14)),
+    );
+    return h(
+      "article",
+      {
+        class: `keep-card keep-c-${n.color || "default"}${n.id === openId ? " sel" : ""}`,
+        "data-id": n.id,
+        onclick: () => { if (!justDragged) openEditor(n.id); },
+        onpointerdown: (e) => startDrag(e, n),
+      },
+      n.title ? h("div", { class: "keep-card-title" }, n.title) : null,
+      n.checklist
+        ? h("div", { class: "keep-card-items" }, ...open.slice(0, 10).map(row),
+            open.length > 10 ? h("div", { class: "meta" }, `+ ${open.length - 10} more`) : null,
+            done.length ? h("div", { class: "meta" }, `${done.length} completed`) : null)
+        : n.text.trim() ? h("div", { class: "keep-card-text" }, n.text) : null,
+      !n.title && !n.text.trim() && !n.items.length ? h("div", { class: "meta" }, "Empty note") : null,
+      tools,
+    );
+  }
+
+  function drawGrid() {
+    const mine = notes.filter((n) => n.archived === showArchive && matches(n));
+    const pinned = showArchive ? [] : mine.filter((n) => n.pinned);
+    const others = mine.filter((n) => !pinned.includes(n));
+    const section = (title, list) =>
+      list.length
+        ? h("section", { class: "keep-section" }, title ? h("h3", { class: "keep-h" }, title) : null,
+            h("div", { class: "keep-grid", "data-group": title || "all" }, ...list.map(card)))
+        : null;
+    if (!mine.length) {
+      grid.replaceChildren(
+        h("div", { class: "app-empty" },
+          filter ? "No matching notes." : showArchive ? "Archived notes appear here." : "Notes you add appear here."),
       );
       return;
     }
-
-    const titleInput = wrapField(activePage.title, {
-      class: "notes-title",
-      placeholder: "Page title",
-      "aria-label": "Page title",
-      oninput: (e) => {
-        activePage.title = e.target.value;
-        scheduleSave();
-      },
-      onblur: () => {
-        if (!activePage.title.trim()) {
-          activePage.title = "Untitled";
-          titleInput.value = "Untitled";
-        }
-        flushSave();
-      },
-    });
-
-    const blocksWrap = h(
-      "div",
-      { class: "notes-blocks" },
-      ...(activePage.blocks.length
-        ? activePage.blocks.map((block, idx) => {
-            let allowDrag = false;
-            const blockEl = h(
-              "div",
-              {
-                class: "notes-block",
-                "data-id": block.id,
-                draggable: "true",
-                ondragstart: (e) => {
-                  const tag = e.target?.tagName;
-                  if (!allowDrag && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) {
-                    e.preventDefault();
-                    return;
-                  }
-                  dragIdx = idx;
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", String(idx));
-                  blockEl.classList.add("dragging");
-                },
-                ondragover: (e) => {
-                  if (dragIdx === null || dragIdx === idx) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  const rect = blockEl.getBoundingClientRect();
-                  const before = e.clientY < rect.top + rect.height / 2;
-                  clearDropMarks();
-                  blockEl.classList.add(before ? "drop-before" : "drop-after");
-                },
-                ondragleave: (e) => {
-                  if (!blockEl.contains(e.relatedTarget)) {
-                    blockEl.classList.remove("drop-before", "drop-after");
-                  }
-                },
-                ondrop: (e) => {
-                  if (dragIdx === null) return;
-                  e.preventDefault();
-                  const rect = blockEl.getBoundingClientRect();
-                  const before = e.clientY < rect.top + rect.height / 2;
-                  const from = dragIdx;
-                  dragIdx = null;
-                  clearDropMarks();
-                  let target = before ? idx : idx + 1;
-                  if (from < target) target -= 1;
-                  reorderBlock(from, target);
-                },
-                ondragend: () => {
-                  allowDrag = false;
-                  dragIdx = null;
-                  blockEl.classList.remove("dragging");
-                  clearDropMarks();
-                },
-              },
-              h(
-                "button",
-                {
-                  class: "notes-drag-handle",
-                  type: "button",
-                  title: "Drag to reorder",
-                  "aria-label": "Drag to reorder",
-                  onpointerdown: () => {
-                    allowDrag = true;
-                  },
-                  onpointerup: () => {
-                    allowDrag = false;
-                  },
-                },
-                icon("grip", 13),
-              ),
-              h(
-                "div",
-                { class: "notes-block-bar" },
-                renderStyleSelect(block),
-                h(
-                  "button",
-                  {
-                    class: "notes-mini-btn",
-                    type: "button",
-                    title: "Move up",
-                    disabled: idx === 0,
-                    onclick: () => moveBlock(idx, -1),
-                  },
-                  "↑",
-                ),
-                h(
-                  "button",
-                  {
-                    class: "notes-mini-btn",
-                    type: "button",
-                    title: "Move down",
-                    disabled: idx === activePage.blocks.length - 1,
-                    onclick: () => moveBlock(idx, 1),
-                  },
-                  "↓",
-                ),
-                h(
-                  "button",
-                  {
-                    class: "notes-mini-btn",
-                    type: "button",
-                    title: "Delete block",
-                    onclick: () => removeBlock(idx),
-                  },
-                  "×",
-                ),
-              ),
-              renderBlockBody(block),
-            );
-            return blockEl;
-          })
-        : [
-            h(
-              "div",
-              { class: "app-empty", style: { padding: "18px 8px" } },
-              "Empty page. Insert text, a list, a toggle list, or a table above.",
-            ),
-          ]),
+    grid.replaceChildren(
+      ...[section(pinned.length ? "Pinned" : "", pinned), section(pinned.length && others.length ? "Others" : "", others)].filter(Boolean),
     );
-
-    editor.replaceChildren(
-      h(
-        "div",
-        { class: "notes-head" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "pane-back-btn",
-            title: "Back",
-            "aria-label": "Back",
-            onclick: () => selectPage(null),
-          },
-          "←",
-        ),
-        titleInput,
-        h("button", { type: "button", class: "notes-mini-btn", title: "Reference this page in chat", onclick: () => ctx.reference?.() }, "Ask AI"),
-        h("span", { class: "notes-status" }, "Saved"),
-        h("button", {
-          type: "button",
-          class: "icon-btn",
-          title: "Close page",
-          "aria-label": "Close page",
-          onclick: () => selectPage(null),
-        }, icon("x", 14)),
-      ),
-      h(
-        "div",
-        { class: "notes-insert-bar" },
-        h("button", { type: "button", onclick: () => insertBlock("text", "text") }, "+ Text"),
-        h("button", { type: "button", onclick: () => insertBlock("list", "bullet") }, "+ List"),
-        h("button", { type: "button", onclick: () => insertBlock("table") }, "+ Table"),
-      ),
-      blocksWrap,
-    );
-
-    if (focusTitle) {
-      titleInput.focus();
-      titleInput.select();
-    }
   }
 
-  async function loadPages(reloadActive = true) {
+  // ---- drag to reorder: a floating copy follows the pointer, the others glide into place ----
+  let justDragged = false;
+
+  function startDrag(e, n) {
+    if (e.button !== 0 || e.pointerType === "touch" || filter || showArchive) return;
+    if (e.target.closest("button, input, textarea")) return;
+    const cardEl = e.currentTarget;
+    const gridEl = cardEl.parentElement;
+    const startX = e.clientX, startY = e.clientY;
+    let ghost = null, offX = 0, offY = 0;
+
+    const slide = (mutate) => {
+      const others = [...gridEl.children].filter((c) => c !== cardEl);
+      // Where each card is drawn now, even halfway through an earlier glide.
+      const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
+      mutate();
+      for (const c of others) { c.style.transition = "none"; c.style.transform = ""; }
+      const after = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
+      for (const c of others) {
+        const a = before.get(c), b = after.get(c);
+        const dx = a.left - b.left, dy = a.top - b.top;
+        if (!dx && !dy) continue;
+        c.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      }
+      gridEl.getBoundingClientRect();
+      for (const c of others) {
+        if (!c.style.transform) continue;
+        c.style.transition = "transform .2s var(--ease-smooth)";
+        c.style.transform = "";
+      }
+    };
+
+    const move = (ev) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        const r = cardEl.getBoundingClientRect();
+        offX = startX - r.left;
+        offY = startY - r.top;
+        ghost = cardEl.cloneNode(true);
+        ghost.classList.add("keep-ghost");
+        ghost.style.width = `${r.width}px`;
+        ghost.querySelector(".keep-card-tools")?.remove();
+        document.body.append(ghost);
+        cardEl.classList.add("keep-placeholder");
+        grid.classList.add("keep-dragging");
+        document.body.style.userSelect = "none";
+        getSelection()?.removeAllRanges();
+      }
+      ghost.style.transform = `translate3d(${ev.clientX - offX}px, ${ev.clientY - offY}px, 0) rotate(1.5deg)`;
+      const over = [...gridEl.children].find((c) => {
+        if (c === cardEl) return false;
+        const r = c.getBoundingClientRect();
+        return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      });
+      if (!over) return;
+      const kids = [...gridEl.children];
+      const down = kids.indexOf(cardEl) < kids.indexOf(over);
+      slide(() => (down ? over.after(cardEl) : over.before(cardEl)));
+    };
+
+    const end = async () => {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+      if (!ghost) return;
+      justDragged = true;
+      setTimeout(() => { justDragged = false; }, 0);
+      const r = cardEl.getBoundingClientRect();
+      ghost.style.transition = "transform .2s var(--ease-smooth)";
+      ghost.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+      await new Promise((res) => setTimeout(res, 210));
+      ghost.remove();
+      cardEl.classList.remove("keep-placeholder");
+      grid.classList.remove("keep-dragging");
+      document.body.style.userSelect = "";
+      for (const c of gridEl.children) { c.style.transition = ""; c.style.transform = ""; }
+      const order = [...grid.querySelectorAll(".keep-card")].map((c) => c.dataset.id);
+      order.forEach((id, i) => { const x = byId(id); if (x) x.pos = i; });
+      localSaves += 1;
+      try {
+        await ctx.call("reorder_notes", { ids: order });
+      } catch (err) {
+        ctx.toast(err.message, true);
+      } finally {
+        localSaves -= 1;
+      }
+    };
+
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+  }
+
+  // ---- editor (a note opened over the grid) ----
+  const overlay = h("div", { class: "keep-overlay", hidden: true, onclick: (e) => { if (e.target === overlay) closeEditor(); } });
+
+  function openEditor(id) {
+    const n = byId(id);
+    if (!n) return;
+    if (draft && draft.id !== id) flush();
+    openId = id;
+    ctx.state.note = id;
+    ctx.setParams({ note: id });
+    draft = JSON.parse(JSON.stringify(n));
+    drawEditor();
+    drawGrid();
+  }
+
+  function schedule() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(flush, 400);
+    const s = overlay.querySelector(".keep-status");
+    if (s) s.textContent = "Editing…";
+  }
+
+  async function flush() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    if (!draft) return;
+    const d = draft;
+    const s = overlay.querySelector(".keep-status");
+    if (s) s.textContent = "Saving…";
+    const saved = await save(d, { title: d.title, text: d.text, checklist: d.checklist, items: d.items, color: d.color, pinned: d.pinned, archived: d.archived });
+    if (s) s.textContent = saved ? "Saved" : "Save failed";
+    drawGrid();
+  }
+
+  async function closeEditor(keep = true) {
+    if (keep && draft) await flush();
+    draft = null;
+    openId = null;
+    ctx.state.note = null;
+    ctx.setParams({ note: null });
+    overlay.hidden = true;
+    overlay.replaceChildren();
+    drawGrid();
+  }
+
+  function drawEditor() {
+    if (!draft) return;
+    const d = draft;
+    const body = d.checklist
+      ? checklistEditor(d, schedule)
+      : autoArea({ class: "keep-text", placeholder: "Note", "aria-label": "Note text", value: d.text }, (v) => { d.text = v; schedule(); });
+    const modal = h(
+      "div",
+      { class: `keep-modal keep-c-${d.color}`, role: "dialog", "aria-label": "Edit note" },
+      h(
+        "div",
+        { class: "keep-modal-head" },
+        autoArea({ class: "keep-title", placeholder: "Title", "aria-label": "Note title", value: d.title }, (v) => { d.title = v; schedule(); }, true),
+        h("button", {
+          type: "button", class: `icon-btn${d.pinned ? " on" : ""}`, title: d.pinned ? "Unpin" : "Pin", "aria-label": d.pinned ? "Unpin" : "Pin",
+          onclick: () => { d.pinned = !d.pinned; drawEditor(); schedule(); },
+        }, icon("pin", 15)),
+      ),
+      body,
+      h(
+        "div",
+        { class: "keep-actions" },
+        colorMenu(d.color, (c) => { d.color = c; drawEditor(); schedule(); }),
+        h("button", { type: "button", class: "keep-btn", onclick: () => { toggleChecklist(d); drawEditor(); schedule(); } },
+          d.checklist ? "Show as text" : "Show as checklist"),
+        h("button", { type: "button", class: "keep-btn", onclick: () => ctx.reference?.() }, "Ask AI"),
+        h("button", {
+          type: "button", class: "keep-btn", onclick: async () => { d.archived = !d.archived; await closeEditor(); },
+        }, d.archived ? "Unarchive" : "Archive"),
+        h("button", { type: "button", class: "keep-btn", onclick: () => remove(d) }, "Delete"),
+        h("span", { class: "keep-spacer" }),
+        h("span", { class: "keep-status" }, "Saved"),
+        h("button", { type: "button", class: "primary", onclick: () => closeEditor() }, "Done"),
+      ),
+    );
+    overlay.replaceChildren(modal);
+    overlay.hidden = false;
+  }
+
+  el.append(
+    h(
+      "div",
+      { class: "notes keep" },
+      h("div", { class: "keep-top" }, h("div", { class: "keep-tabs" }, tabNotes, tabArchive), search),
+      composer,
+      grid,
+      overlay,
+    ),
+  );
+  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") closeEditor(); });
+  composer.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && cmp) { cmp = null; drawComposer(); }
+  });
+
+  async function load() {
     try {
-      pages = await ctx.call("list_pages");
+      const [live, archived] = await Promise.all([ctx.call("list_notes", {}), ctx.call("list_notes", { archived: true })]);
+      notes = [...live, ...archived];
     } catch (e) {
       ctx.toast(e.message, true);
-      pages = [];
+      notes = [];
     }
-    if (selectedId && !pages.some((p) => p.id === selectedId)) {
-      selectedId = null;
-      activePage = null;
-      mainBox.classList.remove("has-detail");
+    if (openId && !draft) {
+      if (byId(openId)) {
+        draft = JSON.parse(JSON.stringify(byId(openId)));
+        drawEditor();
+      } else openId = null;
+    } else if (draft && !byId(draft.id)) {
+      draft = null;
+      openId = null;
+      overlay.hidden = true;
     }
-    drawList();
-    if (reloadActive && selectedId) {
-      try {
-        activePage = await ctx.call("read_page", { page: selectedId });
-        mainBox.classList.add("has-detail");
-      } catch {
-        activePage = null;
-      }
-      drawEditor();
-    } else if (!selectedId) {
-      drawEditor();
-    }
+    syncTabs();
+    drawGrid();
   }
 
   ctx.on("server:app_data", (m) => {
-    if (m.app === "notes" && pendingLocalSaves === 0) loadPages();
+    if (m.app === "notes" && !localSaves && !saveTimer) load();
   });
-  ctx.on("server:undone", () => loadPages());
-  ctx.onClose(() => {
-    if (saveTimer) clearTimeout(saveTimer);
-  });
+  ctx.on("server:undone", () => load());
+  ctx.onClose(() => { if (saveTimer) { clearTimeout(saveTimer); flush(); } });
   ctx.expose({
-    refresh: () => loadPages(),
-    current: () => (activePage ? `the note page "${activePage.title}"` : ""),
-    context: () => (activePage ? { label: activePage.title, detail: `page_id=${activePage.id}, title=${activePage.title}, blocks=${activePage.blocks.length}` } : null),
-    navigate: (params) => selectPage(params.page || null),
+    refresh: () => load(),
+    current: () => (draft ? `the note "${label(draft)}"` : ""),
+    context: () => (draft ? { label: label(draft), detail: `note_id=${draft.id}` } : null),
+    navigate: (params) => (params.note ? openEditor(params.note) : closeEditor()),
   });
-  loadPages();
+  drawComposer();
+  syncTabs();
+  load();
 }

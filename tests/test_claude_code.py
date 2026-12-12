@@ -34,7 +34,7 @@ async def test_a_request_uses_atomics_tools_over_mcp(srv, monkeypatch):
                     tools=[t["name"] for t in (await rpc("tools/list"))["tools"]])
         yield START
         yield delta("Saving it.")
-        seen["result"] = await rpc("tools/call", {"name": "notes_create_page", "arguments": {"title": "buy milk"}})
+        seen["result"] = await rpc("tools/call", {"name": "notes_create_note", "arguments": {"title": "buy milk"}})
         yield START
         yield delta("Saved.")
         yield {"type": "result", "is_error": False, "usage": {"output_tokens": 5}}
@@ -45,7 +45,7 @@ async def test_a_request_uses_atomics_tools_over_mcp(srv, monkeypatch):
     await run.task
 
     assert seen["model"] == "sonnet" and "buy milk" in seen["prompt"]
-    assert "notes_create_page" in seen["tools"] and "tools_load_category" not in seen["system"] + " ".join(seen["tools"])
+    assert "notes_create_note" in seen["tools"] and "tools_load_category" not in seen["system"] + " ".join(seen["tools"])
     assert not seen["result"]["isError"], seen["result"]
     rows = srv.db.messages(c["id"])
     assert [r["role"] for r in rows] == ["user", "assistant", "tool", "assistant"]
