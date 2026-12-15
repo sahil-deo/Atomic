@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from atomic.core.api import App, Tool, ToolError, describe_schedule, human, parse_when
+from atomic.core.api import Action, App, Item, Tool, ToolError, View, describe_schedule, human, parse_when
 
 TABLE = "reminders"
 
@@ -88,20 +88,26 @@ async def list_todos(h, show: str = "open") -> list[dict]:
     return [_view(r, now) for r in items[:50]]
 
 
-def render_list(result: list[dict], args: dict) -> str:
+def render_list(result: list[dict], args: dict) -> View:
     show = args.get("show", "open")
-    if not result:
-        return "You have no open to-dos." if show == "open" else "No to-dos."
-    head = {"open": "Open to-dos:", "done": "Done:"}.get(show, "To-dos:")
-    lines = []
+    head = {"open": "Open to-dos", "done": "Done"}.get(show, "To-dos")
+    lines, items = [], []
     for r in result:
-        line = f"- {r['text']}"
-        if r.get("when"):
-            line += f" (**{r['when']}**" + (f", {r['repeats']}" if r.get("repeats") else "") + (", overdue" if r.get("overdue") else "") + ")"
+        meta = ", ".join(x for x in (r.get("when"), r.get("repeats"), "overdue" if r.get("overdue") else None) if x)
+        line = f"- {r['text']}" + (f" (**{r['when']}**" + (f", {r['repeats']}" if r.get("repeats") else "")
+                                   + (", overdue" if r.get("overdue") else "") + ")" if r.get("when") else "")
         if show == "all" and r["status"] == "done":
             line += " ✓"
         lines.append(line)
-    return head + "\n" + "\n".join(lines)
+        if r["status"] == "done":
+            actions = [Action("Reopen", "reopen_todo", todo=r["id"])]
+        else:
+            actions = [Action("Done", "complete_todo", todo=r["id"])]
+            if r.get("when"):
+                actions.append(Action("Snooze", "snooze_reminder", todo=r["id"], minutes=10))
+        items.append(Item(r["text"], meta=meta, actions=actions, muted=r["status"] == "done"))
+    empty = "You have no open to-dos." if show == "open" else "No to-dos."
+    return View(head, items, empty=empty, text=f"{head}:\n" + "\n".join(lines) if result else empty)
 
 
 async def open_todo(h, todo: str) -> dict:
@@ -168,6 +174,13 @@ async def delete_todo(h, todo: str) -> dict:
     return {"deleted": r["text"]}
 
 
+async def clear_done(h) -> dict:
+    gone = [r for r in await _all(h) if not _open(r)]
+    for r in gone:
+        await h.call("db.delete", table=TABLE, key=r["id"])
+    return {"cleared": len(gone)}
+
+
 async def on_timer(h, payload: dict) -> None:
     r = await h.call("db.get", table=TABLE, key=payload["id"])
     if not r or not _open(r):
@@ -204,6 +217,7 @@ APP = App(
              {"todo": {"type": "string", "description": "words from the to-do"}, "minutes": {"type": "integer"}}, ("todo",)),
         Tool("edit_todo", "Change the words of a to-do.", edit_todo,
              {"todo": {"type": "string"}, "text": {"type": "string"}}, ("todo", "text"), model=False),
+        Tool("clear_done", "Delete every done to-do.", clear_done, {}, model=False),
         Tool("delete_todo", "Delete a to-do.", delete_todo, {"todo": {"type": "string", "description": "words from the to-do"}}, ("todo",)),
     ],
     on_timer=on_timer,

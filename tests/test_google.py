@@ -138,7 +138,7 @@ async def test_calendar_lists_finds_free_time_and_creates_with_a_card(srv, googl
     r, _ = await srv.core.call_app_tool("gcal", "list_events", {"day": "today"}, run=make_run(srv))
     assert [e["title"] for e in r["events"]] == ["Stand-up", "Lunch with Sam", "Company Holiday"]
     assert r["events"][0]["recurring"] is True and r["events"][0]["series_id"] == "series_1"
-    assert "**today 09:30–10:00** Stand-up" in render_events(r, {})
+    assert "**today 09:30–10:00** Stand-up" in render_events(r, {}).markdown()
     free, _ = await srv.core.call_app_tool("gcal", "find_free_time", {"day": "today", "minutes": 60}, run=make_run(srv))
     assert free["free"] == ["today 10:30–12:30", "today 13:30–18:00"]   # from now (10:30) to 18:00, around lunch
     task = asyncio.ensure_future(srv.core.call_app_tool("gcal", "create_event", {"title": "Dentist", "when": "tomorrow 3pm", "minutes": 30}, run=make_run(srv)))

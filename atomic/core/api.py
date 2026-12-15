@@ -9,6 +9,7 @@ Handle (passed to every handler as `h`):
     h.app_id, h.project, h.conversation
 
 Helpers (pure functions): parse_when / human (times), extract_text / passages / bm25 (web pages and ranking),
+View / Item / Action: what render= may return instead of markdown, a list or details with buttons (see view.py).
 DOCUMENT_EXTENSIONS / document_text (what the core tool doc.read returns, as plain text),
 OCR_IMAGE_EXTENSIONS (the pictures the core tool doc.ocr can read).
 """
@@ -23,7 +24,8 @@ from .ocr import IMAGE_EXTENSIONS as OCR_IMAGE_EXTENSIONS
 from .text import bm25, extract_text, passages
 from .timeparse import human, parse_when
 from .timers import describe as describe_schedule
+from .view import Action, Item, View
 
-__all__ = ["App", "Tool", "Setting", "Handle", "ToolError", "Denied", "parse_when", "human", "describe_schedule",
+__all__ = ["App", "Tool", "Setting", "Handle", "ToolError", "Denied", "View", "Item", "Action", "parse_when", "human", "describe_schedule",
            "extract_text", "passages", "bm25",
            "DOCUMENT_EXTENSIONS", "document_text", "OCR_IMAGE_EXTENSIONS"]

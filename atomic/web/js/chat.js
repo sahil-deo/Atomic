@@ -9,6 +9,7 @@ import { md } from "./markdown.js";
 import { modelForm } from "./model-form.js";
 import * as panels from "./panels.js";
 import { state, emit, load as loadLocal, save as saveLocal } from "./store.js";
+import { viewEl, formEl, choicesFrom, choicesEl, callKey } from "./views.js";
 
 // Offered in an empty conversation. Each only reads or rearranges, so one click is safe to send.
 const STARTERS = [
@@ -38,7 +39,8 @@ export function render(el, ctx) {
     h("button", { class: "icon-btn chat-new-btn", title: "New conversation", "aria-label": "New conversation", onclick: () => commands.run("chat.new") }, icon("edit", 14)));
   const promptBar = h("div", { class: "prompt-bar" });
   const refBar = h("div", { class: "ref-bar" });
-  const composer = h("div", { class: "composer" }, input, stopBtn, sendBtn);
+  const autoBtn = h("button", { type: "button", class: "auto-btn", "aria-pressed": "false", onclick: () => toggleAuto() }, icon("zap", 14), h("span", { class: "auto-label" }, "Auto"));
+  const composer = h("div", { class: "composer" }, input, autoBtn, stopBtn, sendBtn);
   const options = h("div", { class: "chat-options" });
   const jump = h("button", { type: "button", class: "jump-latest", hidden: true, onclick: () => { list.scrollTop = list.scrollHeight; } }, icon("chevron_down", 13), "Latest");
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 160;
@@ -343,6 +345,29 @@ export function render(el, ctx) {
     if (proj) where.append(h("button", { class: "proj-chip", title: "Switch project", onclick: () => commands.run("project.switch") }, proj.name));
   }
 
+  // Auto-approve: actions in this chat run without a card, even after reading mail, pages or files.
+  let pendingAuto = false;   // chosen in a new chat, before it is saved
+  function drawAuto() {
+    const on = conv ? !!conv.auto_approve : pendingAuto;
+    autoBtn.classList.toggle("on", on);
+    autoBtn.setAttribute("aria-pressed", String(on));
+    autoBtn.title = on ? "Auto-approve is on: actions in this chat run without asking, even after reading mail, pages or files. Click to turn off."
+      : "Auto-approve is off: actions wait for your approval. Click to turn on.";
+  }
+
+  async function toggleAuto() {
+    let on;
+    if (!conv) { on = pendingAuto = !pendingAuto; }
+    else {
+      try {
+        const c = await api.patch(`/api/conversations/${conv.id}`, { auto_approve: !conv.auto_approve });
+        on = conv.auto_approve = c.auto_approve;
+      } catch (e) { emit("toast", { text: e.message, error: true }); return; }
+    }
+    drawAuto();
+    emit("toast", { text: on ? "Auto-approve on for this chat." : "Auto-approve off." });
+  }
+
   async function setModel(id) {
     if (!conv) return;
     await api.patch(`/api/conversations/${conv.id}`, { model: id });
@@ -363,14 +388,49 @@ export function render(el, ctx) {
     return wrap;
   }
 
-  function msgEl(role, content) {
+  function msgEl(role, content, data) {
     if (role === "user") {
       const act = (title, glyph, run) => h("button", { type: "button", class: "icon-btn", title, "aria-label": title, onclick: run }, icon(glyph, 13));
       return h("div", { class: "msg user" }, h("div", { class: "bubble" }, content),
         h("div", { class: "msg-actions" }, act("Edit and send again", "edit", () => fillInput(content)), act("Ask again", "refresh", () => send(content))));
     }
-    const bubble = h("div", { class: "bubble md", html: md(content) });
-    return addCopy(h("div", { class: "msg assistant" }, bubble), bubble, content);
+    const bubble = data?.view ? h("div", { class: "bubble has-view" }, viewEl(data.view, ownerCall, data.ran)) : h("div", { class: "bubble md", html: md(content) });
+    return addCopy(h("div", { class: "msg assistant", "data-text": content }, bubble), bubble, content);
+  }
+
+  // A button in a view, or a form: run the app tool as the owner and show it like any other tool call.
+  async function ownerCall(tool, args, formMessage) {
+    if (!conv || running()) {
+      emit("toast", { text: "Wait for the current answer to finish.", error: true });
+      throw new Error("busy");
+    }
+    let r;
+    try { r = await api.post(`/api/conversations/${conv.id}/call`, { tool, args, form_message: formMessage || null }); }
+    catch (e) { emit("toast", { text: e.message, error: true }); throw e; }
+    clearChoices();
+    const chip = toolChip(r.name, r.args, "done");
+    setToolResult(chip, true, r.content, r.undo);
+    list.append(chip);
+    if (r.text) list.append(msgEl("assistant", r.text, { view: r.view }));
+    scroll();
+    return r;
+  }
+
+  function formFor(form, message) {
+    const ref = { message };
+    const el = formEl(form, (tool, args) => ownerCall(tool, args, ref.message));
+    el.ref = ref;
+    return el;
+  }
+
+  // Replies offered under the last answer when it ends in a question with a short list of options.
+  function clearChoices() { for (const c of list.querySelectorAll(".choices")) c.remove(); }
+  function offerChoices() {
+    clearChoices();
+    const last = list.lastElementChild;
+    if (running() || !last?.matches(".msg.assistant") || last.querySelector(".has-view")) return;
+    const items = choicesFrom(last.dataset.text || "");
+    if (items.length) last.append(choicesEl(items, (t) => send(t)));
   }
 
   function lastAsked() {
@@ -394,10 +454,10 @@ export function render(el, ctx) {
     return s.length > 90 ? s.slice(0, 89) + "…" : s;
   }
 
-  function setToolResult(chip, ok, content, undo) {
+  function setToolResult(chip, ok, content, undo, view, ran) {
     chip.classList.remove("running");
     chip.classList.add(ok ? "ok" : "fail");
-    chip.append(h("pre", { class: "tool-result" }, content || ""));
+    chip.append(view ? h("div", { class: "tool-view" }, viewEl(view, ownerCall, ran)) : h("pre", { class: "tool-result" }, content || ""));
     if (undo) chip.querySelector("summary").append(undoBtn(undo));
   }
 
@@ -416,7 +476,7 @@ export function render(el, ctx) {
     const el = h("div", { class: `card ${card.status}`, "data-card": card.id },
       done ? null : h("div", { class: "card-kicker" }, icon("bell", 12), "Needs your approval"),
       ...cardContent(card),
-      done ? h("div", { class: "card-status" }, card.status) : h("div", { class: "card-actions" },
+      done ? h("div", { class: "card-status" }, card.auto ? "auto-approved" : card.status) : h("div", { class: "card-actions" },
         h("button", { class: "primary", onclick: () => resolve(card.id, true) }, "Approve ", h("kbd", {}, keys.describe("approval.approve"))),
         h("button", { onclick: () => resolve(card.id, false) }, "Deny"),
         card.untrusted?.length || d.once ? null : h("button", { class: "ghost", title: "Always allow this tool", onclick: () => resolve(card.id, true, true) }, "Always allow")));
@@ -430,7 +490,10 @@ export function render(el, ctx) {
   function renderMessages(msgs) {
     clear(list);
     const chips = new Map();
-    for (const m of msgs) {
+    // Buttons the owner pressed later in the conversation show as done.
+    const pressed = msgs.flatMap((m, i) => (m.data?.by === "owner" ? m.data.tool_calls.map((c) => [i, callKey(c.name, c.arguments)]) : []));
+    const ranAfter = (i) => (a) => pressed.some(([j, k]) => j > i && k === callKey(a.tool, a.args));
+    for (const [i, m] of msgs.entries()) {
       const d = m.data || {};
       if (m.role === "user") list.append(msgEl("user", m.content));
       else if (m.role === "assistant" && d.tool_calls) {
@@ -438,13 +501,19 @@ export function render(el, ctx) {
         for (const c of d.tool_calls) { const chip = toolChip(c.name, c.arguments, "done"); chips.set(c.id, chip); list.append(chip); }
       } else if (m.role === "tool") {
         const chip = chips.get(d.tool_call_id);
-        if (chip) setToolResult(chip, d.ok !== false, m.content);
+        if (chip) setToolResult(chip, d.ok !== false, m.content, null, d.view, ranAfter(i));
       } else if (m.role === "assistant") {
-        if (m.content) list.append(msgEl("assistant", m.content));
+        if (m.content) list.append(msgEl("assistant", m.content, { ...d, ran: ranAfter(i) }));
+        if (d.form) {
+          const f = formFor(d.form, m.id);
+          if (d.form_done) { f.classList.add("acted"); for (const x of f.querySelectorAll("input, button")) x.disabled = true; }
+          list.append(f);
+        }
         if (d.notice) list.append(h("div", { class: "notice" }, d.notice));
       }
     }
     if (!msgs.length) list.append(emptyEl());
+    offerChoices();
   }
 
   const needsModel = () => !!state.models.saved && !Object.keys(state.models.saved).length;
@@ -510,9 +579,18 @@ export function render(el, ctx) {
       }
       case "tool_end": {
         const chip = live.tools.get(ev.id);
-        if (chip) setToolResult(chip, ev.ok, ev.content, ev.undo);
+        if (chip) setToolResult(chip, ev.ok, ev.content, ev.undo, ev.view);
         break;
       }
+      case "view":
+        for (const chip of live.tools.values()) chip.querySelector(".tool-view")?.remove();   // it is the answer now
+        live.bubble.className = "bubble has-view";
+        live.bubble.replaceChildren(viewEl(ev.view, ownerCall));
+        live.view = true;
+        break;
+      case "form":
+        live.form = formFor(ev.form, null);
+        break;
       case "approval":
         list.append(cardEl(ev.card));
         break;
@@ -522,8 +600,9 @@ export function render(el, ctx) {
         list.append(h("div", { class: "notice" }, ev.text));
         break;
       case "done":
-        if (live.attached) { live.bubble.classList.remove("streaming"); addCopy(live.wrap, live.bubble, live.text); }
-        else if (ev.answer) list.append(msgEl("assistant", ev.answer));
+        if (live.attached) { live.bubble.classList.remove("streaming"); addCopy(live.wrap, live.bubble, live.text); live.wrap.dataset.text = live.text; }
+        else if (ev.answer) list.append(msgEl("assistant", ev.answer, { view: ev.view }));
+        if (live.form) { live.form.ref.message = ev.message; list.append(live.form); }
         live = null;
         break;
     }
@@ -537,6 +616,7 @@ export function render(el, ctx) {
       conv = null;
       title.textContent = "New conversation";
       renderMessages([]);
+      drawAuto();
       fillModels();
       setBusy();
       return;
@@ -550,6 +630,7 @@ export function render(el, ctx) {
     }
     title.textContent = conv.title || "New conversation";
     renderMessages(conv.messages);
+    drawAuto();
     live = null;
     if (conv.run && conv.run.status === "running") {
       state.running[conv.id] = { run: conv.run.id };
@@ -582,7 +663,8 @@ export function render(el, ctx) {
     let refs = [];
     try {
       if (!state.conversation) {
-        const c = await api.post("/api/conversations", { project: state.project });
+        const c = await api.post("/api/conversations", { project: state.project, auto_approve: pendingAuto });
+        pendingAuto = false;
         state.conversation = c.id;
         if (typed) { input.value = ""; saveDraft(); }   // it moves out of the "new" draft
         emit("conversation-changed", c.id);
@@ -590,6 +672,7 @@ export function render(el, ctx) {
         if (!typed && kept) fillInput(kept);
       }
       list.querySelector(".chat-empty")?.remove();
+      clearChoices();
       bubble = msgEl("user", text);
       list.append(bubble);
       if (typed) { input.value = ""; resizeInput(); }
@@ -619,10 +702,10 @@ export function render(el, ctx) {
   ctx.on("server:run_done", (m) => {
     if (conv && m.conversation === conv.id) {
       setBusy();
-      api.get(`/api/conversations/${conv.id}`).then((c) => { conv = c; title.textContent = c.title || "New conversation"; fillModels(); }).catch(() => {});
+      api.get(`/api/conversations/${conv.id}`).then((c) => { conv = c; title.textContent = c.title || "New conversation"; fillModels(); drawAuto(); }).catch(() => {});
     }
   });
-  ctx.on("running-changed", setBusy);
+  ctx.on("running-changed", () => { setBusy(); offerChoices(); });
   ctx.on("server:approval_done", (m) => {
     const card = list.querySelector(`[data-card="${m.id}"]`);
     if (card) {

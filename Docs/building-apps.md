@@ -30,7 +30,16 @@ This creates:
 - **Keep tools focused**: Use `verb_noun` names (the model sees `<app>_<tool>`), one-sentence descriptions, and plain argument names.
 - **Panel-only tools**: Pass `model=False` on `Tool(...)` for UI-only actions (such as auto-saving editor state) so the model doesn't see or call them.
 - **Slow reads**: Pass `cache=True` on a panel read that calls an outside service (inbox, repository lists). When the panel asks again it gets the last result at once; if that is over 15 seconds old, a new one is fetched behind it and, if it differs, the server publishes `app_fresh` (`app`, `tool`). Listen with `ctx.on("server:app_fresh", (m) => ...)` and redraw. Results are kept in memory, and any other panel call to the same app drops that app's saved results.
-- **Plain-lookup rendering**: Provide a `render(result, args) -> str` function on read tools when the formatted Markdown can be returned directly without a second model call.
+- **Plain-lookup rendering**: Provide a `render(result, args)` function on read tools when the formatted answer can be returned directly without a second model call. It returns Markdown, or a `View` for a list or details with buttons:
+  ```python
+  from atomic.core.api import Action, Item, View
+  def render_list(result, args):
+      return View("Open to-dos", [Item(r["text"], meta=r.get("when", ""),
+                                       actions=[Action("Done", "complete_todo", todo=r["id"])]) for r in result],
+                  empty="You have no open to-dos.")
+  ```
+  The model never writes a view: your code builds it. A button runs one of the app's own tools with those arguments, as the owner (no model call, no approval card), so give `confirm=True` to anything that deletes or sends. `Item(link=...)` adds an `https` link. `View(text=...)` sets the Markdown kept in the conversation for the model; left out, it is made from the items.
+- **Forms come free**: if the model calls a tool without a `required` argument, the chat shows a form built from the tool's `params` (types, `enum`, `description`) instead of a second model call. Clear descriptions make clear forms.
 - **Actionable errors**: Raise `ToolError("what is wrong and what to do")` for user-fixable errors.
 
 ---

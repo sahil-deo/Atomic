@@ -14,6 +14,7 @@ export async function stubAccounts(page) {
           where: 'https://www.google.com/maps/search/?api=1&query=18.571296399999998%2C73.77463569999999&query_place_id=xyz',
           description: 'Review mocks', guests: ['sam@example.com'], attendees: [{ email: 'sam@example.com', status: 'accepted' }],
         },
+        { id: 'evtrip', title: 'Team offsite', start: todayIso, end: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3).getFullYear() + '-' + pad(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3).getMonth() + 1) + '-' + pad(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3).getDate()), all_day: true, account: 'me@example.com' },
         { id: 'ev2a', title: 'TOC', start: todayIso, end: todayIso, all_day: true, account: 'me@example.com' },
         { id: 'ev2b', title: 'DSA', start: todayIso + 'T11:00:00Z', end: todayIso + 'T12:00:00Z', all_day: false, account: 'me@example.com' },
         { id: 'ev2c', title: 'Cloud', start: todayIso + 'T14:00:00Z', end: todayIso + 'T15:00:00Z', all_day: false, account: 'me@example.com' },

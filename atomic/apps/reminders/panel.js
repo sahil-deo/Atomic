@@ -1,7 +1,7 @@
 // To-dos panel: open and done to-dos, a quick-add box with an optional reminder, snooze and delete.
 
 export function render(el, ctx) {
-  const { h, icon, uiPrompt } = ctx;
+  const { h, icon, uiPrompt, uiConfirm } = ctx;
   // Layouts saved before to-dos may still say "upcoming" or "past".
   const view = (s) => ({ upcoming: "open", past: "done" })[s] || s || "open";
   let show = view(ctx.params.show || ctx.state.show);
@@ -13,9 +13,10 @@ export function render(el, ctx) {
   const when = h("input", { placeholder: "When? (optional)", title: "For example: at 4pm, every monday at 9", "aria-label": "Reminder time", style: { flex: "2 1 140px", minWidth: "120px" } });
   const tabs = h("div", { class: "segmented", role: "group", "aria-label": "Which to-dos" });
   const list = h("ul", { class: "app-list" });
+  const clearBtn = h("button", { type: "button", hidden: true, onclick: () => clearDone() }, "Clear all");
   el.append(
     h("form", { class: "app-toolbar", onsubmit: (e) => { e.preventDefault(); add(); } }, text, when, h("button", { class: "primary", type: "submit" }, "Add")),
-    h("div", { class: "app-pad", style: { paddingBottom: "0" } }, tabs), list);
+    h("div", { class: "app-pad", style: { paddingBottom: "0", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" } }, tabs, clearBtn), list);
 
   // Optimistic: the row appears at once and is taken back if the tool refuses.
   async function add() {
@@ -46,8 +47,16 @@ export function render(el, ctx) {
     if (value?.trim() && value.trim() !== r.text) act("edit_todo", { todo: r.id, text: value });
   }
 
+  async function clearDone() {
+    const n = items.filter((r) => r.status === "done").length;
+    if (!await uiConfirm({ title: "Clear done to-dos", message: `Delete ${n} done to-do${n === 1 ? "" : "s"}?`, confirmLabel: "Clear", danger: true })) return;
+    try { await ctx.call("clear_done", {}); } catch (e) { ctx.toast(e.message, true); }
+    load();
+  }
+
   function drawTabs() {
     tabs.replaceChildren(...["open", "done", "all"].map((s) => h("button", { class: s === show ? "active" : "", "aria-pressed": String(s === show), onclick: () => { show = s; ctx.state.show = s; ctx.setParams({ show: s }); load(); } }, s[0].toUpperCase() + s.slice(1))));
+    clearBtn.hidden = !(show === "done" && items.length);
   }
 
   function draw() {

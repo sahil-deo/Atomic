@@ -231,13 +231,31 @@ export function render(el, ctx) {
     load();
   }
 
+  // Last local day (inclusive) a timed event touches; an end at exactly midnight belongs to the day before.
+  function lastDay(e) {
+    const st = new Date(e.start), en = new Date(e.end || e.start);
+    if (Number.isNaN(en.getTime()) || en <= st) return iso(st);
+    const last = new Date(en.getTime() - 1);
+    return iso(last);
+  }
   function dayMatches(e, key) {
     const s = (e.start || "").slice(0, 10);
     if (isAllDay(e)) {
       const en = (e.end || e.start || "").slice(0, 10);
       return en > s ? (key >= s && key < en) : key === s;
     }
-    return s === key;
+    const first = iso(new Date(e.start));
+    return key >= first && key <= lastDay(e);
+  }
+  // Time label for one day of an event: spanning events read "→ 14:00", "All day", "09:00 →".
+  function dayTime(e, key) {
+    if (isAllDay(e)) return "All day";
+    const first = iso(new Date(e.start)), last = lastDay(e);
+    if (first === last) return fmtTime(e);
+    const o = { hour: "2-digit", minute: "2-digit", hour12: false };
+    if (key === first) return `${new Date(e.start).toLocaleTimeString(undefined, o)} →`;
+    if (key === last) return `→ ${new Date(e.end).toLocaleTimeString(undefined, o)}`;
+    return "All day";
   }
 
   // An event to open once its days are loaded.
@@ -300,7 +318,7 @@ export function render(el, ctx) {
     ? h("span", { class: "acct-pill", title: email }, acctDot(email), label)
     : null);
 
-  function eventCard(e) {
+  function eventCard(e, key) {
     const allday = isAllDay(e);
     const loc = fmtWhere(e.where);
     const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
@@ -312,7 +330,7 @@ export function render(el, ctx) {
     },
     h("div", { class: "cal-ev-top" },
       mode !== "day" ? acctDot(acc) : null,
-      h("span", { class: "cal-ev-time" }, fmtTime(e)),
+      h("span", { class: "cal-ev-time" }, key ? dayTime(e, key) : fmtTime(e)),
       h("span", { class: "cal-ev-right" },
         mode === "day" ? acctBadge(e.account || acc) : null,
         e.recurring ? h("span", { class: "cal-ev-rec", title: "Recurring" }, "↻") : null)),
@@ -320,27 +338,138 @@ export function render(el, ctx) {
     loc ? h("div", { class: "cal-ev-loc" }, loc) : null);
   }
 
-  function monthPill(e) {
+  function monthPill(e, key) {
     const allday = isAllDay(e);
     const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
     return h("button", {
       type: "button",
       class: `cal-pill${allday ? " allday" : ""}${sameEv(e, selected) ? " sel" : ""}`,
       title: `${fmtTime(e)} ${e.title}${e.account ? ` (${e.account})` : ""}`,
+      style: { "--acct-color": colorOf(acc) },
       onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
     },
-    acctDot(acc),
-    allday ? null : h("span", { class: "cal-pill-time" }, fmtStart(e)),
+    allday ? null : acctDot(acc),
+    allday ? null : h("span", { class: "cal-pill-time" }, fmtShort(e.start)),
     h("span", { class: "cal-pill-title" }, e.title),
     e.recurring ? h("span", { class: "cal-ev-rec" }, "↻") : null);
+  }
+
+  const fmtShort = (iso8) => new Date(iso8).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: true }).replace(":00", "").replace(" ", "").toLowerCase();
+  const evFirst = (e) => (isAllDay(e) ? (e.start || "").slice(0, 10) : iso(new Date(e.start)));
+  const evLast = (e) => { const f = evFirst(e); const l = isAllDay(e) ? incEnd(e) : lastDay(e); return l < f ? f : l; };
+  const isSpan = (e) => evLast(e) > evFirst(e);
+  const dayDiff = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000);
+
+  // One week row: day cells plus bars that stretch across the days of multi-day events.
+  function buildWeek(startDate, rng, { pills, weekHead = false }) {
+    const todayIso = iso(new Date());
+    const keys = Array.from({ length: 7 }, (_, i) => { const d = new Date(startDate); d.setDate(startDate.getDate() + i); return iso(d); });
+    const wk0 = keys[0], wk6 = keys[6];
+    const segs = events.filter((e) => isSpan(e) && evFirst(e) <= wk6 && evLast(e) >= wk0).map((e) => {
+      const f = evFirst(e), l = evLast(e);
+      const a = f < wk0 ? wk0 : f, b = l > wk6 ? wk6 : l;
+      return { e, col: dayDiff(wk0, a), n: dayDiff(a, b) + 1, cutL: f < wk0, cutR: l > wk6 };
+    }).sort((x, y) => x.col - y.col || y.n - x.n);
+    const laneEnd = [];
+    for (const sg of segs) {
+      let ln = laneEnd.findIndex((end) => end <= sg.col);
+      if (ln < 0) ln = laneEnd.length;
+      laneEnd[ln] = sg.col + sg.n;
+      sg.lane = ln;
+    }
+    const lanes = laneEnd.length;
+    const cells = keys.map((key, i) => {
+      const d = new Date(`${key}T00:00:00`);
+      const otherMonth = rng.month !== undefined && d.getMonth() !== rng.month;
+      const dayEvents = events.filter((e) => !isSpan(e) && dayMatches(e, key));
+      const allDayEvs = dayEvents.filter(isAllDay);
+      const rest = dayEvents.filter((e) => !isAllDay(e));
+      const list = [...allDayEvs, ...rest];
+      let items;
+      if (pills) {
+        const more = h("button", { class: "cal-more", style: { display: "none" }, onclick: (ev) => {
+          ev.stopPropagation();
+          anchor = new Date(`${key}T00:00:00`);
+          mode = "day";
+          ctx.state.mode = "day";
+          syncModeButtons();
+          load();
+        } });
+        items = [...list.map((e) => monthPill(e, key)), more];
+      } else {
+        items = list.map((e) => eventCard(e, key));
+      }
+      const head = !weekHead
+        ? h("div", { class: "cal-head" },
+          h("span", { class: "cal-num" }, d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : String(d.getDate())),
+          h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+"))
+        : h("div", { class: "cal-head cal-col-head" },
+          h("span", { class: "cal-wd" }, d.toLocaleDateString(undefined, { weekday: "short" })),
+          h("span", { class: "cal-num" }, String(d.getDate())),
+          h("span", { class: "grow" }),
+          h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+"));
+      return h("div", { class: `cal-day${key === todayIso ? " today" : ""}${otherMonth ? " other" : ""}` },
+        head,
+        h("div", { class: "cal-day-items" },
+          lanes ? h("div", { class: "cal-span-gap", style: { height: `${lanes * 24 - 4}px` } }) : null,
+          ...items));
+    });
+    const layer = lanes ? h("div", { class: "cal-span-layer" }, ...segs.map((sg) => {
+      const e = sg.e;
+      const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
+      const t0 = !isAllDay(e) && !sg.cutL ? `${fmtShort(e.start)} ` : "";
+      return h("button", {
+        type: "button",
+        class: `cal-span${sg.cutL ? " cut-l" : ""}${sg.cutR ? " cut-r" : ""}${sameEv(e, selected) ? " sel" : ""}`,
+        title: `${e.title}${e.account ? ` (${e.account})` : ""}`,
+        style: { gridColumn: `${sg.col + 1} / span ${sg.n}`, gridRow: String(sg.lane + 1), "--acct-color": colorOf(acc) },
+        onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
+      }, h("span", { class: "cal-pill-title" }, t0 + e.title));
+    })) : null;
+    const week = h("div", { class: "cal-week", style: pills && lanes ? { minHeight: `${108 + lanes * 24}px` } : {} }, ...cells, layer);
+    if (layer) requestAnimationFrame(() => {
+      const box = cells[0].querySelector(".cal-day-items");
+      if (box && box.offsetHeight >= 0 && box.offsetTop) layer.style.top = `${box.offsetTop}px`;
+    });
+    return week;
+  }
+
+  // Agenda lists a multi-day event once, on its first day; the end date goes under the title.
+  const agendaTime = (e) => (isSpan(e) && !isAllDay(e)
+    ? new Date(e.start).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })
+    : fmtTime(e));
+  const agendaUntil = (e) => (isSpan(e)
+    ? `Until ${new Date(`${evLast(e)}T00:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}`
+    : "");
+
+  // Show as many events per day as the cell has room for; the rest collapse into "+N more".
+  let fitObserver = null;
+  function fitMonth(grid) {
+    for (const box of grid.querySelectorAll(".cal-day-items")) {
+      const pills = [...box.querySelectorAll(".cal-pill")];
+      const more = box.querySelector(".cal-more");
+      if (!more) continue;
+      pills.forEach((p) => { p.style.display = ""; });
+      more.style.display = "none";
+      if (box.scrollHeight <= box.clientHeight + 1) continue;
+      more.style.display = "";
+      let hidden = 0;
+      while (hidden < pills.length - 1 && box.scrollHeight > box.clientHeight + 1) {
+        hidden += 1;
+        pills[pills.length - hidden].style.display = "none";
+        more.textContent = `+${hidden} more`;
+      }
+    }
   }
 
   function drawView(rng) {
     const todayIso = iso(new Date());
     if (mode === "agenda") {
       const days = new Map();
+      const from = iso(rng.start);
       for (const e of events) {
-        const key = (e.start || "").slice(0, 10);
+        let key = evFirst(e);
+        if (key < from) key = from;
         if (!days.has(key)) days.set(key, []);
         days.get(key).push(e);
       }
@@ -367,9 +496,10 @@ export function render(el, ctx) {
               title: acc,
               style: { "--acct-color": colorOf(acc) },
             },
-            h("span", { class: "cal-agenda-time" }, fmtTime(e), e.recurring ? " ↻" : ""),
+            h("span", { class: "cal-agenda-time" }, agendaTime(e), e.recurring ? " ↻" : ""),
             h("div", { class: "cal-agenda-main" },
               h("div", { class: "cal-agenda-title" }, e.title),
+              isSpan(e) ? h("div", { class: "cal-agenda-loc" }, agendaUntil(e)) : null,
               loc ? h("div", { class: "cal-agenda-loc" }, loc) : null),
             h("div", { class: "cal-agenda-badges" },
               acctBadge(e.account || acc),
@@ -384,62 +514,42 @@ export function render(el, ctx) {
       const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
       const head = h("div", { class: "cal-month-hdr" }, ...weekdays.map((w) => h("div", { class: "cal-month-wd" }, w)));
       const grid = h("div", { class: "cal-grid cal-month" });
-      grid.style.gridTemplateRows = `repeat(${rng.weeks}, minmax(108px, 1fr))`;
-      const cells = [];
-      for (let i = 0; i < rng.days; i++) {
-        const d = new Date(rng.start);
-        d.setDate(rng.start.getDate() + i);
-        const key = iso(d);
-        const today = key === todayIso;
-        const otherMonth = d.getMonth() !== rng.month;
-        const dayEvents = events.filter((e) => dayMatches(e, key));
-        const maxShow = 3;
-        const shown = dayEvents.slice(0, maxShow);
-        const extra = dayEvents.length - shown.length;
-        cells.push(h("div", { class: `cal-day${today ? " today" : ""}${otherMonth ? " other" : ""}` },
-          h("div", { class: "cal-head" },
-            h("span", { class: "cal-num" }, d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : String(d.getDate())),
-            h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+")),
-          h("div", { class: "cal-day-items" },
-            ...shown.map(monthPill),
-            extra > 0 ? h("button", { class: "cal-more", onclick: (ev) => {
-              ev.stopPropagation();
-              anchor = new Date(`${key}T00:00:00`);
-              mode = "day";
-              ctx.state.mode = "day";
-              syncModeButtons();
-              load();
-            } }, `+${extra} more`) : null)));
+      const weeks = [];
+      for (let w = 0; w < rng.weeks; w++) {
+        const ws = new Date(rng.start);
+        ws.setDate(rng.start.getDate() + w * 7);
+        weeks.push(buildWeek(ws, rng, { pills: true }));
       }
-      grid.replaceChildren(...cells);
+      grid.replaceChildren(...weeks);
       viewBox.replaceChildren(h("div", { class: "cal-month-wrap" }, head, grid));
+      fitMonth(grid);
+      fitObserver?.disconnect();
+      fitObserver = new ResizeObserver(() => fitMonth(grid));
+      fitObserver.observe(grid);
       return;
     }
 
     // Day or Week view
-    const colsCount = mode === "day" ? 1 : 7;
-    const grid = h("div", { class: `cal-grid cal-cols-${colsCount}` });
-    grid.style.gridTemplateColumns = `repeat(${colsCount}, minmax(0, 1fr))`;
-    const cells = [];
-    for (let i = 0; i < rng.days; i++) {
-      const d = new Date(rng.start);
-      d.setDate(rng.start.getDate() + i);
-      const key = iso(d);
-      const today = key === todayIso;
-      const dayEvents = events.filter((e) => dayMatches(e, key));
-      const allDayEvs = dayEvents.filter(isAllDay);
-      const timedEvs = dayEvents.filter((e) => !isAllDay(e));
-      cells.push(h("div", { class: `cal-day${today ? " today" : ""}` },
-        h("div", { class: "cal-head cal-col-head" },
-          h("span", { class: "cal-wd" }, d.toLocaleDateString(undefined, { weekday: "short" })),
-          h("span", { class: "cal-num" }, String(d.getDate())),
-          h("span", { class: "grow" }),
-          h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+")),
-        h("div", { class: "cal-day-items" },
-          ...allDayEvs.map(eventCard),
-          ...timedEvs.map(eventCard))));
+    if (mode === "week") {
+      const grid = h("div", { class: "cal-grid cal-cols-7 cal-weekwrap cal-month" }, buildWeek(rng.start, rng, { pills: true, weekHead: true }));
+      viewBox.replaceChildren(grid);
+      fitMonth(grid);
+      fitObserver?.disconnect();
+      fitObserver = new ResizeObserver(() => fitMonth(grid));
+      fitObserver.observe(grid);
+      return;
     }
-    grid.replaceChildren(...cells);
+    const key = iso(rng.start);
+    const dayEvents = events.filter((e) => dayMatches(e, key));
+    const grid = h("div", { class: "cal-grid cal-cols-1" });
+    grid.style.gridTemplateColumns = "minmax(0, 1fr)";
+    grid.replaceChildren(h("div", { class: `cal-day${key === todayIso ? " today" : ""}` },
+      h("div", { class: "cal-head cal-col-head" },
+        h("span", { class: "cal-wd" }, rng.start.toLocaleDateString(undefined, { weekday: "short" })),
+        h("span", { class: "cal-num" }, String(rng.start.getDate())),
+        h("span", { class: "grow" }),
+        h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+")),
+      h("div", { class: "cal-day-items" }, ...[...dayEvents.filter(isAllDay), ...dayEvents.filter((e) => !isAllDay(e))].map((e) => eventCard(e, key)))));
     viewBox.replaceChildren(grid);
   }
 
@@ -645,7 +755,7 @@ export function render(el, ctx) {
     }
   };
   document.addEventListener("keydown", onKey, true);
-  ctx.onClose(() => document.removeEventListener("keydown", onKey, true));
+  ctx.onClose(() => { document.removeEventListener("keydown", onKey, true); fitObserver?.disconnect(); });
   function applyAppAccounts(prefList) {
     if (!Array.isArray(prefList) || !allAccounts.length) return;
     const prevKey = (selectedAccounts || []).join(",");
@@ -655,6 +765,19 @@ export function render(el, ctx) {
       load();
     }
   }
+
+  // When the date changes while the panel is open, follow it if the view was on the old "today".
+  let lastToday = iso(new Date());
+  function checkNewDay() {
+    const now = iso(new Date());
+    if (now === lastToday) return;
+    if (iso(anchor) === lastToday) anchor = new Date();
+    lastToday = now;
+    load();
+  }
+  const dayTimer = setInterval(checkNewDay, 30000);
+  document.addEventListener("visibilitychange", checkNewDay);
+  ctx.onClose(() => { clearInterval(dayTimer); document.removeEventListener("visibilitychange", checkNewDay); });
 
   ctx.on("server:accounts", load);
   ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app && m.tool === "week") load(); });

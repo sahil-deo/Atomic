@@ -115,6 +115,7 @@ class Core:
         self.bus = bus
         self.registry = Registry()
         self.approvals = Approvals(bus)
+        self.approvals.auto = self.auto_approves
         self.undo = Undo(bus)
         self.secrets = Secrets(root)
         self.projects = Projects(self)
@@ -144,6 +145,13 @@ class Core:
     def always_allowed(self, *names: str | None) -> bool:
         allow = set(self.settings.get("always_allow") or [])
         return any(n and n in allow for n in names)
+
+    def auto_approves(self, run) -> bool:
+        """The owner turned on auto-approve for this chat: its actions run without a card, after untrusted content too."""
+        if run is None or not run.conversation:
+            return False
+        c = self.db.conversation(run.conversation)
+        return bool(c and c.get("auto_approve"))
 
     def needs_card(self, ctx: CallCtx, tool: CoreTool, effect: str | None = None) -> bool:
         if (effect or tool.effect) == "read":

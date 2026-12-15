@@ -46,6 +46,12 @@ function startMockLLM() {
       const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
       if (last.role === "tool") {
         send({ choices: [{ delta: { content: "Saved note.txt successfully." }, finish_reason: "stop" }] });
+      } else if ((last.content || "").includes("list my to-dos")) {
+        send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_todos", function: { name: "reminders_list_todos", arguments: "{}" } }] }, finish_reason: "tool_calls" }] });
+      } else if ((last.content || "").includes("remind me at 5pm")) {
+        send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_remind", function: { name: "reminders_add_todo", arguments: JSON.stringify({ when: "at 5pm" }) } }] }, finish_reason: "tool_calls" }] });
+      } else if ((last.content || "").includes("text sam")) {
+        send({ choices: [{ delta: { content: "Which Sam do you mean?\n- Sam Lee\n- **Sam Ortiz**" }, finish_reason: "stop" }] });
       } else if ((last.content || "").includes("write note.txt")) {
         send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc1", function: { name: "files_write_file", arguments: JSON.stringify({ path: "note.txt", text: "from chrome" }) } }] }, finish_reason: "tool_calls" }] });
       } else if ((last.content || "").includes("agent focus files")) {

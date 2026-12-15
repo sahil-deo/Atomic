@@ -14,6 +14,7 @@ class Approvals:
         self.bus = bus
         self.cards: dict[str, dict] = {}
         self.futures: dict[str, asyncio.Future] = {}
+        self.auto = lambda run: False   # the core sets this: is auto-approve on for the run's chat
 
     def pending(self, conversation: str | None = None) -> list[dict]:
         return [c for c in self.cards.values() if c["status"] == "waiting" and (conversation is None or c["conversation"] == conversation)]
@@ -23,6 +24,12 @@ class Approvals:
         card = {"id": new_id(), "conversation": run.conversation if run else None, "run": run.id if run else None,
                 "tool": tool, "app": app, "text": text, "effect": effect, "detail": detail or {},
                 "untrusted": list(run.untrusted) if run else [], "status": "waiting", "created": time.time()}
+        if self.auto(run):
+            # Shown in the chat as an approved card, so the owner still sees what ran. Nothing waits or notifies.
+            card.update(status="approved", auto=True)
+            self.cards[card["id"]] = card
+            run.emit("approval", card=card)
+            return
         fut = asyncio.get_running_loop().create_future()
         self.cards[card["id"]] = card
         self.futures[card["id"]] = fut

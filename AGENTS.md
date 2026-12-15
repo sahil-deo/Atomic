@@ -70,7 +70,8 @@ The id is lower-case letters and digits. It must not be `ui`, `memory`, `skills`
   `schedule.set/get/cancel/pause/list`. Search for `CoreTool(` to see all of them and their arguments.
 - Few tools, each doing one thing. `verb_noun` names, one-sentence descriptions, plain argument names. The model
   sees `<app>_<tool>`, and small models confuse tools that sound alike, across apps too.
-- `model=False` for tools only the panel needs. `render=` on read tools whose result can be the whole answer.
+- `model=False` for tools only the panel needs. `render=` on read tools whose result can be the whole answer; it may
+  return a `View` (a list or details with buttons that run the app's own tools) instead of markdown.
 - Raise `ToolError("what is wrong and what to do")` for anything the caller can fix.
 - Set `keywords` to the words that mean a request is about this app, and `private=True` for personal data.
 - Secrets are `Setting(..., "secret")`; apps never read them.

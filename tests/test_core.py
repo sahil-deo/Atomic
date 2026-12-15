@@ -69,6 +69,35 @@ async def test_stopping_a_run_cancels_its_waiting_card(srv, send_tool):
     assert not srv.core.approvals.pending()
 
 
+async def test_auto_approve_in_a_chat_runs_without_waiting(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    c = srv.db.create_conversation(auto_approve=True)
+    run = make_run(srv, conversation=c["id"])
+    assert await srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}) == {"sent": "sam"}
+    assert not srv.core.approvals.pending()
+    shown = [e for e in run.events if e["kind"] == "approval"]
+    assert shown and shown[0]["card"]["status"] == "approved" and shown[0]["card"]["auto"]
+
+
+async def test_auto_approve_also_covers_untrusted_content(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    c = srv.db.create_conversation(auto_approve=True)
+    run = make_run(srv, conversation=c["id"])
+    run.mark_untrusted("web.fetch", "a page")
+    assert await srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}) == {"sent": "sam"}
+    assert not srv.core.approvals.pending()
+
+
+async def test_without_auto_approve_untrusted_content_still_asks(srv, send_tool):
+    app = _app(srv, {"svc.send": {}})
+    c = srv.db.create_conversation()
+    run = make_run(srv, conversation=c["id"])
+    run.mark_untrusted("web.fetch", "a page")
+    task = asyncio.ensure_future(srv.core.call(srv.core.ctx(app, run), "svc.send", {"to": "sam"}))
+    await approve_next(srv, True)
+    assert await task == {"sent": "sam"}
+
+
 async def test_an_always_allowed_tool_runs_without_a_card(srv, send_tool):
     app = _app(srv, {"svc.send": {}})
     srv.settings.set(["svc.send"], "always_allow")

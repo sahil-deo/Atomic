@@ -29,6 +29,8 @@ class ToolResult:
     render: str | None = None    # markdown answer for a plain lookup, no second model call
     data: object = None          # what the UI sees
     undo: str | None = None      # id of an undo record
+    view: dict | None = None     # a list or details with buttons, built by the app (core/view.py)
+    form: dict | None = None     # required arguments were missing: a form for the owner to fill in
 
 
 class ToolBox(Protocol):
@@ -41,6 +43,8 @@ class Turn:
     answer: str = ""
     messages: list[dict] = field(default_factory=list)   # new assistant/tool messages to keep in history
     notice: str | None = None
+    view: dict | None = None     # shown in place of the answer's markdown
+    form: dict | None = None     # shown under the answer, for the owner to finish the call
 
 
 NUDGE_NARRATION = "Do not describe what you will do. Call the tool now, or answer if no tool is needed."
@@ -216,7 +220,7 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                                     **({"extra": c["extra"]} if c.get("extra") else {})} for i, c in zip(ids, calls)]}
             convo.append(amsg)
             turn.messages.append(amsg)
-            single_render = None
+            single_render = single_view = form = None
             for cid, c in zip(ids, calls):
                 run.check()
                 name, args = c["name"], c.get("arguments") or {}
@@ -262,16 +266,28 @@ async def run_agent(run: Run, provider: Provider, messages: list[dict], toolbox:
                         done_keys[key] = res
                 run.calls.append({"name": name, "args": args, "ok": res.ok, "effect": res.effect, "content": res.content})
                 run.emit("tool_end", id=cid, name=name, ok=res.ok, effect=res.effect, content=res.content[:2000],
-                         data=res.data, undo=res.undo)
-                tmsg = {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo}
+                         data=res.data, undo=res.undo, view=res.view)
+                tmsg = {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo,
+                        "view": res.view}
+                form = form or res.form
                 convo.append(tmsg)
                 turn.messages.append(tmsg)
                 single_render = res.render if (len(calls) == 1 and res.ok and run.model_calls == 1 and not getattr(run, "skill", None)
                                                 and not _FOLLOWUP_RE.search(user_text)) else None
+                single_view = res.view if single_render is not None else None
+            if form is not None:
+                # A call was missing details: the owner finishes it on a form, so no second model call.
+                turn.answer, turn.form = "I need a few more details to do that.", form
+                run.emit("token", text=turn.answer)
+                run.emit("form", form=form)
+                break
             if single_render is not None:
                 # A plain lookup: the tool's own rendering is the answer.
-                turn.answer = single_render
+                turn.answer, turn.view = single_render, single_view
                 run.emit("token", text=single_render)
+                if single_view:
+                    turn.messages[-1]["view"] = None   # shown as the answer, so not again in the tool's chip
+                    run.emit("view", view=single_view)
                 break
     except Cancelled:
         turn.notice = "Stopped."

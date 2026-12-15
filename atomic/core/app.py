@@ -11,14 +11,14 @@ class Tool:
 
     The model sees it as `<app>_<name>`. Names are verb_noun; the description is one short sentence.
     handler: async (h: Handle, **args) -> JSON-able value
-    render:  (result, args) -> markdown, used as the whole answer for a plain lookup
+    render:  (result, args) -> markdown or a View, used as the whole answer for a plain lookup
     """
     name: str
     description: str
     handler: Callable[..., Awaitable[Any]]
     params: dict = field(default_factory=dict)       # JSON Schema "properties"
     required: tuple[str, ...] = ()
-    render: Callable[[Any, dict], str] | None = None
+    render: Callable[[Any, dict], Any] | None = None   # markdown str or View
     model: bool = True                               # False: only the app's panel can call it
     cache: bool = False                              # a slow read: the panel may show the last answer while a new one is fetched
 

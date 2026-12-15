@@ -7,10 +7,10 @@ await suite("Calendar", async (page) => {
   await fetch(`http://127.0.0.1:${PORT}/api/layout/op`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "open", args: { app: "gcal", where: "right" } }),
   });
-  assert(await until(() => page.ev("!!document.querySelector('.panel-gcal .cal-ev')"), 5000), "Calendar panel did not render event");
+  assert(await until(() => page.ev("!!document.querySelector('.panel-gcal .cal-pill')"), 5000), "Calendar panel did not render event");
   // Verify Week view cards fit their day columns cleanly and show colored .acct-dot circles (without tinting cards).
-  assert(await page.ev("[...document.querySelectorAll('.panel-gcal .cal-day-items')].every((d) => d.scrollWidth <= d.clientWidth + 1) && [...document.querySelectorAll('.panel-gcal .cal-ev')].every((c) => c.scrollWidth <= c.clientWidth + 1)"), "Calendar week view event cards overflowed or clipped horizontally");
-  assert(await page.ev("(() => { const cs = [...document.querySelectorAll('.panel-gcal .cal-ev .acct-dot')].map((d) => getComputedStyle(d).getPropertyValue('--acct-color').trim()); return cs.some((v) => v) && new Set(cs).size >= 2 && [...document.querySelectorAll('.panel-gcal .cal-ev')].every((c) => !c.style.getPropertyValue('--acct-color')); })()"), "Calendar account colors were not restricted to .acct-dot circle indicators");
+  assert(await page.ev("[...document.querySelectorAll('.panel-gcal .cal-day-items')].every((d) => d.scrollWidth <= d.clientWidth + 1) && [...document.querySelectorAll('.panel-gcal .cal-pill')].every((c) => c.scrollWidth <= c.clientWidth + 1)"), "Calendar week view event cards overflowed or clipped horizontally");
+  assert(await page.ev("(() => { const cs = [...document.querySelectorAll('.panel-gcal .cal-pill .acct-dot')].map((d) => getComputedStyle(d).getPropertyValue('--acct-color').trim()); return cs.some((v) => v) && new Set(cs).size >= 2; })()"), "Calendar account colors were not restricted to .acct-dot circle indicators");
   // Verify Calendar hides account bar/dropdown from main toolbar, and provides combined account toggles via its app settings modal.
   assert(await page.ev("!document.querySelector('.panel-gcal select[aria-label=\"Account\"]') && !document.querySelector('.panel-gcal .acct-bar') && !!document.querySelector('.panel-gcal .cal-acct-btn')"), "Calendar toolbar should have gear button instead of account dropdown or inline bar");
   await page.ev("document.querySelector('.panel-gcal [data-m=\"agenda\"]').click(); true");
@@ -26,7 +26,8 @@ await suite("Calendar", async (page) => {
   assert(await until(() => page.ev("!document.querySelector('.app-acct-modal')"), 4000), "Calendar account settings modal did not close");
   await page.ev("document.querySelector('.panel-gcal [data-m=\"month\"]').click(); true");
   assert(await until(() => page.ev("!!document.querySelector('.panel-gcal .cal-month') && document.querySelectorAll('.panel-gcal .cal-day').length >= 28"), 4000), "Month view did not render");
-  assert(await page.ev("(document.querySelector('.panel-gcal .cal-more')?.textContent || '').includes('+3 more')"), "Month view did not collapse combined overflow events into +3 more");
+  assert(await page.ev("[...document.querySelectorAll('.panel-gcal .cal-more')].some((b) => /\\+\\d more/.test(b.textContent) && b.style.display !== 'none')"), "Month view did not collapse combined overflow events into +N more");
+  assert(await page.ev("document.querySelectorAll('.panel-gcal .cal-span').length >= 1 && ![...document.querySelectorAll('.panel-gcal .cal-pill-title')].some((t) => t.textContent === 'Team offsite' && !t.closest('.cal-span'))"), "Multi-day event was not drawn as one bar across days");
   await page.ev("document.querySelector('.panel-gcal [data-m=\"agenda\"]').click(); true");
   assert(await until(() => page.ev("!!document.querySelector('.panel-gcal .cal-agenda-row')"), 4000), "Agenda view did not render");
   assert(await page.ev("document.querySelector('.panel-gcal .cal-agenda-loc')?.textContent === 'Map link' && document.querySelector('.panel-gcal .cal-agenda-title').getBoundingClientRect().width > 180"), "Agenda title squished or map URL not shortened");

@@ -49,7 +49,7 @@ const ICONS = {
   box: "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6L6 18",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5", undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", stop: "M7 7h10v10H7z",
   max: "M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
-  menu: "M4 6h16M4 12h16M4 18h16", send: "M4 12l16-8-6 16-2-7z", lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", cloud: "M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z",
+  menu: "M4 6h16M4 12h16M4 18h16", send: "M4 12l16-8-6 16-2-7z", zap: "M13 3L4 14h7l-1 7 9-11h-7z", lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", cloud: "M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z",
   dock: "M4 5h16v14H4zM14 5v14",
   split_right: "M4 5h16v14H4zM12 5v14",
   split_down: "M4 5h16v14H4zM4 12h16",

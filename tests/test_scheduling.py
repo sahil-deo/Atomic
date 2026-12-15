@@ -75,7 +75,7 @@ async def test_todos_add_list_snooze_complete_delete(srv):
     items = await call("list_todos")
     assert [i["text"] for i in items] == ["call Sam", "stand-up", "buy milk"]   # by reminder time, then the rest
     from atomic.apps.reminders.app import render_list
-    assert "- call Sam (**today 16:00**)" in render_list(items, {})
+    assert "- call Sam (**today 16:00**)" in render_list(items, {}).markdown()
     assert (await call("snooze_reminder", todo="sam", minutes=30))["when"] == "today 11:00"
 
     assert (await call("complete_todo", todo="sam"))["status"] == "done"

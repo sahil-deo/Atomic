@@ -11,7 +11,7 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', project TEXT, model TEXT,
-  created REAL NOT NULL, updated REAL NOT NULL);
+  created REAL NOT NULL, updated REAL NOT NULL, auto_approve INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, role TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '', data TEXT, created REAL NOT NULL);
@@ -53,6 +53,8 @@ class DB:
             self.conn.execute("ALTER TABLE telemetry_events ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0")
         if "tok_per_sec" not in cols:
             self.conn.execute("ALTER TABLE telemetry_events ADD COLUMN tok_per_sec REAL NOT NULL DEFAULT 0")
+        if "auto_approve" not in {r["name"] for r in self.conn.execute("PRAGMA table_info(conversations)").fetchall()}:
+            self.conn.execute("ALTER TABLE conversations ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0")
 
     def q(self, sql: str, args: tuple = ()) -> list[dict]:
         with self.lock:
@@ -65,10 +67,12 @@ class DB:
 
     # conversations
 
-    def create_conversation(self, title: str = "", project: str | None = None, model: str | None = None) -> dict:
+    def create_conversation(self, title: str = "", project: str | None = None, model: str | None = None,
+                            auto_approve: bool = False) -> dict:
         now = time.time()
         cid = new_id()
-        self.x("INSERT INTO conversations VALUES (?,?,?,?,?,?)", (cid, title, project, model, now, now))
+        self.x("INSERT INTO conversations (id, title, project, model, created, updated, auto_approve) VALUES (?,?,?,?,?,?,?)",
+               (cid, title, project, model, now, now, 1 if auto_approve else 0))
         return self.conversation(cid)
 
     def conversation(self, cid: str) -> dict | None:
@@ -79,7 +83,7 @@ class DB:
         return self.q("SELECT * FROM conversations ORDER BY updated DESC LIMIT 200")
 
     def update_conversation(self, cid: str, **fields) -> None:
-        if set(fields) != {"title"}:      # renaming does not move it up the list
+        if not set(fields) <= {"title", "auto_approve"}:      # renaming or a toggle does not move it up the list
             fields["updated"] = time.time()
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE conversations SET {cols} WHERE id=?", (*fields.values(), cid))
@@ -93,6 +97,12 @@ class DB:
                      (cid, role, content, json.dumps(data) if data else None, time.time()))
         self.x("UPDATE conversations SET updated=? WHERE id=?", (time.time(), cid))
         return mid
+
+    def patch_message_data(self, cid: str, mid: int, patch: dict) -> None:
+        rows = self.q("SELECT data FROM messages WHERE id=? AND conversation=?", (mid, cid))
+        if rows:
+            data = {**(json.loads(rows[0]["data"]) if rows[0]["data"] else {}), **patch}
+            self.x("UPDATE messages SET data=? WHERE id=?", (json.dumps(data), mid))
 
     def messages(self, cid: str) -> list[dict]:
         rows = self.q("SELECT * FROM messages WHERE conversation=? ORDER BY id", (cid,))

@@ -118,15 +118,17 @@ export function agents(base, host) {
     const head = h("div", { class: "chat-header" });
     const task = h("div", { class: "agent-task" });
     const list = h("div", { class: "chat-list" });
-    const input = h("textarea", { class: "chat-input", rows: 2, "aria-label": "Message this agent", oninput: () => { drafts[id] = input.value; } });
+    const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; };
+    const input = h("textarea", { class: "chat-input", rows: 1, "aria-label": "Message this agent", oninput: () => { drafts[id] = input.value; fit(); } });
     input.value = drafts[id] || "";
     const send = async () => {
       const a = current();
       const text = input.value.trim();
       if (!a || !text) return;
       input.value = drafts[id] = "";
+      fit();
       const ok = await act(a.question ? "answer_agent" : "message_agent", a.question ? { agent: id, text } : { agent: id, message: text });
-      if (!ok) input.value = drafts[id] = text;
+      if (!ok) { input.value = drafts[id] = text; fit(); }
     };
     input.onkeydown = (e) => {
       if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;

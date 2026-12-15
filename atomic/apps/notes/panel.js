@@ -5,6 +5,7 @@ const COLORS = ["default", "red", "orange", "yellow", "green", "teal", "blue", "
 export function render(el, ctx) {
   const { h, icon } = ctx;
   let notes = [];
+  let loaded = false;
   let showArchive = false;
   let filter = "";
   let openId = ctx.params.note || ctx.state.note || null; // the note shown in the editor
@@ -317,9 +318,49 @@ export function render(el, ctx) {
     grid.replaceChildren(
       ...[section(pinned.length ? "Pinned" : "", pinned), section(pinned.length && others.length ? "Others" : "", others)].filter(Boolean),
     );
+    resizer.disconnect();
+    grid.querySelectorAll(".keep-grid").forEach((g) => { layout(g); resizer.observe(g); [...g.children].forEach((c) => resizer.observe(c)); });
   }
 
-  // ---- drag to reorder: a floating copy follows the pointer, the others glide into place ----
+  // ---- masonry: every card is placed by script, so moving one is just changing its transform ----
+  const GAP = 10, MIN_COL = 190;
+
+  function layout(gridEl, skip = null) {
+    const w = gridEl.clientWidth;
+    const cards = [...gridEl.children];
+    if (!w || !cards.length) return;
+    const cols = Math.max(1, Math.floor((w + GAP) / (MIN_COL + GAP)));
+    const cw = (w - GAP * (cols - 1)) / cols;
+    for (const c of cards) c.style.width = `${cw}px`;
+    const heights = cards.map((c) => c.offsetHeight);
+    const tops = new Array(cols).fill(0);
+    cards.forEach((c, i) => {
+      const col = tops.indexOf(Math.min(...tops));
+      c._slot = { x: col * (cw + GAP), y: tops[col], w: cw, h: heights[i] };
+      tops[col] += heights[i] + GAP;
+      if (c === skip) return;
+      // A card seen for the first time is put in place at once; gliding there from the corner would look like an entrance.
+      if (!c._placed) c.style.transition = "none";
+      c.style.transform = `translate3d(${c._slot.x}px, ${c._slot.y}px, 0)`;
+    });
+    if (cards.some((c) => !c._placed)) {
+      gridEl.getBoundingClientRect();
+      for (const c of cards) if (!c._placed) { c._placed = true; c.style.transition = ""; }
+    }
+    gridEl.style.height = `${Math.max(...tops) - GAP}px`;
+  }
+
+  const layoutAll = () => grid.querySelectorAll(".keep-grid").forEach((g) => layout(g, g.querySelector(".dragging")));
+  let layoutQueued = false;
+  const resizer = new ResizeObserver(() => {
+    if (layoutQueued) return;
+    layoutQueued = true;
+    requestAnimationFrame(() => { layoutQueued = false; layoutAll(); });
+  });
+  ctx.onClose(() => resizer.disconnect());
+  document.fonts?.ready.then(layoutAll);
+
+  // ---- drag to reorder: the card itself follows the pointer; the rest glide to their new places ----
   let justDragged = false;
 
   function startDrag(e, n) {
@@ -327,74 +368,67 @@ export function render(el, ctx) {
     if (e.target.closest("button, input, textarea")) return;
     const cardEl = e.currentTarget;
     const gridEl = cardEl.parentElement;
-    const startX = e.clientX, startY = e.clientY;
-    let ghost = null, offX = 0, offY = 0;
+    const scroller = grid;
+    const sx = e.clientX, sy = e.clientY;
+    let active = false, offX = 0, offY = 0, lx = sx, ly = sy, raf = 0, swapAt = null;
 
-    const slide = (mutate) => {
-      const others = [...gridEl.children].filter((c) => c !== cardEl);
-      // Where each card is drawn now, even halfway through an earlier glide.
-      const before = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
-      mutate();
-      for (const c of others) { c.style.transition = "none"; c.style.transform = ""; }
-      const after = new Map(others.map((c) => [c, c.getBoundingClientRect()]));
-      for (const c of others) {
-        const a = before.get(c), b = after.get(c);
-        const dx = a.left - b.left, dy = a.top - b.top;
-        if (!dx && !dy) continue;
-        c.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-      }
-      gridEl.getBoundingClientRect();
-      for (const c of others) {
-        if (!c.style.transform) continue;
-        c.style.transition = "transform .2s var(--ease-smooth)";
-        c.style.transform = "";
-      }
+    const place = () => {
+      const g = gridEl.getBoundingClientRect();
+      const px = lx - g.left, py = ly - g.top;
+      cardEl.style.transform = `translate3d(${px - offX}px, ${py - offY}px, 0) rotate(1deg) scale(1.02)`;
+      // Only swap once the pointer is well inside another card, and not again until it has moved on.
+      if (swapAt && Math.hypot(lx - swapAt.x, ly - swapAt.y) < 10) return;
+      const cards = [...gridEl.children];
+      const over = cards.find((c) => {
+        const t = c._slot;
+        return c !== cardEl && t && px > t.x + t.w * 0.15 && px < t.x + t.w * 0.85 && py > t.y + t.h * 0.15 && py < t.y + t.h * 0.85;
+      });
+      if (!over) return;
+      gridEl.insertBefore(cardEl, cards.indexOf(cardEl) < cards.indexOf(over) ? over.nextSibling : over);
+      swapAt = { x: lx, y: ly };
+      layout(gridEl, cardEl);
+    };
+
+    const tick = () => {
+      if (!active) return;
+      const r = scroller.getBoundingClientRect();
+      const edge = 48;
+      const speed = ly < r.top + edge ? -(r.top + edge - ly) / 3 : ly > r.bottom - edge ? (ly - (r.bottom - edge)) / 3 : 0;
+      if (speed) { scroller.scrollTop += speed; place(); }
+      raf = requestAnimationFrame(tick);
     };
 
     const move = (ev) => {
-      if (!ghost) {
-        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+      lx = ev.clientX;
+      ly = ev.clientY;
+      if (!active) {
+        if (Math.hypot(lx - sx, ly - sy) < 6) return;
+        active = true;
         const r = cardEl.getBoundingClientRect();
-        offX = startX - r.left;
-        offY = startY - r.top;
-        ghost = cardEl.cloneNode(true);
-        ghost.classList.add("keep-ghost");
-        ghost.style.width = `${r.width}px`;
-        ghost.querySelector(".keep-card-tools")?.remove();
-        document.body.append(ghost);
-        cardEl.classList.add("keep-placeholder");
-        grid.classList.add("keep-dragging");
+        offX = sx - r.left;
+        offY = sy - r.top;
+        cardEl.classList.add("dragging");
+        scroller.classList.add("keep-dragging");
         document.body.style.userSelect = "none";
         getSelection()?.removeAllRanges();
+        raf = requestAnimationFrame(tick);
       }
-      ghost.style.transform = `translate3d(${ev.clientX - offX}px, ${ev.clientY - offY}px, 0) rotate(1.5deg)`;
-      const over = [...gridEl.children].find((c) => {
-        if (c === cardEl) return false;
-        const r = c.getBoundingClientRect();
-        return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
-      });
-      if (!over) return;
-      const kids = [...gridEl.children];
-      const down = kids.indexOf(cardEl) < kids.indexOf(over);
-      slide(() => (down ? over.after(cardEl) : over.before(cardEl)));
+      place();
     };
 
     const end = async () => {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", end);
       document.removeEventListener("pointercancel", end);
-      if (!ghost) return;
+      cancelAnimationFrame(raf);
+      if (!active) return;
+      active = false;
       justDragged = true;
       setTimeout(() => { justDragged = false; }, 0);
-      const r = cardEl.getBoundingClientRect();
-      ghost.style.transition = "transform .2s var(--ease-smooth)";
-      ghost.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
-      await new Promise((res) => setTimeout(res, 210));
-      ghost.remove();
-      cardEl.classList.remove("keep-placeholder");
-      grid.classList.remove("keep-dragging");
+      cardEl.classList.remove("dragging");
+      scroller.classList.remove("keep-dragging");
       document.body.style.userSelect = "";
-      for (const c of gridEl.children) { c.style.transition = ""; c.style.transform = ""; }
+      layout(gridEl); // the card eases from the pointer into its slot
       const order = [...grid.querySelectorAll(".keep-card")].map((c) => c.dataset.id);
       order.forEach((id, i) => { const x = byId(id); if (x) x.pos = i; });
       localSaves += 1;
@@ -415,6 +449,10 @@ export function render(el, ctx) {
   // ---- editor (a note opened over the grid) ----
   const overlay = h("div", { class: "keep-overlay", hidden: true, onclick: (e) => { if (e.target === overlay) closeEditor(); } });
 
+  function markSelected() {
+    grid.querySelectorAll(".keep-card").forEach((c) => c.classList.toggle("sel", c.dataset.id === openId));
+  }
+
   function openEditor(id) {
     const n = byId(id);
     if (!n) return;
@@ -424,7 +462,7 @@ export function render(el, ctx) {
     ctx.setParams({ note: id });
     draft = JSON.parse(JSON.stringify(n));
     drawEditor();
-    drawGrid();
+    markSelected();
   }
 
   function schedule() {
@@ -439,8 +477,11 @@ export function render(el, ctx) {
     if (!draft) return;
     const d = draft;
     const s = overlay.querySelector(".keep-status");
+    const fields = { title: d.title, text: d.text, checklist: d.checklist, items: d.items, color: d.color, pinned: d.pinned, archived: d.archived };
+    const stored = byId(d.id);
+    if (stored && JSON.stringify(fields) === JSON.stringify(Object.fromEntries(Object.keys(fields).map((k) => [k, stored[k]])))) return; // nothing changed: no save, no redraw
     if (s) s.textContent = "Saving…";
-    const saved = await save(d, { title: d.title, text: d.text, checklist: d.checklist, items: d.items, color: d.color, pinned: d.pinned, archived: d.archived });
+    const saved = await save(d, fields);
     if (s) s.textContent = saved ? "Saved" : "Save failed";
     drawGrid();
   }
@@ -453,7 +494,7 @@ export function render(el, ctx) {
     ctx.setParams({ note: null });
     overlay.hidden = true;
     overlay.replaceChildren();
-    drawGrid();
+    markSelected();
   }
 
   function drawEditor() {
@@ -513,7 +554,12 @@ export function render(el, ctx) {
   async function load() {
     try {
       const [live, archived] = await Promise.all([ctx.call("list_notes", {}), ctx.call("list_notes", { archived: true })]);
-      notes = [...live, ...archived];
+      const next = [...live, ...archived];
+      // Our own save echoes back as a change event; if nothing differs, redrawing would only replay the card animations.
+      const sig = (list) => JSON.stringify([...list].sort((a, b) => a.id.localeCompare(b.id)));
+      if (loaded && sig(next) === sig(notes)) return;
+      loaded = true;
+      notes = next;
     } catch (e) {
       ctx.toast(e.message, true);
       notes = [];

@@ -6,6 +6,7 @@ from typing import Awaitable, Callable
 
 from ..core.core import Core, clip
 from ..core.errors import ToolError
+from ..core.view import form_for, rendered
 from .loop import ToolResult
 
 SEVERITY = ["read", "write", "delete", "send", "exec"]
@@ -63,17 +64,18 @@ def app_groups(core: Core) -> list[Group]:
 
 def _app_invoker(core: Core, app_id: str, tool):
     async def invoke(run, args: dict) -> ToolResult:
+        app = core.apps[app_id]
+        missing = [k for k in tool.required if (args or {}).get(k) in (None, "")]
+        if missing:
+            # Small models often call before they have every detail: the owner fills them in on a form instead.
+            return ToolResult(False, f"Missing {', '.join(missing)}. The owner was shown a form to fill in; do not ask again.",
+                              form=form_for(app, tool, args or {}))
         try:
             value, ctx = await core.call_app_tool(app_id, tool.name, args, run=run)
         except ToolError as e:
             return ToolResult(False, str(e))
-        rendered = None
-        if tool.render:
-            try:
-                rendered = tool.render(value, args)
-            except Exception:
-                rendered = None
-        return ToolResult(True, clip(value), worst(ctx.effects), rendered, value, ctx.undo[-1] if ctx.undo else None)
+        text, view = rendered(app, tool, value, args)
+        return ToolResult(True, clip(value), worst(ctx.effects), text, value, ctx.undo[-1] if ctx.undo else None, view)
     return invoke
 
 

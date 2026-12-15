@@ -125,7 +125,7 @@ function compactEl(lay, opened) {
 }
 
 function splitEl(node, path) {
-  const box = h("div", { class: `split split-${node.dir}` });
+  const box = h("div", { class: `split split-${node.dir}`, "data-path": path.join(".") });
   node.children.forEach((child, i) => {
     if (i > 0) box.append(gutter(box, node, path, i));
     const cell = h("div", { class: "cell", style: { flex: `${node.sizes[i]} 1 0`, minWidth: `${minWidth(child)}px` } }, build(child, [...path, i]));
@@ -576,7 +576,25 @@ function restoreScrolls() {
 // What a redraw would change: everything but what each panel is showing. When only that differs (a page
 // picked, a filter clicked), the panels are told and nothing is torn down, so no panel reloads.
 let drawnShape = null;
-const shapeOf = (lay, narrowNow) => JSON.stringify([lay, narrowNow], (k, v) => (k === "params" ? undefined : v));
+// Sizes and floating positions are left out too: they change while a panel is dragged wider, and are applied in place
+// (see fitSizes), because tearing the panels down would reload whatever they hold, such as a PDF's page.
+const SIZE_KEYS = new Set(["params", "sizes", "x", "y", "w", "h"]);
+const shapeOf = (lay, narrowNow) => JSON.stringify([lay, narrowNow], (k, v) => (SIZE_KEYS.has(k) ? undefined : v));
+
+function fitSizes(lay) {
+  const walk = (n, path) => {
+    if (n.type !== "split") return;
+    const box = root.querySelector(`.split[data-path="${path.join(".")}"]`);
+    const cells = box ? [...box.children].filter((c) => c.classList.contains("cell")) : [];
+    cells.forEach((c, i) => { if (n.sizes[i] != null) c.style.flex = `${n.sizes[i]} 1 0`; });
+    n.children.forEach((c, i) => walk(c, [...path, i]));
+  };
+  if (!lay.maximized) walk(lay.root, []);
+  for (const f of lay.floating) {
+    const box = root.querySelector(`.floating[data-panel="${f.panel.id}"]`);
+    if (box) Object.assign(box.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` });
+  }
+}
 
 // force: the page itself changed what is shown (the narrow-screen tab), which the layout data cannot tell.
 export function render(lay, force = false) {
@@ -584,6 +602,7 @@ export function render(lay, force = false) {
   const shape = shapeOf(lay, isCompact());
   if (!force && shape === drawnShape && root.firstChild) {
     for (const leaf of leaves(lay)) panels.get(leaf);
+    fitSizes(lay);
     return;
   }
   drawnShape = shape;

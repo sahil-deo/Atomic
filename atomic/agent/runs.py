@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import asyncio
 
+from ..core.core import clip
 from ..core.errors import ToolError
+from ..core.view import rendered
+from ..db import new_id
 from . import prompt as P
 from . import skills
 from .loop import run_agent
@@ -100,7 +103,7 @@ class Runs:
     async def _go(self, run: Run, conversation: dict, text: str, model_text: str, screen: dict) -> None:
         core, srv = self.srv.core, self.srv
         cid = conversation["id"]
-        answer, notice = "", None
+        answer, notice, turn = "", None, None
         try:
             mid = self.model_id(conversation)
             cfg = self.model_cfg(mid)
@@ -109,18 +112,21 @@ class Runs:
             if proj and proj.get("local_only") and not self.is_local(mid):
                 raise ProviderError(f"The {proj['name']} project is set to local models only. Choose a local model for this conversation.")
             if cfg.get("provider") == "claude-code":
-                answer, notice = await self._claude_code(run, conversation, text, model_text, cfg)
+                turn = await self._claude_code(run, conversation, text, model_text, cfg)
             else:
-                answer, notice = await self._local_loop(run, conversation, text, model_text, screen, mid, cfg)
+                turn = await self._local_loop(run, conversation, text, model_text, screen, mid, cfg)
+            answer, notice = turn.answer, turn.notice
         except ProviderError as e:
             notice = str(e)
             run.emit("notice", text=notice)
         except Exception as e:   # never leave a run hanging
             notice = f"Something went wrong: {type(e).__name__}: {e}"[:300]
             run.emit("notice", text=notice)
-        core.db.add_message(cid, "assistant", answer, {"notice": notice, "untrusted": run.untrusted} if (notice or run.untrusted) else None)
+        view, form = (turn.view, turn.form) if turn else (None, None)
+        data = {k: v for k, v in {"notice": notice, "untrusted": run.untrusted, "view": view, "form": form}.items() if v}
+        mid = core.db.add_message(cid, "assistant", answer, data or None)
         run.status = "done"
-        run.emit("done", answer=answer, notice=notice)
+        run.emit("done", answer=answer, notice=notice, view=view, form=form, message=mid)
         self.srv.bus.publish("run_done", conversation=cid, run=run.id)
 
     async def _local_loop(self, run, conversation, text, model_text, screen, mid, cfg):
@@ -175,5 +181,32 @@ class Runs:
                 core.db.add_message(cid, "assistant", m.get("content", ""), {"tool_calls": m["tool_calls"]})
             else:
                 core.db.add_message(cid, "tool", m["content"], {"tool_call_id": m["tool_call_id"], "name": m["name"],
-                                                                "group": group_of.get(m["name"]), "ok": m.get("ok", True)})
-        return turn.answer, turn.notice
+                                                                "group": group_of.get(m["name"]), "ok": m.get("ok", True),
+                                                                **({"view": m["view"]} if m.get("view") else {})})
+        return turn
+
+    async def owner_call(self, cid: str, name: str, args: dict, form_message: int | None = None) -> dict:
+        """The owner pressed a button in a view or sent a form in the chat: run that app tool as the owner, as a panel
+        does (no model call, no approval card), and keep it in the conversation so the model knows it happened."""
+        core = self.srv.core
+        conv = core.db.conversation(cid)
+        if not conv:
+            raise ToolError("No such conversation.")
+        if cid in self.active and self.active[cid].status == "running":
+            raise ToolError("Wait for the current answer to finish.")
+        app_id, _, tool_name = name.partition("_")
+        app = core.apps.get(app_id)
+        tool = app.tool(tool_name) if app else None
+        if not tool:
+            raise ToolError(f"There is no tool named {name}.")
+        value, ctx = await core.call_app_tool(app_id, tool_name, args or {}, project=conv.get("project"), origin="owner")
+        text, view = rendered(app, tool, value, args or {})
+        content = clip(value)
+        call_id = "owner_" + new_id()
+        core.db.add_message(cid, "assistant", "", {"tool_calls": [{"id": call_id, "name": name, "arguments": args or {}}], "by": "owner"})
+        core.db.add_message(cid, "tool", content, {"tool_call_id": call_id, "name": name, "group": app_id, "ok": True})
+        mid = core.db.add_message(cid, "assistant", text, {"view": view} if view else None) if text else None
+        if form_message:
+            core.db.patch_message_data(cid, form_message, {"form_done": True})
+        return {"id": call_id, "name": name, "args": args or {}, "content": content[:2000], "text": text, "view": view,
+                "message": mid, "undo": ctx.undo[-1] if ctx.undo else None}

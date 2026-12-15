@@ -318,7 +318,15 @@ export function render(el, ctx) {
       h("div", { class: "mail-item-body" },
         h("div", { class: "mail-row" },
           h("span", { class: "mail-from" }, who.name || m.from),
-          h("span", { class: "mail-row-end" }, acctPill(m.account), h("span", { class: "meta mail-date" }, fmtDate(m.date, m.ts, { short: true })))),
+          h("span", { class: "mail-row-end" }, acctPill(m.account), h("span", { class: "meta mail-date" }, fmtDate(m.date, m.ts, { short: true })),
+            m.unread ? h("button", {
+              type: "button", class: "ghost mail-markread", title: "Mark as read", "aria-label": "Mark as read",
+              onclick: async (e) => {
+                e.stopPropagation();
+                try { await ctx.call("mark_read", { id: m.id, account: m.account }); m.unread = false; drawList(); }
+                catch (err) { ctx.toast(err.message, true); }
+              },
+            }, ctx.icon("check", 14)) : null)),
         h("div", { class: "mail-subj" }, decodeEntities(m.subject)),
         h("div", { class: "meta mail-snip" }, decodeEntities(m.snippet))));
     }));

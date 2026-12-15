@@ -254,7 +254,8 @@ def create_app(srv: Server | None = None) -> Starlette:
     async def conversations(req):
         if req.method == "POST":
             data = await body(req)
-            c = srv.db.create_conversation(data.get("title", ""), data.get("project"), data.get("model"))
+            c = srv.db.create_conversation(data.get("title", ""), data.get("project"), data.get("model"),
+                                           bool(data.get("auto_approve")))
             srv.bus.publish("conversations")
             return JSONResponse(c)
         return JSONResponse(srv.db.conversations())
@@ -272,6 +273,8 @@ def create_app(srv: Server | None = None) -> Starlette:
         if req.method == "PATCH":
             data = await body(req)
             fields = {k: data[k] for k in ("title", "project", "model") if k in data}
+            if "auto_approve" in data:
+                fields["auto_approve"] = 1 if data["auto_approve"] else 0
             if "model" in fields and fields["model"] and not srv.settings.get("models", "saved", fields["model"]):
                 return _json_error(400, "There is no saved model with that name.")
             if fields:
@@ -295,6 +298,14 @@ def create_app(srv: Server | None = None) -> Starlette:
             return _json_error(400, "Type a message first.")
         run = srv.runs.start(c, text, data.get("screen"))
         return JSONResponse({"run": run.id})
+
+    async def call(req):
+        # A button in a view or a form in the chat: the owner runs one app tool directly.
+        data = await body(req)
+        name = str(data.get("tool") or "")
+        args = data.get("args") if isinstance(data.get("args"), dict) else {}
+        msg = data.get("form_message")
+        return JSONResponse(await srv.runs.owner_call(req.path_params["cid"], name, args, int(msg) if msg else None))
 
     async def stop(req):
         cid = req.path_params["cid"]
@@ -588,6 +599,7 @@ def create_app(srv: Server | None = None) -> Starlette:
         Route("/api/conversations/{cid}", conversation, methods=["GET", "PATCH", "DELETE"]),
         Route("/api/conversations/{cid}/send", send, methods=["POST"]),
         Route("/api/conversations/{cid}/stop", stop, methods=["POST"]),
+        Route("/api/conversations/{cid}/call", call, methods=["POST"]),
         Route("/api/approvals/{id}", approval, methods=["POST"]),
         Route("/api/undo", undo, methods=["POST"]),
         Route("/api/notifications", notifications, methods=["POST"]),

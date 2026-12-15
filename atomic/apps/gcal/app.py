@@ -6,7 +6,7 @@ import re
 import uuid
 from datetime import date, datetime, timedelta
 
-from atomic.core.api import App, Tool, ToolError, human, parse_when
+from atomic.core.api import Action, App, Item, Tool, ToolError, View, human, parse_when
 
 CAL = "calendars/primary/events"
 _BYDAY = {"mon": "MO", "tue": "TU", "wed": "WE", "thu": "TH", "fri": "FR", "sat": "SA", "sun": "SU"}
@@ -92,16 +92,23 @@ async def list_events(h, day: str = "today", account: str | None = None) -> dict
     return {"range": label, "events": [_view(e, now) for e in await _events(h, start, end, account)]}
 
 
-def render_events(result: dict, args: dict) -> str:
+def render_events(result: dict, args: dict) -> View:
     if not result["events"]:
-        return f"Nothing on your calendar {result['range']}." if result["range"] in ("today", "tomorrow", "this week", "next week") \
+        empty = f"Nothing on your calendar {result['range']}." if result["range"] in ("today", "tomorrow", "this week", "next week") \
             else f"Nothing on your calendar on {result['range']}."
+        return View(f"Your calendar {result['range']}", [], empty=empty, text=empty)
     lines = [
         f"- **{e['when']}** {e['title']}" + (" (recurring)" if e.get("recurring") else "") + (f" ({e['where']})" if e.get("where") else "")
         + (f" [Meet]({e['meet_link']})" if e.get("meet_link") else "")
         for e in result["events"]
     ]
-    return f"Your calendar {result['range']}:\n" + "\n".join(lines)
+    account = args.get("account")
+    items = [Item(e["title"], meta=e["when"], detail=" · ".join(x for x in (e.get("where"), "recurring" if e.get("recurring") else None) if x),
+                  link=e.get("meet_link", ""),
+                  actions=[Action("Open", "open_event", event=e["id"], day=args.get("day"), account=account),
+                           Action("Delete", "delete_event", confirm=True, event=e["id"], account=account)])
+             for e in result["events"]]
+    return View(f"Your calendar {result['range']}", items, text=f"Your calendar {result['range']}:\n" + "\n".join(lines))
 
 
 async def _find(h, event: str, account: str | None) -> dict:
