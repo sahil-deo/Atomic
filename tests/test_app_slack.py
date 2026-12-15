@@ -38,6 +38,9 @@ def slack(srv):
             data = {"messages": [{"ts": TS, "user": "U2", "text": "hey <@U1> see <https://x.test|the doc>", "reply_count": 2}]}
         elif method == "search.messages":
             data = {"messages": {"matches": state["matches"]}}
+        elif method in ("reactions.add", "reactions.remove"):
+            state["posts"].append({"method": method, **json.loads(req.content)})
+            data = {}
         elif method == "chat.postMessage":
             state["posts"].append(json.loads(req.content))
             data = {}

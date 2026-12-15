@@ -3,6 +3,7 @@
 Entries:
   slack.read  a fixed list of Slack Web API reads           read  (untrusted: messages are written by others)
   slack.send  post a message or a thread reply as you       send  (card; cannot be undone)
+  slack.react add an emoji reaction as you                   write (undoable: the reaction is removed)
 """
 from __future__ import annotations
 
@@ -89,6 +90,18 @@ def setup(srv) -> None:
 
     reg.add(CoreTool("slack.read", "read", read, describe="Read Slack", untrusted=True, limits=("method",)))
     reg.add(CoreTool("slack.send", "send", send, describe="Post to Slack {where}", limits=("channel",), detail=send_detail))
+
+    async def react(ctx, channel: str, ts: str, emoji: str, where: str = ""):
+        name = emoji.strip().strip(":")
+        await slack.request("reactions.add", body={"channel": channel, "timestamp": ts, "name": name})
+
+        async def undo():
+            await slack.request("reactions.remove", body={"channel": channel, "timestamp": ts, "name": name})
+
+        ctx.add_undo(f"Reacted :{name}: in {where or channel}", undo)
+        return {"reacted": name}
+
+    reg.add(CoreTool("slack.react", "write", react, reversible=True, describe="React :{emoji}: in Slack {where}", limits=("channel",)))
 
     async def set_token(req: Request):
         d = await req.json()

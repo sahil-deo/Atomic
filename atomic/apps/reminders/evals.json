@@ -11,5 +11,6 @@
   {"text": "snooze the dentist reminder for 15 minutes", "tool": "reminders_snooze_reminder", "args": {"todo": "dentist", "minutes": 15}},
   {"text": "delete the todo about the gym", "tool": "reminders_delete_todo", "args": {"todo": "gym"}},
   {"text": "hi there, how's it going?", "tool": null},
-  {"text": "open the dentist to-do", "tool": "reminders_open_todo", "args": {"todo": "dentist"}}
+  {"text": "open the dentist to-do", "tool": "reminders_open_todo", "args": {"todo": "dentist"}},
+  {"text": "change the buy milk to-do to buy oat milk", "tool": "reminders_edit_todo", "args": {"todo": "milk", "text": "oat milk"}}
 ]

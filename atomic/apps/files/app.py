@@ -109,6 +109,22 @@ async def write_file(h, path: str, text: str) -> dict:
     return {"written": r["path"], "size": _size(r["size"])}
 
 
+async def append_file(h, path: str, text: str) -> dict:
+    """Add lines to the end of a text file, creating it if needed, without rewriting what is there."""
+    if _is_document(path):
+        raise ToolError("Only plain text files can be added to. Use write_file to make a new one.")
+    try:
+        r = await h.call("fs.read", path=path)
+    except ToolError:
+        r = None   # a new file; fs.write says so if the path is not allowed
+    if r and r["binary"]:
+        raise ToolError("This is not a text file.")
+    old = r["text"] if r else ""
+    new = (old if not old or old.endswith("\n") else old + "\n") + text + ("" if text.endswith("\n") else "\n")
+    w = await h.call("fs.write", path=path, text=new)
+    return {"appended": w["path"], "size": _size(w["size"])}
+
+
 async def move_file(h, path: str, to: str) -> dict:
     return await h.call("fs.move", path=path, to=to)
 
@@ -183,6 +199,8 @@ APP = App(
              {"path": {"type": "string"}}, ("path",), render=render_ocr),
         Tool("write_file", "Write text to a file, creating or replacing it.", write_file,
              {"path": {"type": "string"}, "text": {"type": "string"}}, ("path", "text")),
+        Tool("append_file", "Add text to the end of a text file, keeping what is there.", append_file,
+             {"path": {"type": "string"}, "text": {"type": "string", "description": "the lines to add"}}, ("path", "text")),
         Tool("create_folder", "Create a new folder.", create_folder, {"path": {"type": "string"}}, ("path",)),
         Tool("move_file", "Move or rename a file or folder.", move_file, {"path": {"type": "string"}, "to": {"type": "string"}}, ("path", "to")),
         Tool("delete_file", "Move a file or folder to the trash.", delete_file, {"path": {"type": "string"}}, ("path",)),

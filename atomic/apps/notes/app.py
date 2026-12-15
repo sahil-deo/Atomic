@@ -171,6 +171,52 @@ async def add_to_note(h, note: str, text: str = "", items: list[str] | None = No
     return new
 
 
+async def _save(h, n: dict, new: dict, touched: bool = True) -> dict:
+    if touched:
+        new["updated"] = h.now().isoformat()
+    await h.call("db.put", table=TABLE, key=n["id"], value=new)
+    return new
+
+
+async def check_item(h, note: str, item: str, done: bool = True) -> dict:
+    n = await _find(h, note)
+    if not n["items"]:
+        raise ToolError(f"“{_label(n)}” is not a checklist.")
+    q = item.strip().lower()
+    i = next((i for i, x in enumerate(n["items"]) if x["text"].lower() == q), None)
+    if i is None:
+        i = next((i for i, x in enumerate(n["items"]) if q and q in x["text"].lower()), None)
+    if i is None:
+        raise ToolError(f"No item matches {item!r} in “{_label(n)}”. Items: {', '.join(x['text'] for x in n['items'][:15])}.")
+    items = [{**x, "done": done} if j == i else x for j, x in enumerate(n["items"])]
+    await _save(h, n, {**n, "items": items})
+    return {"note": _label(n), "item": n["items"][i]["text"], "done": done}
+
+
+async def edit_note(h, note: str, title: str | None = None, text: str | None = None) -> dict:
+    n = await _find(h, note)
+    if title is None and text is None:
+        raise ToolError("Give a new title or new text. To add to the end instead, use add_to_note.")
+    new = {**n}
+    if title is not None:
+        new["title"] = title.strip()
+    if text is not None:
+        new["text"] = text
+    return await _save(h, n, new)
+
+
+async def pin_note(h, note: str, unpin: bool = False) -> dict:
+    n = await _find(h, note)
+    await _save(h, n, {**n, "pinned": not unpin}, touched=False)
+    return {"note": _label(n), "pinned": not unpin}
+
+
+async def archive_note(h, note: str, restore: bool = False) -> dict:
+    n = await _find(h, note)
+    await _save(h, n, {**n, "archived": not restore, **({} if restore else {"pinned": False})}, touched=False)
+    return {"note": _label(n), "archived": not restore}
+
+
 async def delete_note(h, note: str) -> dict:
     n = await _find(h, note)
     await h.call("db.delete", table=TABLE, key=n["id"])
@@ -196,12 +242,14 @@ async def reorder_notes(h, ids: list[str]) -> dict:
     return {"ok": True}
 
 
+NOTE = {"type": "string", "description": "words from the note's title or text"}
+
 APP = App(
     id="notes",
     name="Notes",
     icon="edit",
     description="Quick notes and checklists as colored cards, with pinning and archive, like Google Keep.",
-    keywords=("note", "notes", "memo", "jot", "checklist"),
+    keywords=("note", "notes", "memo", "jot", "checklist", "tick", "pin"),
     uses={"ui.open": {"panel": ["notes"]}, "db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool(
@@ -224,6 +272,16 @@ APP = App(
         Tool("add_to_note", "Add text, or checklist items, to the end of an existing note.", add_to_note,
              {"note": {"type": "string"}, "text": {"type": "string"},
               "items": {"type": "array", "items": {"type": "string"}}}, ("note",)),
+        Tool("check_item", "Tick off (or untick) an item on a checklist note.", check_item,
+             {"note": NOTE, "item": {"type": "string", "description": "words from the item"},
+              "done": {"type": "boolean", "description": "false to untick it"}}, ("note", "item")),
+        Tool("edit_note", "Rename a note or replace its text.", edit_note,
+             {"note": NOTE, "title": {"type": "string", "description": "the new title"},
+              "text": {"type": "string", "description": "the new text, replacing the old"}}, ("note",)),
+        Tool("pin_note", "Pin a note to the top, or unpin it.", pin_note,
+             {"note": NOTE, "unpin": {"type": "boolean", "description": "true to unpin"}}, ("note",)),
+        Tool("archive_note", "Archive a note, or bring it back from the archive.", archive_note,
+             {"note": NOTE, "restore": {"type": "boolean", "description": "true to bring it back"}}, ("note",)),
         Tool("delete_note", "Delete a note by words from its title or text.", delete_note,
              {"note": {"type": "string"}}, ("note",)),
         Tool("reorder_notes", "Set the order of notes.", reorder_notes,

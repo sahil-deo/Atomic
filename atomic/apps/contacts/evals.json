@@ -1,0 +1,8 @@
+[
+  {"text": "save Priya Shah as a contact, priya@example.com", "tool": "contacts_add_contact", "args": {"name": "Priya", "email": "priya@example.com"}},
+  {"text": "what is Sam's email address?", "tool": "contacts_find_contact", "args": {"name": "sam"}},
+  {"text": "show my contacts", "tool": "contacts_list_contacts"},
+  {"text": "update sam's email id to sam.lee@work.com", "tool": "contacts_update_contact", "args": {"contact": "sam", "email": "sam.lee@work.com"}},
+  {"text": "change Priya's phone number to 98765 43210", "tool": "contacts_update_contact", "args": {"contact": "priya", "phone": "98765"}},
+  {"text": "delete the contact info for sam", "tool": "contacts_delete_contact", "args": {"contact": "sam"}}
+]

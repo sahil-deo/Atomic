@@ -5,6 +5,7 @@ Entries (core tools), each limited to one API and access level:
   google.gmail.modify    labels, archive, trash on messages/threads   write (card)
   google.gmail.draft     create a draft                               write (undoable: the draft is deleted)
   google.gmail.send      send one message, built from its real fields send  (card shows to, subject, body)
+  google.gmail.send_draft send a saved draft                          send  (card shows the draft as Google has it)
   google.calendar.read   GET on the Calendar API                      read  (untrusted: invites from others)
   google.calendar.write  create or change events                      write (card shows the event)
   google.calendar.delete delete an event                              delete (card)
@@ -45,6 +46,7 @@ SCOPES = {
     "google.gmail.modify": "https://www.googleapis.com/auth/gmail.modify",
     "google.gmail.draft": "https://www.googleapis.com/auth/gmail.compose",
     "google.gmail.send": "https://www.googleapis.com/auth/gmail.send",
+    "google.gmail.send_draft": "https://www.googleapis.com/auth/gmail.compose",
     "google.calendar.read": "https://www.googleapis.com/auth/calendar.events.readonly",
     "google.calendar.write": "https://www.googleapis.com/auth/calendar.events",
     "google.calendar.delete": "https://www.googleapis.com/auth/calendar.events",
@@ -251,6 +253,26 @@ def setup(srv) -> None:
         d = await g.request("google.gmail.send", account, "POST", GMAIL + "messages/send", None, msg)
         return {"sent": True, "id": d.get("id"), "thread_id": d.get("threadId")}
 
+    async def _draft(draft_id: str, account: str | None) -> dict:
+        d = await g.request("google.gmail.send_draft", account, "GET", GMAIL + f"drafts/{draft_id}", {"format": "full"})
+        m = d.get("message") or {}
+        hdr = {x["name"].lower(): x["value"] for x in (m.get("payload") or {}).get("headers") or []}
+        return {"to": hdr.get("to", ""), "cc": hdr.get("cc", ""), "subject": hdr.get("subject", ""), "snippet": m.get("snippet", "")}
+
+    async def gmail_send_draft(ctx, draft_id: str, to: str, account: str | None = None):
+        # `to` is what the card and any grant limits were checked against: the draft must still say the same.
+        if (await _draft(draft_id, account))["to"].strip().lower() != to.strip().lower():
+            raise ToolError("The draft's recipients changed since it was read. Look at it again before sending.")
+        r = await g.request("google.gmail.send_draft", account, "POST", GMAIL + "drafts/send", None, {"id": draft_id})
+        return {"sent": True, "id": r.get("id"), "thread_id": r.get("threadId")}
+
+    async def send_draft_detail(args: dict) -> dict:
+        d = await _draft(args.get("draft_id", ""), args.get("account"))
+        fields = {"To": d["to"], **({"Cc": d["cc"]} if d["cc"] else {}), "Subject": d["subject"]}
+        if args.get("account"):
+            fields["From"] = args["account"]
+        return {"fields": fields, "body": d["snippet"]}
+
     async def send_detail(args: dict) -> dict:
         fields = {"To": args.get("to", "")}
         if args.get("cc"):
@@ -309,6 +331,8 @@ def setup(srv) -> None:
     reg.add(CoreTool("google.gmail.modify", "write", gmail_modify, describe="{what}", limits=("account",), detail=modify_detail))
     reg.add(CoreTool("google.gmail.draft", "write", gmail_draft, reversible=True, describe="Draft an email to {to}: {subject}", limits=("account", "to")))
     reg.add(CoreTool("google.gmail.send", "send", gmail_send, describe="Send an email to {to}: {subject}", limits=("account", "to"), detail=send_detail))
+    reg.add(CoreTool("google.gmail.send_draft", "send", gmail_send_draft, describe="Send the draft to {to}", limits=("account", "to"),
+                     detail=send_draft_detail))
     reg.add(CoreTool("google.calendar.read", "read", cal_read, describe="Read the calendar", limits=("account",), untrusted=True))
     reg.add(CoreTool("google.calendar.write", "write", cal_write, describe="{what}", limits=("account",), detail=cal_detail))
     reg.add(CoreTool("google.calendar.delete", "delete", cal_delete, describe="{what}", limits=("account",)))

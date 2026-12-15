@@ -10,5 +10,10 @@
   {"text": "archive this email", "tool": "gmail_archive_mail", "args": {"id": "18c2f"}, "screen": ["gmail"], "this": "the email \"Friday\" from Sam (message id 18c2f)"},
   {"text": "label message 18c2f as Receipts", "tool": "gmail_label_mail", "args": {"id": "18c2f", "label": "Receipts"}},
   {"text": "open the mail from Sam", "tool": "gmail_open_mail", "args": {"sender": "sam"}},
-  {"text": "open the email about the invoice", "tool": "gmail_open_mail", "args": {"query": "invoice"}}
+  {"text": "open the email about the invoice", "tool": "gmail_open_mail", "args": {"query": "invoice"}},
+  {"text": "forward the invoice email to accounts@example.com", "tool": "gmail_forward_mail", "args": {"to": "accounts@example.com"}},
+  {"text": "send the draft about the plans", "tool": "gmail_send_draft", "args": {"draft": "plans"}},
+  {"text": "move that newsletter email to the trash", "tool": "gmail_trash_mail"},
+  {"text": "mark the mail from Sam as read", "tool": "gmail_mark_read"},
+  {"text": "email sam saying I'll be late", "tool": "gmail_send_mail", "args": {"to": "sam", "body": "late"}}
 ]

@@ -77,6 +77,11 @@ async def update_job(h, job: str, name: str = "", does: str = "", when: str = ""
     return await h.call("schedule.job_update", job=job, name=name or None, does=does or None, schedule=spec)
 
 
+async def reschedule_job(h, job: str, when: str) -> dict:
+    # Only the time: what a job runs is changed in the panel, where the owner sees the command.
+    return await h.call("schedule.job_update", job=job, schedule=parse_when(when, h.now()))
+
+
 APP = App(
     id="scheduler",
     name="Scheduler",
@@ -95,7 +100,9 @@ APP = App(
              {"job": {"type": "string", "description": "words from the job's name"}, "resume": {"type": "boolean"}}, ("job",)),
         Tool("delete_job", "Delete a scheduled job.", delete_job, {"job": {"type": "string", "description": "words from the job's name"}}, ("job",)),
         Tool("job_runs", "A job's past runs.", job_runs, {"job": {"type": "string"}}, ("job",), model=False),
-        Tool("run_job_now", "Run a job now.", run_job_now, {"job": {"type": "string"}}, ("job",), model=False),
+        Tool("run_job_now", "Run a scheduled job now.", run_job_now, {"job": {"type": "string", "description": "words from the job's name"}}, ("job",)),
+        Tool("reschedule_job", "Change when a scheduled job runs.", reschedule_job,
+             {"job": {"type": "string", "description": "words from the job's name"}, "when": WHEN}, ("job", "when")),
         Tool("update_job", "Update a scheduled job.", update_job,
              {"job": {"type": "string"}, "name": {"type": "string"}, "does": {"type": "string"}, "when": WHEN}, ("job",), model=False),
     ],

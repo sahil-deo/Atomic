@@ -10,5 +10,6 @@
   {"text": "rename draft.md to final.md", "tool": "files_move_file", "args": {"path": "draft.md", "to": "final.md"}},
   {"text": "delete the file old_report.pdf", "tool": "files_delete_file", "args": {"path": "old_report.pdf"}},
   {"text": "show me what's in this file", "tool": "files_read_file", "args": {"path": "notes.txt"}, "screen": ["files"], "this": "the file /Users/me/notes.txt"},
-  {"text": "open the file budget.csv", "tool": "files_open_file", "args": {"path": "budget"}}
+  {"text": "open the file budget.csv", "tool": "files_open_file", "args": {"path": "budget"}},
+  {"text": "add the line 'call bank' to the end of todo.txt", "tool": "files_append_file", "args": {"path": "todo.txt", "text": "call bank"}}
 ]

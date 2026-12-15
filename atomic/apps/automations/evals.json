@@ -5,5 +5,6 @@
   {"text": "show my automations", "tool": "automations_list_automations"},
   {"text": "run the client intake automation now", "tool": "automations_run_automation", "args": {"automation": "intake"}},
   {"text": "turn off the invoice automation", "tool": "automations_disable_automation", "args": {"automation": "invoice"}},
-  {"text": "open the inbox alert automation", "tool": "automations_open_automation", "args": {"automation": "inbox"}}
+  {"text": "open the inbox alert automation", "tool": "automations_open_automation", "args": {"automation": "inbox"}},
+  {"text": "turn the invoice automation back on", "tool": "automations_enable_automation", "args": {"automation": "invoice"}}
 ]

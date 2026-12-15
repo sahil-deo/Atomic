@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from atomic.connectors.google import SCOPES
+from atomic.core.errors import ToolError
 from conftest import approve_next, make_run
 
 B64 = lambda s: base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
@@ -31,6 +32,16 @@ class FakeGoogle:
         if url.startswith("https://oauth2.googleapis.com/token"):
             return httpx.Response(200, json={"access_token": "AT", "expires_in": 3600})
         if "gmail" in url:
+            path = url.split("?")[0]
+            if req.method == "GET" and path.endswith("/drafts"):
+                return httpx.Response(200, json={"drafts": [{"id": "d7"}]})
+            if req.method == "GET" and path.endswith("/drafts/d7"):
+                return httpx.Response(200, json={"id": "d7", "message": {"snippet": "See you at 5", "payload": {"headers": [
+                    {"name": "To", "value": "Sam <sam@example.com>"}, {"name": "Subject", "value": "Plans"}]}}})
+            if req.method == "POST" and path.endswith("/drafts/send"):
+                return httpx.Response(200, json={"id": "sent2", "threadId": "t9"})
+            if path.endswith("/trash"):
+                return httpx.Response(200, json={"id": "m1"})
             if req.method == "GET" and url.split("?")[0].endswith("/messages"):
                 return httpx.Response(200, json={"messages": [{"id": "m1"}, {"id": "m2"}]})
             if req.method == "GET" and "/messages/m1/attachments/att1" in url:
@@ -234,6 +245,29 @@ def test_new_calendar_and_gmail_tools_route_cleanly(srv):
     assert "gmail_save_attachment" in [t.name for t in route("save the pdf attachment from this email", groups, on_screen=["gmail"])]
     assert "gcal_create_event" in [t.name for t in route("put a repeating meeting on my calendar every monday at 9am", groups)]
     assert "gcal_move_event" in [t.name for t in route("move the company holiday event to tomorrow 2pm", groups)]
+    assert "gcal_edit_event" in [t.name for t in route("rename the lunch with Sam event to Team lunch", groups)]
+
+
+async def test_calendar_edit_changes_title_place_guests_and_meet_with_a_card(srv, google):
+    google.events[1]["attendees"] = [{"email": "sam@example.com"}]
+    task = asyncio.ensure_future(srv.core.call_app_tool("gcal", "edit_event", {
+        "event": "lunch", "title": "Team lunch", "where": "Cafe", "add_guests": ["priya@example.com"],
+        "remove_guests": ["sam"], "meet": True}, run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert "Edit Lunch with Sam" in card["text"] and "invite priya@example.com" in card["text"] and "remove sam@example.com" in card["text"]
+    await task
+    method, url, body = google.requests[-1]
+    assert method == "PATCH" and "/e2?" in url and "sendUpdates=all" in url and "conferenceDataVersion=1" in url
+    assert body["summary"] == "Team lunch" and body["location"] == "Cafe"
+    assert body["attendees"] == [{"email": "priya@example.com"}] and "createRequest" in body["conferenceData"]
+
+
+async def test_calendar_edit_refuses_a_time_change_and_bad_guests(srv, google):
+    with pytest.raises(ToolError, match="move_event"):
+        await srv.core.call_app_tool("gcal", "edit_event", {"event": "lunch"}, run=make_run(srv))
+    with pytest.raises(ToolError, match="no contact called .Sam."):
+        await srv.core.call_app_tool("gcal", "edit_event", {"event": "lunch", "add_guests": ["Sam"]}, run=make_run(srv))
+    assert not any(m == "PATCH" for m, _, _ in google.requests)
 
 
 async def test_gmail_list_fetches_metadata_concurrently_with_single_token_refresh(srv, google):
@@ -353,3 +387,100 @@ async def test_a_new_draft_is_saved_without_sending(srv, google):
     res, _ = await srv.core.call_app_tool("gmail", "draft_mail", {"to": "sam@example.com", "subject": "Lunch", "body": "Friday?"},
                                           run=make_run(srv))
     assert res["drafted"] and res["to"] == "sam@example.com" and res["draft_id"]
+
+
+def _raw(google) -> str:
+    sent = [b for m, u, b in google.requests if u.endswith("/messages/send")][-1]
+    return base64.urlsafe_b64decode(sent["raw"] + "==").decode()
+
+
+async def test_forwarding_sends_the_mail_and_its_attachments(srv, google):
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "forward_mail", {"id": "m1", "to": "priya@example.com", "note": "FYI"},
+                                                        run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["text"] == "Send an email to priya@example.com: Fwd: Friday"
+    r, _ = await task
+    assert r["attachments"] == 1 and r["new_contacts"] == ["Priya <priya@example.com>"]
+    raw = _raw(google)
+    assert "FYI" in raw and "Forwarded message" in raw and "From: Sam <sam@example.com>" in raw and "agenda.pdf" in raw
+
+
+async def test_a_saved_draft_is_sent_after_a_card_showing_it(srv, google):
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "send_draft", {"draft": "plans"}, run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["effect"] == "send" and card["detail"]["fields"]["To"] == "Sam <sam@example.com>"
+    assert card["detail"]["body"] == "See you at 5"
+    r, _ = await task
+    assert r["sent"] and any(u.endswith("/drafts/send") and b == {"id": "d7"} for m, u, b in google.requests)
+
+
+async def test_trash_and_mark_read(srv, google):
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "trash_mail", {"id": "m1"}, run=make_run(srv)))
+    await approve_next(srv, True)
+    await task
+    assert any(u.endswith("/messages/m1/trash") for _, u, _ in google.requests)
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "mark_read", {"id": "m1"}, run=make_run(srv)))
+    await approve_next(srv, True)
+    await task
+    assert any(u.endswith("/messages/m1/modify") and b == {"removeLabelIds": ["UNREAD"]} for _, u, b in google.requests)
+
+
+async def test_calendar_search_and_answering_an_invite(srv, google):
+    r, _ = await srv.core.call_app_tool("gcal", "search_events", {"query": "lunch"}, run=make_run(srv))
+    assert any("q=lunch" in u for m, u, _ in google.requests if m == "GET")
+    assert r["range"] == "matching “lunch”"
+    google.events[1]["attendees"] = [{"email": "me@example.com", "self": True, "responseStatus": "needsAction"}, {"email": "sam@example.com"}]
+    task = asyncio.ensure_future(srv.core.call_app_tool("gcal", "respond_to_event", {"event": "lunch", "response": "decline"}, run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["text"] == "Decline Lunch with Sam"
+    assert (await task)[0]["response"] == "declined"
+    body = google.requests[-1][2]
+    assert body["attendees"][0]["responseStatus"] == "declined" and "responseStatus" not in body["attendees"][1]
+    with pytest.raises(ToolError, match="not a guest"):
+        await srv.core.call_app_tool("gcal", "respond_to_event", {"event": "holiday", "response": "accept"}, run=make_run(srv))
+
+
+async def _contact(srv, name, email):
+    await srv.core.call_app_tool("contacts", "add_contact", {"name": name, "email": email}, origin="owner")
+
+
+async def test_a_partial_name_asks_before_using_the_contact(srv, google):
+    await _contact(srv, "Samual", "samual@gmail.com")
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "send_mail", {"to": "sam", "subject": "Hi", "body": "Hello"},
+                                                        run=make_run(srv)))
+    ask = await approve_next(srv, True)
+    assert ask["effect"] == "contact" and ask["text"] == "Is “sam” Samual <samual@gmail.com>?" and ask["detail"]["once"]
+    send = await approve_next(srv, True)
+    assert send["text"] == "Send an email to samual@gmail.com: Hi"
+    await task
+
+    task = asyncio.ensure_future(srv.core.call_app_tool("gmail", "send_mail", {"to": "sam", "subject": "Hi", "body": "Hello"},
+                                                        run=make_run(srv)))
+    await approve_next(srv, False)
+    with pytest.raises(ToolError, match="not the right sam"):
+        await task
+
+
+async def test_a_full_name_needs_no_question_and_two_matches_are_asked_back(srv, google):
+    await _contact(srv, "Samual", "samual@gmail.com")
+    task = asyncio.ensure_future(srv.core.call_app_tool("gcal", "create_event", {"when": "tomorrow 3pm", "guests": ["samual"]},
+                                                        run=make_run(srv)))
+    card = await approve_next(srv, True)
+    assert card["detail"]["fields"]["Guests"] == "samual@gmail.com"
+    await task
+    await _contact(srv, "Sam Lee", "sam.lee@example.com")
+    with pytest.raises(ToolError, match="More than one contact matches 'sam'") as e:
+        await srv.core.call_app_tool("gmail", "draft_mail", {"to": "sam", "body": "x"}, run=make_run(srv))
+    assert "- Samual <samual@gmail.com>" in str(e.value) and "- Sam Lee <sam.lee@example.com>" in str(e.value)
+    with pytest.raises(ToolError, match="no contact called 'zed'"):
+        await srv.core.call_app_tool("gmail", "draft_mail", {"to": "zed", "body": "x"}, run=make_run(srv))
+
+
+async def test_new_addresses_are_saved_as_contacts_once(srv, google):
+    r, ctx = await srv.core.call_app_tool("gmail", "draft_mail", {"to": "Priya Shah <priya@example.com>, raj.k@example.com", "body": "x"},
+                                          run=make_run(srv))
+    assert r["new_contacts"] == ["Priya Shah <priya@example.com>", "Raj K <raj.k@example.com>"]
+    r, _ = await srv.core.call_app_tool("gmail", "draft_mail", {"to": "priya@example.com", "body": "y"}, run=make_run(srv))
+    assert "new_contacts" not in r
+    people, _ = await srv.core.call_app_tool("contacts", "list_contacts", {}, run=make_run(srv))
+    assert [c["name"] for c in people] == ["Priya Shah", "Raj K"]

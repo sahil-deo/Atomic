@@ -602,7 +602,7 @@ export function render(el, ctx) {
       }
       if (tab === "slack") {
         const slackAcc = acc.slack || {};
-        body.append(h("h3", {}, "Slack"), h("p", { class: "help" }, "Create an app at api.slack.com/apps, add these User Token Scopes: channels:read, channels:history, groups:read, groups:history, im:read, im:history, mpim:read, mpim:history, users:read, search:read, chat:write. Install it to your workspace and paste the User OAuth Token."));
+        body.append(h("h3", {}, "Slack"), h("p", { class: "help" }, "Create an app at api.slack.com/apps, add these User Token Scopes: channels:read, channels:history, groups:read, groups:history, im:read, im:history, mpim:read, mpim:history, users:read, search:read, chat:write, reactions:write. Install it to your workspace and paste the User OAuth Token."));
         const slackTok = h("input", { type: "password", placeholder: slackAcc.connected ? `signed in as ${slackAcc.login}` : "xoxp-…" });
         body.append(field("Token", slackTok), h("div", { class: "row" },
           h("button", { onclick: async () => { try { await api.post("/api/accounts/slack", { token: slackTok.value.trim() }); toast("Saved."); draw(); } catch (e) { toast(e.message, true); } } }, "Save token"),

@@ -86,6 +86,14 @@ async def add_comment(h, number: int, body: str, repo: str = "") -> dict:
     return {"commented": number, "url": c.get("html_url")}
 
 
+async def close_issue(h, number: int, repo: str = "", reopen: bool = False) -> dict:
+    r = _repo(h, repo)
+    state = "open" if reopen else "closed"
+    i = await h.call("github.write", path=f"repos/{r}/issues/{int(number)}", method="PATCH", body={"state": state},
+                     what=f"{'Reopen' if reopen else 'Close'} #{number} in {r}")
+    return {"issue": number, "state": i.get("state", state), "title": i.get("title", "")}
+
+
 async def list_prs(h, repo: str = "", state: str = "open") -> dict:
     r = _repo(h, repo)
     items = await h.call("github.read", path=f"repos/{r}/pulls", params={"state": state, "per_page": 30})
@@ -227,6 +235,8 @@ APP = App(
               "kind": {"type": "string", "enum": ["readme", "issues", "prs"]}}, render=render_opened),
         Tool("create_issue", "Open a new issue.", create_issue, {"title": {"type": "string"}, "body": {"type": "string"}, "repo": REPO}, ("title",)),
         Tool("add_comment", "Comment on an issue or pull request.", add_comment, {"number": NUM, "body": {"type": "string"}, "repo": REPO}, ("number", "body")),
+        Tool("close_issue", "Close an issue or pull request, or reopen it.", close_issue,
+             {"number": NUM, "repo": REPO, "reopen": {"type": "boolean", "description": "true to reopen"}}, ("number",)),
         Tool("list_prs", "List pull requests in a repository.", list_prs, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},
              render=render_prs),
         Tool("read_pr", "Read a pull request and its changed files.", read_pr, {"number": NUM, "repo": REPO}, ("number",)),

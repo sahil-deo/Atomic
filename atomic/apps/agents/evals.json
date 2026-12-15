@@ -5,5 +5,7 @@
   {"text": "show my agents", "tool": "agents_list_agents"},
   {"text": "tell the standup agent to skip today", "tool": "agents_message_agent", "args": {"agent": "standup", "message": "skip"}},
   {"text": "turn off the support agent", "tool": "agents_disable_agent", "args": {"agent": "support"}},
-  {"text": "open the morning digest agent", "tool": "agents_open_agent", "args": {"agent": "digest"}}
+  {"text": "open the morning digest agent", "tool": "agents_open_agent", "args": {"agent": "digest"}},
+  {"text": "turn the support agent back on", "tool": "agents_enable_agent", "args": {"agent": "support"}},
+  {"text": "stop the research agent", "tool": "agents_stop_agent", "args": {"agent": "research"}}
 ]

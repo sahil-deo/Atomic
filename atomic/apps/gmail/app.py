@@ -1,4 +1,4 @@
-"""Gmail: search, read, draft, send (plain, HTML, attachments), save attachments, archive and label mail.
+"""Gmail: search, read, draft, send (plain, HTML, attachments), forward, send drafts, save attachments, archive, label and trash mail.
 
 Built only on the public core API (the completeness test): every request goes through core tools.
 """
@@ -10,7 +10,7 @@ from email.utils import parsedate_to_datetime
 import re
 from pathlib import Path
 
-from atomic.core.api import App, Tool, ToolError, extract_text
+from atomic.core.api import App, Denied, Tool, ToolError, extract_text
 
 HEADERS = ["From", "To", "Cc", "Subject", "Date", "Message-ID"]
 
@@ -227,6 +227,34 @@ async def _original(h, id: str, account: str | None) -> dict:
             "thread_id": m.get("threadId"), "in_reply_to": _hdr(m, "Message-ID")}
 
 
+_SPLIT = re.compile(r"[,;](?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)")   # commas outside "quoted, names"
+
+
+def _parts(value: str | None) -> list[str]:
+    return [p.strip() for p in _SPLIT.split(value or "") if p.strip()]
+
+
+async def _addresses(h, value: str, purpose: str) -> str:
+    """Names become addresses from Contacts; a partial match ("sam" for Samual) asks the owner first."""
+    parts = _parts(value)
+    return ", ".join(await h.call("contacts.resolve", names=parts, purpose=purpose)) if parts else ""
+
+
+async def _remember(h, *values: str | None) -> list[str]:
+    """Save who the owner just wrote to, if they are not a contact yet."""
+    addrs = [p for v in values for p in _parts(v)]
+    if not addrs:
+        return []
+    try:
+        return (await h.call("contacts.remember", addresses=addrs))["added"]
+    except (ToolError, Denied):
+        return []   # a contact that could not be saved must not undo a sent mail
+
+
+def _with_new(out: dict, added: list[str]) -> dict:
+    return {**out, "new_contacts": added} if added else out
+
+
 async def _read_file_attachments(h, paths: list[str] | None) -> list[dict]:
     out = []
     for p in paths or []:
@@ -243,17 +271,18 @@ async def draft_reply(h, id: str, body: str = "", html: str = "", attachments: l
     atts = await _read_file_attachments(h, attachments)
     d = await h.call("google.gmail.draft", to=o["to"], subject=o["subject"], body=body, html=html,
                      attachments=atts or None, thread_id=o["thread_id"], in_reply_to=o["in_reply_to"], account=account)
-    return {"drafted": True, "to": o["to"], "subject": o["subject"], "draft_id": d["draft_id"]}
+    return _with_new({"drafted": True, "to": o["to"], "subject": o["subject"], "draft_id": d["draft_id"]}, await _remember(h, o["to"]))
 
 
 async def draft_mail(h, to: str = "", subject: str = "", body: str = "", cc: str = "", html: str = "",
                      attachments: list[str] | None = None, account: str | None = None) -> dict:
     if not to or (not body and not html):
         raise ToolError("Say who the draft is for and what to write.")
+    to, cc = await _addresses(h, to, f"draft: {subject}"), await _addresses(h, cc, f"draft: {subject}")
     atts = await _read_file_attachments(h, attachments)
     d = await h.call("google.gmail.draft", to=to, subject=subject, body=body, cc=cc, html=html,
                      attachments=atts or None, account=account)
-    return {"drafted": True, "to": to, "subject": subject, "draft_id": d["draft_id"]}
+    return _with_new({"drafted": True, "to": to, "subject": subject, "draft_id": d["draft_id"]}, await _remember(h, to, cc))
 
 
 async def send_mail(h, to: str = "", subject: str = "", body: str = "", reply_to: str | None = None, cc: str = "",
@@ -266,10 +295,59 @@ async def send_mail(h, to: str = "", subject: str = "", body: str = "", reply_to
         thread, in_reply_to = o["thread_id"], o["in_reply_to"]
     if not to or (not body and not html):
         raise ToolError("Say who to send it to and what to say.")
+    to, cc = await _addresses(h, to, f"mail: {subject}"), await _addresses(h, cc, f"mail: {subject}")
     atts = await _read_file_attachments(h, attachments)
     r = await h.call("google.gmail.send", to=to, subject=subject, body=body, cc=cc, html=html,
                      attachments=atts or None, thread_id=thread, in_reply_to=in_reply_to, account=account)
-    return {"sent": True, "to": to, "subject": subject, "id": r.get("id")}
+    return _with_new({"sent": True, "to": to, "subject": subject, "id": r.get("id")}, await _remember(h, to, cc))
+
+
+async def forward_mail(h, id: str, to: str, note: str = "", account: str | None = None) -> dict:
+    m = await h.call("google.gmail.read", path=f"messages/{id}", params={"format": "full"}, account=account)
+    payload = m.get("payload") or {}
+    body, _ = _bodies(payload)
+    subj = _hdr(m, "Subject")
+    head = (f"---------- Forwarded message ---------\nFrom: {_hdr(m, 'From')}\nDate: {_hdr(m, 'Date')}\n"
+            f"Subject: {subj}\nTo: {_hdr(m, 'To')}\n")
+    text = (note.strip() + "\n\n" if note.strip() else "") + head + "\n" + body
+    atts = []
+    for a in _attachments_raw(payload):
+        att, b64 = await _fetch_attachment(h, id, a["id"], account)
+        atts.append({"filename": att["filename"], "mime_type": att["mime_type"], "data_b64": b64})
+    subject = subj if subj.lower().startswith(("fwd:", "fw:")) else f"Fwd: {subj}"
+    to = await _addresses(h, to, f"forward: {subj}")
+    r = await h.call("google.gmail.send", to=to, subject=subject, body=text, attachments=atts or None, account=account)
+    return _with_new({"forwarded": True, "to": to, "subject": subject, "attachments": len(atts), "id": r.get("id")}, await _remember(h, to))
+
+
+async def _find_draft(h, draft: str, account: str | None) -> dict:
+    """A draft by id, or by words from its subject or recipient; the newest first."""
+    listed = (await h.call("google.gmail.read", path="drafts", params={"maxResults": 20}, account=account)).get("drafts") or []
+    out = []
+    for d in listed:
+        full = await h.call("google.gmail.read", path=f"drafts/{d['id']}", params={"format": "metadata"}, account=account)
+        msg = full.get("message") or {}
+        out.append({"id": d["id"], "to": _hdr(msg, "To"), "subject": _hdr(msg, "Subject")})
+    q = draft.strip().lower()
+    hit = next((d for d in out if d["id"] == draft), None) \
+        or next((d for d in out if q and (q in d["subject"].lower() or q in d["to"].lower())), None)
+    if not hit:
+        names = "; ".join(f"{d['subject']} (to {d['to']})" for d in out[:8]) or "none"
+        raise ToolError(f"No draft matches {draft!r}. Drafts: {names}.")
+    return hit
+
+
+async def send_draft(h, draft: str, account: str | None = None) -> dict:
+    d = await _find_draft(h, draft, account)
+    if not d["to"]:
+        raise ToolError(f"The draft “{d['subject']}” has no recipient yet. Add one in Gmail first.")
+    r = await h.call("google.gmail.send_draft", draft_id=d["id"], to=d["to"], account=account)
+    return _with_new({"sent": True, "to": d["to"], "subject": d["subject"], "id": r.get("id")}, await _remember(h, d["to"]))
+
+
+async def trash_mail(h, id: str, account: str | None = None) -> dict:
+    await h.call("google.gmail.modify", path=f"messages/{id}/trash", account=account, what="Move a message to the trash")
+    return {"trashed": id}
 
 
 async def _fetch_attachment(h, message_id: str, selector: str, account: str | None) -> tuple[dict, str]:
@@ -382,7 +460,7 @@ async def send_panel_mail(h, to: str = "", subject: str = "", body: str = "", re
         raise ToolError("Say who to send it to and what to say.")
     r = await h.call("google.gmail.send", to=to, subject=subject, body=body, cc=cc, html=html,
                      attachments=attachments or None, thread_id=thread_id, in_reply_to=in_reply_to, account=account)
-    return {"sent": True, "to": to, "subject": subject, "id": r.get("id")}
+    return _with_new({"sent": True, "to": to, "subject": subject, "id": r.get("id")}, await _remember(h, to, cc))
 
 
 async def mark_read(h, id: str, account: str | None = None) -> dict:
@@ -391,17 +469,18 @@ async def mark_read(h, id: str, account: str | None = None) -> dict:
 
 
 ACCOUNT = {"type": "string", "description": "which Google account; empty for the first"}
+TO = {"type": "string", "description": "email addresses or contact names, separated by commas"}
 PATHS = {"type": "array", "items": {"type": "string"}, "description": "file paths to attach"}
 
 APP = App(
     id="gmail",
     name="Gmail",
     icon="mail",
-    description="Your Gmail: search, read, reply, send, save attachments, archive and label mail.",
-    keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send", "attachment", "attachments", "html"),
+    description="Your Gmail: search, read, reply, send, forward, send drafts, save attachments, archive, label and trash mail.",
+    keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send", "attachment", "attachments", "html", "forward", "draft", "drafts", "trash"),
     private=True,
     uses={"ui.open": {"panel": ["gmail"]}, "google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {},
-          "fs.read": {}, "fs.write": {}},
+          "google.gmail.send_draft": {}, "contacts.resolve": {}, "contacts.remember": {}, "fs.read": {}, "fs.write": {}},
     tools=[
         Tool("search_mail", "Find or search mail (recent, today, unread, or words).", search_mail,
              {"when": {"type": "string", "description": "time range: today, yesterday, week, recent"},
@@ -419,16 +498,22 @@ APP = App(
               "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT},
              ("id",)),
         Tool("draft_mail", "Save a new email as a draft without sending it.", draft_mail,
-             {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "cc": {"type": "string"},
+             {"to": TO, "subject": {"type": "string"}, "body": {"type": "string"}, "cc": TO,
               "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT},
              ("to",)),
         Tool("send_mail", "Send an email (plain text or HTML, with optional file attachments), or a reply when reply_to is a message id.", send_mail,
-             {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
-              "cc": {"type": "string"}, "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT}),
+             {"to": TO, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
+              "cc": TO, "html": {"type": "string", "description": "optional HTML body"}, "attachments": PATHS, "account": ACCOUNT}),
         Tool("save_attachment", "Save an email attachment to your shared or project folder.", save_attachment,
              {"message_id": {"type": "string"}, "attachment": {"type": "string", "description": "filename or attachment id"},
               "folder": {"type": "string", "description": "destination folder, empty for default"}, "account": ACCOUNT},
              ("message_id", "attachment")),
+        Tool("forward_mail", "Forward an email, with its attachments, to someone.", forward_mail,
+             {"id": {"type": "string", "description": "the message id"}, "to": TO,
+              "note": {"type": "string", "description": "a short note above the forwarded mail"}, "account": ACCOUNT}, ("id", "to")),
+        Tool("send_draft", "Send an email draft that was saved earlier.", send_draft,
+             {"draft": {"type": "string", "description": "the draft id, or words from its subject or recipient"}, "account": ACCOUNT}, ("draft",)),
+        Tool("trash_mail", "Move an email to the trash.", trash_mail, {"id": {"type": "string", "description": "the message id"}, "account": ACCOUNT}, ("id",)),
         Tool("archive_mail", "Archive a message out of the inbox.", archive_mail, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",)),
         Tool("label_mail", "Add or remove a label on a message.", label_mail,
              {"id": {"type": "string"}, "label": {"type": "string"}, "remove": {"type": "boolean"}, "account": ACCOUNT}, ("id", "label")),
@@ -442,6 +527,6 @@ APP = App(
              {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
               "cc": {"type": "string"}, "html": {"type": "string"},
               "attachments": {"type": "array", "items": {"type": "object"}}, "account": ACCOUNT}, model=False),
-        Tool("mark_read", "Mark a message read.", mark_read, {"id": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
+        Tool("mark_read", "Mark an email as read.", mark_read, {"id": {"type": "string", "description": "the message id"}, "account": ACCOUNT}, ("id",)),
     ],
 )

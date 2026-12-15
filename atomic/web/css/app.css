@@ -711,6 +711,12 @@ body.hide-statusbar .statusbar, body.hide-topbar .topbar { display: none; }
 .app-list > li:not(.app-empty, .skel, .gh-list-controls, .mail-more-row, .slk-filter):hover { background: var(--glass-subtle); }
 .app-list > li.sel, .app-list > li.sel:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); border-left-color: var(--accent); }
 .app-list .meta { color: var(--muted); font-size: .88em; }
+.contacts-list > li.contact-row { flex-direction: column; align-items: stretch; cursor: pointer; }
+.contact-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.contact-name { font-weight: 600; }
+.contact-auto { font-size: var(--fs-xs); color: var(--muted); border: 1px solid var(--border); border-radius: 99px; padding: 0 6px; }
+.contact-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 8px; cursor: default; }
+.contact-form .form-actions { grid-column: 1 / -1; }
 .app-empty { padding: 24px; color: var(--muted); text-align: center; }
 .app-section { color: var(--muted); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .05em; padding: 10px 10px 4px; }
 

@@ -23,7 +23,7 @@ from .agent.memory import Memory
 from .agent.runs import Runs
 from .agent.tools import Group, app_groups
 from .apps import load_apps
-from .core import builtin, schedule_tools, terminal
+from .core import builtin, contacts, schedule_tools, terminal
 from .core import layout as L
 from .core.core import Core, Handle
 from .core.errors import Denied, ToolError
@@ -53,6 +53,7 @@ class Server:
         self.core = Core(self.root, self.settings, self.db, self.bus)
         builtin.register(self.core.registry)
         schedule_tools.register(self.core.registry)
+        contacts.register(self.core.registry)
         terminal.register(self.core.registry)
         self.core.timers = Timers(self.core, self._on_timer)
         self.core.apps = load_apps() if apps is None else apps

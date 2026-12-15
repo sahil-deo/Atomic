@@ -83,3 +83,22 @@ def test_old_pages_become_notes():
     doc = _convert_page({"id": "p2", "title": "Doc", "blocks": [
         {"type": "text", "text": "hello"}, {"type": "table", "rows": [["a", "b"], ["1", "2"]]}]})
     assert doc["text"] == "hello\n\na | b\n1 | 2"
+
+
+async def test_tick_edit_pin_and_archive_by_words(srv):
+    await call(srv, "create_note", {"title": "Shopping", "items": ["Milk", "Eggs"]})
+    assert await call(srv, "check_item", {"note": "shopping", "item": "milk"}) == {"note": "Shopping", "item": "Milk", "done": True}
+    n = await call(srv, "read_note", {"note": "shopping"})
+    assert [x["done"] for x in n["items"]] == [True, False]
+    with pytest.raises(ToolError, match="Items: Milk, Eggs"):
+        await call(srv, "check_item", {"note": "shopping", "item": "bread"})
+
+    await call(srv, "create_note", {"title": "Ideas", "text": "old"})
+    edited = await call(srv, "edit_note", {"note": "ideas", "title": "Plans", "text": "new"})
+    assert (edited["title"], edited["text"]) == ("Plans", "new")
+    assert (await call(srv, "pin_note", {"note": "plans"}))["pinned"] is True
+    await call(srv, "archive_note", {"note": "plans"})
+    assert [x["title"] for x in await call(srv, "list_notes", {"archived": True})] == ["Plans"]
+    assert (await call(srv, "read_note", {"note": "plans"}))["pinned"] is False   # an archived note is not pinned
+    await call(srv, "archive_note", {"note": "plans", "restore": True})
+    assert [x["title"] for x in await call(srv, "list_notes", {"archived": True})] == []

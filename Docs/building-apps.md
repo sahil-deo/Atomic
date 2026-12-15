@@ -27,6 +27,7 @@ This creates:
 - **Import only `atomic.core.api`**: Never reach into `atomic.core.*` internals or `atomic.server`.
 - **Declare core capabilities in `uses`**: Every side effect (database, files, HTTP, timers, notifications) goes through `await h.call("<core_tool>", ...)` and must be listed in `APP.uses`.
   - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `doc.read` (PDF, Office and CSV files), `doc.ocr`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch`.
+  - People: `contacts.resolve` turns names into email addresses (a partial match like "sam" for Samual asks the owner first; several matches come back as a question), and `contacts.remember` saves addresses the owner just wrote to. Use both for any recipient or guest field.
 - **Keep tools focused**: Use `verb_noun` names (the model sees `<app>_<tool>`), one-sentence descriptions, and plain argument names.
 - **Panel-only tools**: Pass `model=False` on `Tool(...)` for UI-only actions (such as auto-saving editor state) so the model doesn't see or call them.
 - **Slow reads**: Pass `cache=True` on a panel read that calls an outside service (inbox, repository lists). When the panel asks again it gets the last result at once; if that is over 15 seconds old, a new one is fetched behind it and, if it differs, the server publishes `app_fresh` (`app`, `tool`). Listen with `ctx.on("server:app_fresh", (m) => ...)` and redraw. Results are kept in memory, and any other panel call to the same app drops that app's saved results.

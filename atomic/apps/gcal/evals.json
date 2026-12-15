@@ -4,8 +4,15 @@
   {"text": "schedule a meeting called Design review tomorrow at 3pm for 45 minutes", "tool": "gcal_create_event", "args": {"title": "Design review", "when": "3", "minutes": 45}},
   {"text": "move the dentist appointment to friday 10am", "tool": "gcal_move_event", "args": {"event": "dentist", "when": "friday"}},
   {"text": "cancel the lunch with Sam event", "tool": "gcal_delete_event", "args": {"event": "lunch"}},
+  {"text": "rename the lunch with Sam event to Team lunch", "tool": "gcal_edit_event", "args": {"event": "lunch", "title": "Team lunch"}},
+  {"text": "add priya@example.com to the design review meeting", "tool": "gcal_edit_event", "args": {"event": "design review", "add_guests": "priya@example.com"}},
+  {"text": "change the location of the dentist appointment to Main Street clinic", "tool": "gcal_edit_event", "args": {"event": "dentist", "where": "Main Street"}},
+  {"text": "add a google meet link to tomorrow's standup", "tool": "gcal_edit_event", "args": {"event": "standup", "meet": true}},
   {"text": "when am I free tomorrow for an hour?", "tool": "gcal_find_free_time", "args": {"day": "tomorrow", "minutes": 60}},
   {"text": "schedule a meet tomorrow at 4pm with someone@gmail.com", "tool": "gcal_create_event", "args": {"when": "4", "guests": "someone@gmail.com"}},
   {"text": "set up a google meet on friday at 11am with priya@example.com", "tool": "gcal_create_event", "args": {"when": "11", "guests": "priya@example.com"}},
-  {"text": "open the standup event in my calendar", "tool": "gcal_open_event", "args": {"event": "standup"}}
+  {"text": "open the standup event in my calendar", "tool": "gcal_open_event", "args": {"event": "standup"}},
+  {"text": "when is my dentist appointment?", "tool": "gcal_search_events", "args": {"query": "dentist"}},
+  {"text": "accept the invite for the design review", "tool": "gcal_respond_to_event", "args": {"event": "design review", "response": "accept"}},
+  {"text": "decline tomorrow's 1:1 with Raj", "tool": "gcal_respond_to_event", "args": {"event": "raj", "response": "decline"}}
 ]

@@ -6,5 +6,6 @@
   {"text": "summarize the last 8 hours of slack", "tool": "slack_catch_up", "args": {"hours": 8}},
   {"text": "post 'standup moved to 11' in #general on slack", "tool": "slack_send_message", "args": {"channel": "general", "text": "standup moved to 11"}},
   {"text": "send a slack DM to Priya saying the build is green", "tool": "slack_send_message", "args": {"channel": "Priya", "text": "build is green"}},
-  {"text": "open the #general channel in slack", "tool": "slack_open_channel", "args": {"channel": "general"}}
+  {"text": "open the #general channel in slack", "tool": "slack_open_channel", "args": {"channel": "general"}},
+  {"text": "react with a thumbs up to that slack message in #general", "tool": "slack_react_message", "args": {"channel": "general", "emoji": "thumbsup"}}
 ]

@@ -25,6 +25,8 @@ def gh(srv):
             return httpx.Response(200, json={"number": 3, "title": "Fix crash", "state": "open", "user": {"login": "sam"}})
         if p.endswith("/merge"):
             return httpx.Response(200, json={"merged": True, "message": "Pull Request successfully merged"})
+        if p.endswith("/issues/7") and req.method == "PATCH":
+            return httpx.Response(200, json={"number": 7, "title": "Crash on start", "state": body["state"]})
         if p.endswith("/issues") and req.method == "POST":
             return httpx.Response(201, json={"number": 9, "html_url": "https://github.com/o/r/issues/9"})
         if p == "/user/starred" and req.method == "GET":

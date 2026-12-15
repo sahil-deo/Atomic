@@ -5,5 +5,9 @@
   {"text": "read my Groceries note", "tool": "notes_read_note", "args": {"note": "Groceries"}},
   {"text": "add butter to my Groceries note", "tool": "notes_add_to_note", "args": {"note": "Groceries", "text": "butter"}},
   {"text": "delete the Groceries note", "tool": "notes_delete_note", "args": {"note": "Groceries"}},
-  {"text": "open my note about the trip plan", "tool": "notes_open_note", "args": {"note": "trip"}}
+  {"text": "open my note about the trip plan", "tool": "notes_open_note", "args": {"note": "trip"}},
+  {"text": "tick milk on the shopping list", "tool": "notes_check_item", "args": {"note": "shopping", "item": "milk"}},
+  {"text": "rename the Ideas note to Plans", "tool": "notes_edit_note", "args": {"note": "Ideas", "title": "Plans"}},
+  {"text": "pin the packing list note", "tool": "notes_pin_note", "args": {"note": "packing"}},
+  {"text": "archive the old trip note", "tool": "notes_archive_note", "args": {"note": "trip"}}
 ]

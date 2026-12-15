@@ -217,6 +217,15 @@ async def send_message(h, channel: str, text: str) -> dict:
     return {"sent_to": _label(c), **({"ts": r["ts"]} if r.get("ts") else {})}
 
 
+async def react_message(h, channel: str, ts: str, emoji: str) -> dict:
+    name = emoji.strip().strip(":")
+    if not name:
+        raise ToolError("Say which emoji, like thumbsup or eyes.")
+    c = await _find(h, channel)
+    await h.call("slack.react", channel=c["id"], ts=ts, emoji=name, where=_label(c))
+    return {"reacted": name, "in": _label(c)}
+
+
 async def reply_thread(h, channel: str, ts: str, text: str) -> dict:
     c = await _find(h, channel)
     if not text.strip():
@@ -269,7 +278,7 @@ APP = App(
     description="Slack channels, direct messages, threads, search, catch-up and posting.",
     keywords=("slack", "channel", "channels", "dm", "dms", "workspace", "thread", "mention", "mentions", "catch up"),
     private=True,
-    uses={"ui.open": {"panel": ["slack"]}, "slack.read": {}, "slack.send": {}, "cache.get": {}, "cache.put": {}, "notify": {},
+    uses={"ui.open": {"panel": ["slack"]}, "slack.read": {}, "slack.send": {}, "slack.react": {}, "cache.get": {}, "cache.put": {}, "notify": {},
           "schedule.get": {}, "schedule.set": {}},
     tools=[
         Tool("list_channels", "List your Slack channels and chats.", list_channels, render=render_channels, cache=True),
@@ -286,6 +295,9 @@ APP = App(
              {"channel": CHANNEL, "text": {"type": "string"}}, ("channel", "text")),
         Tool("reply_thread", "Reply in a Slack thread.", reply_thread,
              {"channel": CHANNEL, "ts": TS, "text": {"type": "string"}}, ("channel", "ts", "text")),
+        Tool("react_message", "Add an emoji reaction to a Slack message.", react_message,
+             {"channel": CHANNEL, "ts": TS, "emoji": {"type": "string", "description": "emoji name, like thumbsup or eyes"}},
+             ("channel", "ts", "emoji")),
         Tool("list_people", "People in your workspace.", list_people, model=False),
     ],
     settings=[

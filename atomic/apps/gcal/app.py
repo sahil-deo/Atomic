@@ -1,4 +1,4 @@
-"""Google Calendar: list, create, move and delete events, including recurring and all-day events, across Google accounts."""
+"""Google Calendar: list, search, create, move, edit, answer and delete events, including recurring and all-day events, across Google accounts."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ import re
 import uuid
 from datetime import date, datetime, timedelta
 
-from atomic.core.api import Action, App, Item, Tool, ToolError, View, human, parse_when
+from atomic.core.api import Action, App, Denied, Item, Tool, ToolError, View, human, parse_when
 
 CAL = "calendars/primary/events"
 _BYDAY = {"mon": "MO", "tue": "TU", "wed": "WE", "thu": "TH", "fri": "FR", "sat": "SA", "sun": "SU"}
@@ -94,8 +94,9 @@ async def list_events(h, day: str = "today", account: str | None = None) -> dict
 
 def render_events(result: dict, args: dict) -> View:
     if not result["events"]:
-        empty = f"Nothing on your calendar {result['range']}." if result["range"] in ("today", "tomorrow", "this week", "next week") \
-            else f"Nothing on your calendar on {result['range']}."
+        rng = result["range"]
+        empty = f"No events {rng}." if rng.startswith("matching") else f"Nothing on your calendar {rng}." \
+            if rng in ("today", "tomorrow", "this week", "next week") else f"Nothing on your calendar on {rng}."
         return View(f"Your calendar {result['range']}", [], empty=empty, text=empty)
     lines = [
         f"- **{e['when']}** {e['title']}" + (" (recurring)" if e.get("recurring") else "") + (f" ({e['where']})" if e.get("where") else "")
@@ -219,6 +220,7 @@ def _times(when: str, minutes: int, now: datetime) -> tuple[datetime, datetime, 
 async def create_event(h, when: str, title: str = "Meeting", minutes: int = 60, guests: list[str] | None = None, where: str = "",
                        description: str = "", repeat: str = "", all_day: bool = False, meet: bool | None = None, account: str | None = None) -> dict:
     now = h.now()
+    guests = await _emails(h, guests, f"guest on {title}")
     is_date_only = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", (when or "").strip()))
     if all_day or (is_date_only and not _HAS_TIME.search(when or "")):
         d = _date_for(when, now)
@@ -249,7 +251,9 @@ async def create_event(h, when: str, title: str = "Meeting", minutes: int = 60, 
         params["conferenceDataVersion"] = 1
         what += " with Google Meet"
     e = await h.call("google.calendar.write", path=CAL, body=body, params=params, account=account, what=what)
-    return _view(e, now)
+    out = _view(e, now)
+    new = await _remember(h, guests)
+    return {**out, "new_contacts": new} if new else out
 
 
 async def move_event(h, event: str, when: str, minutes: int | None = None, all_day: bool | None = None,
@@ -282,6 +286,96 @@ async def move_event(h, event: str, when: str, minutes: int | None = None, all_d
     r = await h.call("google.calendar.write", path=f"{CAL}/{target_id}", method="PATCH", body=body,
                      params={"sendUpdates": "all" if e.get("attendees") else "none"}, account=account, what=what)
     return _view(r, now)
+
+
+async def search_events(h, query: str, account: str | None = None) -> dict:
+    """Events whose title, place or description has these words, from a month back to a year ahead."""
+    now = h.now()
+    found = await _events(h, now - timedelta(days=30), now + timedelta(days=365), account, query=query)
+    return {"range": f"matching “{query}”", "events": [_view(e, now) for e in found[:25]]}
+
+
+RESPONSES = {"accept": "accepted", "decline": "declined", "maybe": "tentative"}
+
+
+async def respond_to_event(h, event: str, response: str, all_repeats: bool = False, account: str | None = None) -> dict:
+    e = await _find(h, event, account)
+    status = RESPONSES.get(response.strip().lower())
+    if not status:
+        raise ToolError("Answer with accept, decline or maybe.")
+    guests = e.get("attendees") or []
+    me = next((a for a in guests if a.get("self")), None)
+    if not me:
+        raise ToolError(f"You are not a guest on {e.get('summary')}, so there is nothing to answer.")
+    target_id = (e.get("recurringEventId") if all_repeats else None) or e["id"]
+    body = {"attendees": [{**a, "responseStatus": status} if a.get("self") else a for a in guests]}
+    r = await h.call("google.calendar.write", path=f"{CAL}/{target_id}", method="PATCH", body=body, params={"sendUpdates": "all"},
+                     account=account, what=f"{response.strip().capitalize()} {e.get('summary')}")
+    return {"event": e.get("summary"), "response": status, **({"series": True} if target_id != e["id"] else {})}
+
+
+async def _emails(h, names: list[str] | str | None, purpose: str) -> list[str]:
+    """Guests as addresses: names come from Contacts, and a partial match ("sam" for Samual) asks the owner first."""
+    items = [names] if isinstance(names, str) else list(names or [])
+    parts = [x.strip() for part in items for x in str(part).split(",") if x.strip()]
+    return await h.call("contacts.resolve", names=parts, purpose=purpose) if parts else []
+
+
+async def _remember(h, emails: list[str]) -> list[str]:
+    """Save guests who are not contacts yet."""
+    if not emails:
+        return []
+    try:
+        return (await h.call("contacts.remember", addresses=emails))["added"]
+    except (ToolError, Denied):
+        return []
+
+
+async def edit_event(h, event: str, title: str | None = None, where: str | None = None, description: str | None = None,
+                     add_guests: list[str] | None = None, remove_guests: list[str] | None = None, meet: bool | None = None,
+                     all_repeats: bool = False, account: str | None = None) -> dict:
+    now = h.now()
+    e = await _find(h, event, account)
+    target_id = (e.get("recurringEventId") if all_repeats else None) or e["id"]
+    body: dict = {}
+    changes: list[str] = []
+    if title is not None and title.strip() and title.strip() != e.get("summary"):
+        body["summary"] = title.strip()
+        changes.append(f"title “{title.strip()}”")
+    if where is not None:
+        body["location"] = where.strip()
+        changes.append(f"place “{where.strip()}”" if where.strip() else "no place")
+    if description is not None:
+        body["description"] = description
+        changes.append("new description" if description.strip() else "no description")
+    if add_guests or remove_guests:
+        guests = [a for a in e.get("attendees") or [] if a.get("email")]
+        have = {a["email"].lower() for a in guests}
+        added = [g for g in await _emails(h, add_guests, f"guest on {e.get('summary')}") if g.lower() not in have]
+        drop = [x.strip().lower() for x in ([remove_guests] if isinstance(remove_guests, str) else remove_guests or []) if x.strip()]
+        removed = [a["email"] for a in guests if any(d in a["email"].lower() for d in drop)]
+        if drop and not removed:
+            raise ToolError(f"No guest on {e.get('summary')} matches {', '.join(drop)}. "
+                            f"Guests: {', '.join(a['email'] for a in guests) or 'none'}.")
+        body["attendees"] = [a for a in guests if a["email"] not in removed] + [{"email": g} for g in added]
+        if added:
+            changes.append(f"invite {', '.join(added)}")
+        if removed:
+            changes.append(f"remove {', '.join(removed)}")
+    params = {"sendUpdates": "all" if (e.get("attendees") or body.get("attendees")) else "none"}
+    if meet is not None and meet != bool(e.get("hangoutLink")):
+        body["conferenceData"] = _new_meet() if meet else None
+        params["conferenceDataVersion"] = 1
+        changes.append("add Google Meet" if meet else "remove Google Meet")
+    if not body:
+        raise ToolError("Nothing to change. Give a new title, where, description, guests or meet; "
+                        "to change the time, use move_event.")
+    what = f"Edit {'series ' if all_repeats and e.get('recurringEventId') else ''}{e.get('summary')}: {'; '.join(changes)}"
+    r = await h.call("google.calendar.write", path=f"{CAL}/{target_id}", method="PATCH", body=body, params=params,
+                     account=account, what=what)
+    out = _view(r, now)
+    new = await _remember(h, added) if add_guests else []
+    return {**out, "new_contacts": new} if new else out
 
 
 async def delete_event(h, event: str, all_repeats: bool = False, account: str | None = None) -> dict:
@@ -494,9 +588,10 @@ APP = App(
     name="Calendar",
     icon="calendar",
     description="Your Google Calendar: events, meetings and free time.",
-    keywords=("calendar", "event", "events", "meet", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda"),
+    keywords=("calendar", "event", "events", "meet", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda",
+              "invite", "invitation", "rsvp"),
     private=True,
-    uses={"ui.open": {"panel": ["gcal"]}, "google.calendar.read": {}, "google.calendar.write": {}, "google.calendar.delete": {}},
+    uses={"ui.open": {"panel": ["gcal"]}, "google.calendar.read": {}, "google.calendar.write": {}, "google.calendar.delete": {}, "contacts.resolve": {}, "contacts.remember": {}},
     tools=[
         Tool("list_events", "List calendar events and meetings I have on a day or week.", list_events,
              {"day": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday or a date"}, "account": ACCOUNT},
@@ -507,7 +602,7 @@ APP = App(
         Tool("create_event", "Create a new event; to schedule a meet with someone, this adds a Google Meet link.", create_event,
              {"title": {"type": "string", "description": "default Meeting"}, "when": WHEN,
               "minutes": {"type": "integer", "description": "length, default 60"},
-              "guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses"}, "where": {"type": "string"},
+              "guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses or contact names"}, "where": {"type": "string"},
               "description": {"type": "string"},
               "repeat": {"type": "string", "description": "optional repeat: daily, weekly, weekdays, monthly, yearly"},
               "all_day": {"type": "boolean", "description": "true for an all-day event"},
@@ -520,10 +615,26 @@ APP = App(
               "all_day": {"type": "boolean", "description": "true to make all-day, false to give a time"},
               "all_repeats": {"type": "boolean", "description": "true to move every repeat, false for just one"}, "account": ACCOUNT},
              ("event", "when")),
+        Tool("edit_event", "Rename a calendar event, add or remove its Google Meet link, invite or remove guests, or change its place or description (not its time).", edit_event,
+             {"event": {"type": "string", "description": "words from the event title"},
+              "title": {"type": "string", "description": "the new title"},
+              "where": {"type": "string", "description": "the new place; empty to remove it"},
+              "description": {"type": "string", "description": "the new description"},
+              "add_guests": {"type": "array", "items": {"type": "string"}, "description": "email addresses or contact names to invite"},
+              "remove_guests": {"type": "array", "items": {"type": "string"}, "description": "guests to take off, by email or name"},
+              "meet": {"type": "boolean", "description": "true to add a Google Meet link, false to remove it"},
+              "all_repeats": {"type": "boolean", "description": "true to change every repeat, false for just one"}, "account": ACCOUNT},
+             ("event",)),
         Tool("delete_event", "Delete a calendar event.", delete_event,
              {"event": {"type": "string", "description": "words from the event title"},
               "all_repeats": {"type": "boolean", "description": "true to delete the whole repeating series"}, "account": ACCOUNT},
              ("event",)),
+        Tool("search_events", "Find calendar events by words, on any date (for 'when is my…').", search_events,
+             {"query": {"type": "string", "description": "words from the event title"}, "account": ACCOUNT}, ("query",), render=render_events),
+        Tool("respond_to_event", "Answer a meeting request: accept, decline or maybe.", respond_to_event,
+             {"event": {"type": "string", "description": "words from the event title"},
+              "response": {"type": "string", "enum": ["accept", "decline", "maybe"]},
+              "all_repeats": {"type": "boolean", "description": "true to answer for every repeat"}, "account": ACCOUNT}, ("event", "response")),
         Tool("find_free_time", "Find free time in the calendar.", find_free_time,
              {"day": {"type": "string"}, "minutes": {"type": "integer"}, "account": ACCOUNT}, render=render_free),
         Tool("week", "Events for the panel.", week,

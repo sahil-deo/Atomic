@@ -54,11 +54,11 @@ function startMockLLM() {
         send({ choices: [{ delta: { content: "Which Sam do you mean?\n- Sam Lee\n- **Sam Ortiz**" }, finish_reason: "stop" }] });
       } else if ((last.content || "").includes("write note.txt")) {
         send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc1", function: { name: "files_write_file", arguments: JSON.stringify({ path: "note.txt", text: "from chrome" }) } }] }, finish_reason: "tool_calls" }] });
-      } else if ((last.content || "").includes("agent focus files")) {
+      } else if ((last.content || "").includes("focus the files panel")) {
         send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_focus", function: { name: "ui_focus_panel", arguments: JSON.stringify({ panel: "files" }) } }] }, finish_reason: "tool_calls" }] });
-      } else if ((last.content || "").includes("agent maximize files")) {
+      } else if ((last.content || "").includes("maximize the files panel")) {
         send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_max", function: { name: "ui_maximize_panel", arguments: JSON.stringify({ panel: "files" }) } }] }, finish_reason: "tool_calls" }] });
-      } else if ((last.content || "").includes("agent close all other panels except files")) {
+      } else if ((last.content || "").includes("close all other panels except files")) {
         send({ choices: [{ delta: { tool_calls: [{ index: 0, id: "tc_only", function: { name: "ui_close_other_panels", arguments: JSON.stringify({ keep: "files" }) } }] }, finish_reason: "tool_calls" }] });
       } else {
         await wait(500);
