@@ -109,8 +109,8 @@ def _normalize(node: dict) -> dict | None:
 def normalize(layout: dict) -> dict:
     root = _normalize(layout["root"])
     if root is None:
-        root = new_panel("chat")
-    if root["type"] != "split":
+        root = {"type": "split", "dir": "row", "sizes": [], "children": []}
+    elif root["type"] != "split":
         root = {"type": "split", "dir": "row", "sizes": [1.0], "children": [root]}
     layout["root"] = root
     ids = {p["id"] for p in panels(layout)}
@@ -138,11 +138,11 @@ def validate(layout: dict, known_apps: set[str]) -> dict:
                 n["id"] = new_panel(n["app"])["id"]
             seen.add(n["id"])
         elif t == "split":
-            if n.get("dir") not in ("row", "column") or not isinstance(n.get("children"), list) or not n["children"]:
+            allow_empty = depth == 0
+            if n.get("dir") not in ("row", "column") or not isinstance(n.get("children"), list) or (not n["children"] and not allow_empty):
                 raise ToolError("A split needs dir (row or column) and children.")
-            n.setdefault("sizes", [1 / len(n["children"])] * len(n["children"]))
-            if len(n["sizes"]) != len(n["children"]):
-                n["sizes"] = [1 / len(n["children"])] * len(n["children"])
+            if not isinstance(n.get("sizes"), list) or len(n["sizes"]) != len(n["children"]):
+                n["sizes"] = [1 / len(n["children"])] * len(n["children"]) if n["children"] else []
             for c in n["children"]:
                 check(c, depth + 1)
         elif t == "tabs":
@@ -200,6 +200,9 @@ def _insert(layout: dict, item: dict, where: str, of: dict | None, size: float |
             if parent["type"] == "tabs":
                 pr = _parent_of_node(layout["root"], parent)
                 parent, idx = pr if pr else (None, None)
+    if target["type"] == "split" and not target["children"]:
+        layout["root"] = item
+        return
     if where == "tab":
         items = copy.deepcopy(item["children"]) if item["type"] == "tabs" else [item]
         active_off = item.get("active", 0) if item["type"] == "tabs" else 0

@@ -15,21 +15,17 @@ function clearFlip(el) {
   if (tid) { clearTimeout(tid); flipTimers.delete(el); }
   el.style.transition = "";
   el.style.transform = "";
-  el.style.transformOrigin = "";
   el.style.willChange = "";
 }
 
 function animateFlip(el, prev, next) {
   const dx = prev.left - next.left;
   const dy = prev.top - next.top;
-  const sx = next.width > 1 ? prev.width / next.width : 1;
-  const sy = next.height > 1 ? prev.height / next.height : 1;
-  if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && Math.abs(sx - 1) < 0.02 && Math.abs(sy - 1) < 0.02) return;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;   // only moves glide: scaling to a new size would squash the text
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
   el.style.willChange = "transform";
-  el.style.transformOrigin = "top left";
   el.style.transition = "none";
-  el.style.transform = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+  el.style.transform = `translate(${dx}px, ${dy}px)`;
   void el.getBoundingClientRect();
   requestAnimationFrame(() => {
     if (!el.isConnected) return;
@@ -53,6 +49,7 @@ export const isCompact = () => narrow.matches;
 // The narrowest each part of the layout stays usable at.
 function minWidth(node) {
   if (node.type === "panel") return node.app === "chat" ? 340 : 260;
+  if (!node.children?.length) return 0;
   const widths = node.children.map(minWidth);
   if (node.type !== "split" || node.dir !== "row") return Math.max(...widths);
   return widths.reduce((a, b) => a + b, 0) + 7 * (widths.length - 1);
@@ -60,9 +57,10 @@ function minWidth(node) {
 
 /** Where a newly opened panel goes: beside the others if it fits, else as a tab (never over the chat if avoidable). */
 export function placeForNew(app) {
+  const docked = leaves({ root: state.layout.root, floating: [] });
+  if (!docked.length) return { where: "right" };
   const need = minWidth(state.layout.root) + 7 + minWidth({ type: "panel", app });
   if (need <= root.clientWidth - 16) return { where: "right" };
-  const docked = leaves({ root: state.layout.root, floating: [] });
   const host = [...docked].reverse().find((l) => l.app !== "chat") || docked[0];
   return { where: "tab", of: host.id };
 }
@@ -70,11 +68,12 @@ export function placeForNew(app) {
 export function mountLayout(el) {
   root = el;
   root.addEventListener("dblclick", toggleMaximize);
+  root.addEventListener("pointerdown", holdRedraw, true);
   root.addEventListener("contextmenu", openPanelMenu);
   root.addEventListener("auxclick", closeOnMiddleClick);
-  // Stops middle-button autoscroll on a tab, and the right button selecting the header's text.
+  // Stops middle-button autoscroll on tabs and the bars they sit in, and the right button selecting the header's text.
   root.addEventListener("mousedown", (e) => {
-    if ((e.button === 1 && e.target.closest(".panel-head .tab"))
+    if ((e.button === 1 && e.target.closest(".panel-head, .chat-header, .code-tabs"))
       || (e.button === 2 && e.target.closest(".panel-head, .chat-header") && !e.target.closest("input, select, textarea, a"))) e.preventDefault();
   });
   narrow.addEventListener("change", () => {
@@ -84,7 +83,7 @@ export function mountLayout(el) {
   on("panel-focus", (id) => {
     const inst = panels.all().get(id);
     if (!inst) return;
-    if (isCompact() && inst.el.classList.contains("tab-hidden")) { compactActive = id; render(state.layout, true); }
+    if (isCompact() && inst.el.classList.contains("tab-hidden")) { showers.get(inst.el.closest(".tabs"))?.(id); emit("layout-rendered"); }
     else if (!isCompact()) {
       const scroller = inst.el.closest(".workspace > .split");
       if (!scroller) return;
@@ -95,33 +94,111 @@ export function mountLayout(el) {
   });
 }
 
+function greeting() {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning";
+  if (hr < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function emptyWorkspaceEl() {
+  const promptInput = h("input", {
+    type: "text",
+    class: "home-prompt-input",
+    placeholder: "Ask Atomic anything…",
+    "aria-label": "Ask Atomic",
+    onkeydown: (e) => {
+      if (e.key === "Enter" && promptInput.value.trim()) {
+        e.preventDefault();
+        const text = promptInput.value.trim();
+        promptInput.value = "";
+        emit("ask-in-chat", text);
+      }
+    },
+  });
+  const submitPrompt = () => {
+    const text = promptInput.value.trim();
+    if (text) {
+      promptInput.value = "";
+      emit("ask-in-chat", text);
+    } else {
+      emit("show-chat");
+    }
+  };
+  const panelIds = Object.keys(state.panels || {}).sort((a, b) => (a === "chat" ? -1 : b === "chat" ? 1 : panels.appInfo(a).name.localeCompare(panels.appInfo(b).name)));
+  const savedLayouts = state.layouts || [];
+  const presets = [
+    ["Today", "What needs you, and chat"],
+    ["Writing", "Notes beside chat"],
+    ["Triage", "Mail, calendar, to-dos"],
+    ["Dashboard", "Your day at a glance"],
+  ];
+
+  return h("div", { class: "workspace-empty" },
+    h("div", { class: "home-screen" },
+      h("div", { class: "home-head" },
+        h("h2", {}, greeting()),
+        h("p", { class: "home-sub" }, "Start a thread, open a panel, or jump into a layout.")),
+      h("div", { class: "home-prompt" },
+        promptInput,
+        h("button", { type: "button", class: "primary home-send", title: "Open Chat", "aria-label": "Open Chat", onclick: submitPrompt }, icon("send", 14))),
+      panelIds.length ? h("div", { class: "home-section" },
+        h("div", { class: "home-label" }, "Panels"),
+        h("div", { class: "home-apps" }, ...panelIds.map((id) => {
+          const info = panels.appInfo(id);
+          return h("button", {
+            type: "button",
+            class: `home-app${id === "chat" ? " is-chat" : ""}`,
+            onclick: () => (id === "chat" ? emit("show-chat") : emit("open-app", id)),
+          }, icon(info.icon, 16), h("span", {}, info.name));
+        }))) : null,
+      h("div", { class: "home-section" },
+        h("div", { class: "home-label" }, "Layouts"),
+        h("div", { class: "home-layouts" },
+          ...savedLayouts.map((l) => h("button", {
+            type: "button",
+            class: "home-layout-chip",
+            onclick: () => api.post("/api/layouts", { open: l.name }).catch((e) => emit("toast", { text: e.message, error: true })),
+          }, icon("layers", 13), l.name)),
+          ...presets.map(([name, hint]) => h("button", {
+            type: "button",
+            class: "home-layout-chip",
+            title: hint,
+            onclick: () => commands.run(`layout.preset_${name.toLowerCase()}`),
+          }, name))))));
+}
+
 // A narrow screen shows every panel as one set of tabs. The saved layout is left alone.
 function compactEl(lay, opened) {
   const all = leaves(lay);
+  if (!all.length) {
+    compactActive = state.focus = null;
+    return emptyWorkspaceEl();
+  }
   if (opened) compactActive = opened;
   let active = all.findIndex((l) => l.id === compactActive);
   if (active < 0) active = Math.max(0, all.findIndex((l) => l.app === "chat"));
-  compactActive = state.focus = all[active].id;
   const bar = h("div", { class: "panel-head tabbar" });
   const body = h("div", { class: "tabs-body" });
-  all.forEach((leaf, i) => {
+  all.forEach((leaf) => {
     const info = panels.appInfo(leaf.app);
-    bar.append(h("button", { class: `tab${i === active ? " active" : ""}`, "data-panel": leaf.id,
-      onclick: () => { compactActive = leaf.id; render(state.layout, true); emit("panel-focus", leaf.id); } },
+    bar.append(h("button", { class: "tab", "data-panel": leaf.id, onclick: () => emit("panel-focus", leaf.id) },
       icon(info.icon, 14), info.name,
       h("span", { class: "tab-x", role: "button", title: `Close ${info.name} tab`,
         onclick: (e) => { e.stopPropagation(); commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message, error: true })); } }, icon("x", 11))));
-    const inst = panels.get(leaf);
-    inst.el.classList.toggle("tab-hidden", i !== active);
-    body.append(inst.el);
+    body.append(panels.get(leaf).el);
   });
-  bar.append(h("button", { class: "icon-btn tab-add split-tab-btn", title: "New tab",
-    onclick: () => commands.run("panel.split_tab", { panel: all[active].id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("plus", 14)),
+  const tools = (leaf) => [h("button", { class: "icon-btn tab-add split-tab-btn", title: "New tab",
+    onclick: () => commands.run("panel.split_tab", { panel: leaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("plus", 14)),
     h("span", { class: "grow" }),
-    all[active].app === "chat" ? h("button", { class: "icon-btn chat-new-tab-btn", title: "New conversation", "aria-label": "New conversation",
-      onclick: () => commands.run("chat.new") }, icon("edit", 14)) : "",
-    panels.moreMenu(all[active].id, all[active].app));
-  return h("div", { class: "tabs compact" }, bar, body);
+    leaf.app === "chat" ? h("button", { class: "icon-btn chat-new-tab-btn", title: "New conversation", "aria-label": "New conversation",
+      onclick: () => commands.run("chat.new") }, icon("edit", 14)) : null,
+    panels.moreMenu(leaf.id, leaf.app)];
+  const box = h("div", { class: "tabs compact" }, bar, body);
+  const show = tabShower(box, all, tools);
+  showers.set(box, (id) => { compactActive = state.focus = id; show(id); });
+  showers.get(box)(all[active].id);
+  return box;
 }
 
 function splitEl(node, path) {
@@ -162,10 +239,12 @@ function gutter(box, node, path, i) {
     const up = () => {
       g.removeEventListener("pointermove", move);
       g.removeEventListener("pointerup", up);
+      g.removeEventListener("pointercancel", up);
       api.post("/api/layout/op", { op: "sizes", args: { path, sizes } }).catch((err) => emit("toast", { text: err.message, error: true }));
     };
     g.addEventListener("pointermove", move);
     g.addEventListener("pointerup", up);
+    g.addEventListener("pointercancel", up);
   });
   return g;
 }
@@ -248,8 +327,7 @@ function openPanelMenu(e) {
 
 function closeOnMiddleClick(e) {
   const tab = e.target.closest(".panel-head .tab");
-  // The sole chat panel cannot be closed.
-  if (e.button !== 1 || !tab || root.classList.contains("sole-chat")) return;
+  if (e.button !== 1 || !tab) return;
   e.preventDefault();
   commands.run("panel.close", { panel: headPanelId(tab, tab.closest(".panel-head")) }).catch((err) => emit("toast", { text: err.message, error: true }));
 }
@@ -261,7 +339,7 @@ function toggleMaximize(e) {
   const id = headPanelId(e.target, head);
   if (!id) return;
   api.post("/api/layout/op", { op: "maximize", args: { panel: state.layout.maximized ? null : id } })
-    .then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); } })
+    .then((r) => applyLayout(r))
     .catch((err) => emit("toast", { text: err.message, error: true }));
 }
 
@@ -301,8 +379,8 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
         if (floatZone) root.append(floatZone);
         dragCleanup = cleanup;
       }
-      ghost.style.left = `${ev.clientX + 12}px`;
-      ghost.style.top = `${ev.clientY + 12}px`;
+      ghost.style.left = `${Math.min(ev.clientX + 12, innerWidth - ghost.offsetWidth - 8)}px`;
+      ghost.style.top = `${Math.min(ev.clientY + 12, innerHeight - ghost.offsetHeight - 8)}px`;
       // Inside its own tab bar a tab is reordered: it follows the pointer and the others slide aside.
       const br = bar?.getBoundingClientRect();
       if (br && ev.clientX > br.left && ev.clientX < br.right && ev.clientY > br.top - 10 && ev.clientY < br.bottom + 10) {
@@ -343,7 +421,7 @@ function attachDockDrag(handle, panelId, panelApp, { isTab = false, groupIds = n
         // The tabs stay where they are until the new layout replaces them, so nothing flickers.
         const after = p === order.length - 1;
         api.post("/api/layout/op", { op: "reorder_tab", args: { panel: panelId, of: order[after ? p - 1 : p + 1].dataset.panel, after } })
-          .then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); glideTabs(shown); } })
+          .then((r) => { applyLayout(r); glideTabs(shown); })
           .catch((err) => { shiftTabs(bar, null, 0, true); emit("toast", { text: err.message, error: true }); });
         return;
       }
@@ -372,6 +450,8 @@ const tabRects = () => new Map([...document.querySelectorAll(".tabbar .tab[data-
 function shiftTabs(bar, dragged, dx = 0, instant = false) {
   const tabs = [...bar.querySelectorAll(".tab[data-panel]")];
   const slide = instant ? "none" : "transform .22s cubic-bezier(.22,1,.36,1)";
+  bar.classList.toggle("moving", !!dragged);
+  for (const t of tabs) t.classList.toggle("held", t === dragged);
   if (!dragged) {
     for (const t of tabs) Object.assign(t.style, { transition: instant ? "none" : slide, transform: "", position: "", zIndex: "", boxShadow: "" });
     return tabs;
@@ -408,16 +488,67 @@ function glideTabs(from) {
     const was = from.get(t.dataset.panel);
     if (!was) continue;
     const dx = was.left - t.getBoundingClientRect().left;
-    if (Math.abs(dx) > 0.5) t.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" });
+    if (Math.abs(dx) <= 0.5) continue;
+    const bar = t.closest(".tabbar");
+    bar.classList.add("moving");
+    t.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" }).finished.then(() => bar.classList.remove("moving"), () => {});
   }
+}
+
+// Choosing a tab changes the strip in place. Built anew, its pill would start over and every panel would be moved.
+const showers = new WeakMap();   // .tabs element -> show(panel id)
+function tabShower(box, kids, tools) {
+  const bar = box.firstChild;
+  let shown = null, extras = [];
+  const show = (id) => {
+    const leaf = kids.find((l) => l.id === id);
+    if (!leaf || id === shown) return;
+    const inst = (x) => panels.all().get(x);
+    if (shown) noteScrolls([inst(shown)]);
+    for (const t of bar.querySelectorAll(":scope > .tab[data-panel]")) t.classList.toggle("active", t.dataset.panel === id);
+    for (const l of kids) inst(l.id)?.el.classList.toggle("tab-hidden", l.id !== id);
+    for (const x of extras) x.remove();
+    extras = tools(leaf).filter(Boolean);
+    bar.append(...extras);
+    if (shown) restoreScrolls([inst(id)]);
+    shown = id;
+  };
+  showers.set(box, show);
+  return show;
+}
+
+// A click shows its tab at once and then tells the server. Layouts that arrive meanwhile wait for the last answer,
+// or quick clicks would be undone by the reply to an earlier one.
+let picking = 0, waiting = null, unpicked = null;
+async function pickTab(id) {
+  const lay = structuredClone(state.layout);
+  const group = findTabGroup(lay.root, id);
+  const i = group ? group.children.findIndex((c) => c.id === id) : -1;
+  if (i < 0 || group.active === i) return;
+  group.active = i;
+  if (group.children.some((c) => c.id === lay.maximized)) lay.maximized = id;
+  if (!picking) unpicked = state.layout;
+  state.layout = lay;
+  render(lay);
+  picking++;
+  try {
+    const r = await api.post("/api/layout/op", { op: "tab", args: { panel: id } });
+    if (!waiting || r.layout_rev >= waiting.layout_rev) waiting = r;
+  } catch (err) {
+    emit("toast", { text: err.message, error: true });
+  }
+  if (--picking) return;
+  const r = waiting;
+  waiting = null;
+  if (r) applyLayout(r);
+  else { state.layout = unpicked; render(unpicked); }
 }
 
 function tabsEl(node) {
   const bar = h("div", { class: "panel-head tabbar" },
     h("span", { class: "panel-grip", title: `Drag entire panel (${node.children.length} tabs)` }, icon("grip", 13)));
   const body = h("div", { class: "tabs-body" });
-  const activeLeaf = node.children[node.active] || node.children[0];
-  node.children.forEach((leaf, i) => {
+  node.children.forEach((leaf) => {
     const info = panels.appInfo(leaf.app);
     let skipClick = false;
     const closeTab = h("span", {
@@ -430,16 +561,14 @@ function tabsEl(node) {
         commands.run("panel.close", { panel: leaf.id }).catch((err) => emit("toast", { text: err.message, error: true }));
       },
     }, icon("x", 11));
-    const btn = h("button", { class: `tab${i === node.active ? " active" : ""}`, "data-panel": leaf.id,
-      onclick: () => { if (skipClick) { skipClick = false; return; } api.post("/api/layout/op", { op: "tab", args: { panel: leaf.id } }).then((r) => { if (r?.layout) { state.layout = r.layout; render(r.layout); } }); emit("panel-focus", leaf.id); } },
+    const btn = h("button", { class: "tab", "data-panel": leaf.id,
+      onclick: () => { if (skipClick) { skipClick = false; return; } pickTab(leaf.id); emit("panel-focus", leaf.id); } },
       icon(info.icon, 14), info.name, closeTab);
     attachDockDrag(btn, leaf.id, leaf.app, { isTab: true, onDropTabSwitchSkip: () => { skipClick = true; } });
     bar.append(btn);
-    const inst = panels.get(leaf);
-    inst.el.classList.toggle("tab-hidden", i !== node.active);
-    body.append(inst.el);
+    body.append(panels.get(leaf).el);
   });
-  if (activeLeaf) {
+  const tools = (activeLeaf) => {
     attachDockDrag(bar, activeLeaf.id, activeLeaf.app, { groupIds: node.children.map((c) => c.id), tabCount: node.children.length });
     const btns = [
       h("button", { class: "icon-btn tab-add split-tab-btn", title: "New tab",
@@ -466,9 +595,11 @@ function tabsEl(node) {
         onclick: () => commands.run("panel.close_group", { panel: activeLeaf.id }).catch((e) => emit("toast", { text: e.message, error: true })) }, icon("x", 14)),
     );
     btns.splice(2, 0, panels.moreMenu(activeLeaf.id, activeLeaf.app));
-    bar.append(...btns);
-  }
-  return h("div", { class: "tabs" }, bar, body);
+    return btns;
+  };
+  const box = h("div", { class: "tabs" }, bar, body);
+  tabShower(box, node.children, tools)((node.children[node.active] || node.children[0]).id);
+  return box;
 }
 
 function bindPanelDrag(inst, leaf) {
@@ -503,8 +634,9 @@ function floating(f) {
       let preview = h("div", { class: "drop-preview" });
       let target = null;
       const move = (ev) => {
-        const nx = Math.max(0, ev.clientX - sx);
-        const ny = Math.max(0, ev.clientY - sy);
+        // Enough of the header stays inside the workspace to take hold of again.
+        const nx = Math.min(Math.max(0, ev.clientX - sx), root.clientWidth - 120);
+        const ny = Math.min(Math.max(0, ev.clientY - sy), root.clientHeight - 40);
         box.style.left = `${nx}px`;
         box.style.top = `${ny}px`;
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
@@ -550,8 +682,8 @@ function floating(f) {
 // Kept per panel: one behind another tab stays out of the page until it is chosen.
 const scrolls = new WeakMap();   // panel element -> [[element, top, left, was at the end]]
 
-function noteScrolls() {
-  for (const { el } of panels.all().values()) {
+function noteScrolls(insts = panels.all().values()) {
+  for (const { el } of insts) {
     if (!el.isConnected || !el.getClientRects().length) continue;   // hidden: keep what was noted before
     const found = [];
     for (const x of el.querySelectorAll("*")) {
@@ -562,8 +694,8 @@ function noteScrolls() {
   }
 }
 
-function restoreScrolls() {
-  for (const { el } of panels.all().values()) {
+function restoreScrolls(insts = panels.all().values()) {
+  for (const { el } of insts) {
     if (!el.isConnected || !el.getClientRects().length) continue;
     for (const [x, top, left, end] of scrolls.get(el) || []) {
       if (!el.contains(x)) continue;
@@ -581,6 +713,21 @@ let drawnShape = null;
 const SIZE_KEYS = new Set(["params", "sizes", "x", "y", "w", "h"]);
 const shapeOf = (lay, narrowNow) => JSON.stringify([lay, narrowNow], (k, v) => (SIZE_KEYS.has(k) ? undefined : v));
 
+// The same without which tab is chosen. A maximised group stands for whichever of its tabs is maximised.
+let drawnFrame = null;
+function frameOf(lay, narrowNow) {
+  const group = lay.maximized && findTabGroup(lay.root, lay.maximized);
+  return JSON.stringify([{ ...lay, maximized: group ? group.children[0].id : lay.maximized }, narrowNow], (k, v) => (k === "active" || SIZE_KEYS.has(k) ? undefined : v));
+}
+
+function showChosenTabs(node) {
+  if (node.type === "tabs") {
+    const id = (node.children[node.active] || node.children[0]).id;
+    const box = root.querySelector(`.tab[data-panel="${id}"]`)?.closest(".tabs");
+    if (box) showers.get(box)?.(id);
+  } else node.children?.forEach(showChosenTabs);
+}
+
 function fitSizes(lay) {
   const walk = (n, path) => {
     if (n.type !== "split") return;
@@ -597,15 +744,53 @@ function fitSizes(lay) {
 }
 
 // force: the page itself changed what is shown (the narrow-screen tab), which the layout data cannot tell.
+/** Shows a layout the server sent. Each change arrives twice, as the reply and as a live update, and a reply can come
+ *  in after a newer change: that one is dropped, or it would put the old layout back. */
+export function applyLayout(r) {
+  if (!r?.layout || r.layout_rev < state.layout_rev) return;
+  if (picking) {
+    if (!waiting || r.layout_rev >= waiting.layout_rev) waiting = r;
+    return;
+  }
+  state.layout = r.layout;
+  state.layout_rev = r.layout_rev;
+  if (tabHeld) redrawDue = true;
+  else render(r.layout);
+}
+
+// A redraw replaces the tabs, and a press whose tab is gone never becomes a click. So it waits for the button to be let go.
+let tabHeld = 0, presses = 0, redrawDue = false;   // tabHeld: which press, 0 for none
+function holdRedraw(e) {
+  if (e.button !== 0 || !e.target.closest(".panel-head .tab")) return;
+  const press = tabHeld = ++presses;
+  const release = () => {
+    window.removeEventListener("pointerup", release, true);
+    window.removeEventListener("pointercancel", release, true);
+    setTimeout(() => {   // after the click and double-click
+      if (tabHeld !== press) return;   // pressed again already
+      tabHeld = 0;
+      if (redrawDue) { redrawDue = false; render(state.layout); }
+    });
+  };
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+}
+
 export function render(lay, force = false) {
   if (!root || !lay) return;
-  const shape = shapeOf(lay, isCompact());
-  if (!force && shape === drawnShape && root.firstChild) {
+  const shape = shapeOf(lay, isCompact()), frame = frameOf(lay, isCompact());
+  if (!force && frame === drawnFrame && root.firstChild) {
     for (const leaf of leaves(lay)) panels.get(leaf);
     fitSizes(lay);
+    if (shape !== drawnShape) {
+      drawnShape = shape;
+      if (!isCompact()) showChosenTabs(lay.root);
+      emit("layout-rendered");
+    }
     return;
   }
   drawnShape = shape;
+  drawnFrame = frame;
   noteScrolls();
   draw(lay);
   restoreScrolls();
@@ -633,9 +818,7 @@ function draw(lay) {
   // Detach live panel elements first so building the new tree only moves them.
   for (const inst of panels.all().values()) inst.el.remove();
   clear(root);
-  // Closing the only panel brings the chat straight back, so offer no close there.
   const open = leaves(lay);
-  root.classList.toggle("sole-chat", open.length === 1 && open[0].app === "chat");
   const finish = () => {
     for (const [id, inst] of panels.all()) {
       if (inst.el.classList.contains("tab-hidden")) continue;
@@ -673,10 +856,16 @@ function draw(lay) {
       return;
     }
   }
+  if (!open.length) {
+    root.append(emptyWorkspaceEl());
+    state.focus = null;
+    finish();
+    return;
+  }
   root.append(build(lay.root, []));
   root.firstChild.scrollLeft = scrolled;
   for (const f of lay.floating) root.append(floating(f));
-  if (!state.focus || !keep.has(state.focus)) state.focus = [...keep][0];
+  if (!state.focus || !keep.has(state.focus)) state.focus = [...keep][0] ?? null;
   finish();
 }
 

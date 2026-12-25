@@ -101,6 +101,28 @@ async def list_prs(h, repo: str = "", state: str = "open") -> dict:
                                   "draft": p.get("draft", False), "branch": (p.get("head") or {}).get("ref")} for p in items]}
 
 
+async def list_review_requests(h) -> dict:
+    """Open pull requests waiting for my review and open issues or pull requests assigned to me, in every repository."""
+    out, seen = [], set()
+    for why, q in (("review requested", "review-requested:@me"), ("assigned", "assignee:@me")):
+        r = await h.call("github.read", path="search/issues", params={"q": f"is:open {q}", "per_page": 30, "sort": "updated"})
+        for i in r.get("items") or []:
+            repo = (i.get("repository_url") or "").split("/repos/")[-1]
+            if (repo, i["number"]) in seen:
+                continue
+            seen.add((repo, i["number"]))
+            out.append({"repo": repo, "number": i["number"], "title": i["title"], "author": (i.get("user") or {}).get("login"),
+                        "why": why, "kind": "pull request" if "pull_request" in i else "issue", "updated": (i.get("updated_at") or "")[:10]})
+    return {"items": out}
+
+
+def render_review_requests(result: dict, args: dict) -> str:
+    if not result["items"]:
+        return "Nothing is waiting for you on GitHub."
+    return "Waiting for you on GitHub:\n" + "\n".join(f"- {i['repo']}#{i['number']} {i['title']} ({i['why']}, by {i['author']})"
+                                                        for i in result["items"])
+
+
 def render_prs(result: dict, args: dict) -> str:
     if not result["pulls"]:
         return f"No {args.get('state', 'open')} pull requests in {result['repo']}."
@@ -221,10 +243,11 @@ NUM = {"type": "integer"}
 APP = App(
     id="github",
     name="GitHub",
+    category="Developer",
     icon="github",
     description="Repositories, READMEs, starred & saved repos, issues, and pull requests on GitHub.",
     keywords=("github", "issue", "issues", "pull request", "pull requests", "pr", "prs", "repo", "repository", "repos",
-              "starred", "star", "readme", "saved", "bookmark", "merge"),
+              "starred", "star", "readme", "saved", "bookmark", "merge", "review", "assigned"),
     uses={"ui.open": {"panel": ["github"]}, "github.read": {}, "github.write": {}, "github.merge": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
         Tool("list_issues", "List issues in a repository.", list_issues, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},
@@ -239,6 +262,8 @@ APP = App(
              {"number": NUM, "repo": REPO, "reopen": {"type": "boolean", "description": "true to reopen"}}, ("number",)),
         Tool("list_prs", "List pull requests in a repository.", list_prs, {"repo": REPO, "state": {"type": "string", "enum": ["open", "closed", "all"]}},
              render=render_prs),
+        Tool("list_review_requests", "List pull requests waiting for my review and issues assigned to me, in all repositories.",
+             list_review_requests, render=render_review_requests),
         Tool("read_pr", "Read a pull request and its changed files.", read_pr, {"number": NUM, "repo": REPO}, ("number",)),
         Tool("merge_pr", "Merge a pull request.", merge_pr, {"number": NUM, "repo": REPO, "method": {"type": "string", "enum": ["merge", "squash", "rebase"]}},
              ("number",)),

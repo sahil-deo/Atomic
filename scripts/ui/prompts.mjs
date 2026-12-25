@@ -1,8 +1,8 @@
 import { assert, until, suite } from "./harness.mjs";
 
 await suite("Saved prompts", async (page) => {
-  // Saved prompts bar above chat send message box: save, load into input, edit, persist, and delete.
-  assert(await until(() => page.ev("(() => { const pb = document.querySelector('.panel-chat .prompt-bar'); const comp = document.querySelector('.panel-chat .composer'); return !!pb && !!comp && pb.getBoundingClientRect().bottom <= comp.getBoundingClientRect().top + 1; })()"), 4000), "Saved prompt bar is not positioned above composer");
+  // Saved prompts bar inside the chat composer footer: save, load into input, edit, persist, and delete.
+  assert(await until(() => page.ev("(() => { const pb = document.querySelector('.panel-chat .prompt-bar'); const comp = document.querySelector('.panel-chat .composer'); return !!pb && !!comp && comp.contains(pb); })()"), 4000), "Saved prompt bar is missing from composer");
   await page.ev(`(() => {
     const inp = document.querySelector('.panel-chat .chat-input');
     inp.value = 'Check my inbox today and summarize';

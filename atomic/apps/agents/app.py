@@ -88,6 +88,7 @@ async def agent_activity(h, agent: str) -> dict:
 APP = App(
     id="agents",
     name="Agents",
+    category="Assistant",
     icon="bot",
     description="Dedicated agents that each stay on one task: ask, act, watch for replies and report.",
     keywords=("agent", "agents", "watcher", "assistant for", "every day", "every morning", "every weekday", "daily", "weekly", "recurring",

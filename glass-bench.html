@@ -1,0 +1,1631 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-accent="amber">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Glass Bench — True Liquid Glass UI</title>
+  <style>
+    :root {
+      --accent-h: 28;
+      --accent-s: 95%;
+      --accent-l: 58%;
+      --accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l));
+      --accent-soft: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.24);
+      --accent-glow: hsla(var(--accent-h), var(--accent-s), var(--accent-l), 0.56);
+      --accent-deep: hsl(var(--accent-h), 88%, 44%);
+      --accent-bright: hsl(calc(var(--accent-h) + 8), 100%, 76%);
+
+      --danger: #f43f5e;
+      --danger-glow: rgba(244, 63, 94, 0.45);
+      --success: #22c55e;
+      --success-glow: rgba(34, 197, 94, 0.45);
+
+      --ease-spring: cubic-bezier(0.32, 1.38, 0.56, 1);
+      --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    [data-accent="amber"]  { --accent-h: 28;  --accent-s: 95%; --accent-l: 58%; }
+    [data-accent="cyan"]   { --accent-h: 192; --accent-s: 92%; --accent-l: 54%; }
+    [data-accent="emerald"]{ --accent-h: 152; --accent-s: 78%; --accent-l: 48%; }
+    [data-accent="violet"] { --accent-h: 265; --accent-s: 90%; --accent-l: 66%; }
+
+    [data-theme="dark"] {
+      --bg: #08080b;
+      --card-bg: rgba(20, 20, 26, 0.88);
+      --bar-tint: rgba(18, 18, 24, 0.42);
+      --lens-fill: linear-gradient(165deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.03) 45%, rgba(255, 255, 255, 0.09) 100%);
+      --grid-line: rgba(255, 255, 255, 0.05);
+      --card-border: rgba(255, 255, 255, 0.11);
+      --card-shadow: 0 18px 36px -20px rgba(0, 0, 0, 0.7);
+      --well-bg: rgba(8, 8, 12, 0.72);
+      --well-border: rgba(255, 255, 255, 0.07);
+      --well-shadow: inset 0 5px 14px rgba(0, 0, 0, 0.85), inset 0 1px 2px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.07);
+      --surface-elevated: rgba(26, 26, 34, 0.68);
+      --text: #f5f5f8;
+      --text-muted: rgba(245, 245, 248, 0.54);
+      --text-dim: rgba(245, 245, 248, 0.3);
+      --rib-light: rgba(255, 255, 255, 0.065);
+      --rib-dark: rgba(0, 0, 0, 0.55);
+      --liquid-fill: linear-gradient(165deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.04) 46%, rgba(255, 255, 255, 0.14) 100%);
+      --liquid-border: rgba(255, 255, 255, 0.28);
+      --liquid-shadow:
+        0 16px 32px -8px rgba(0, 0, 0, 0.8),
+        0 4px 12px -2px rgba(0, 0, 0, 0.55),
+        inset 0 2px 2px rgba(255, 255, 255, 0.52),
+        inset 0 -3px 5px rgba(0, 0, 0, 0.55),
+        inset 2px 0 5px rgba(120, 210, 255, 0.18),
+        inset -2px 0 5px rgba(255, 175, 110, 0.18);
+      --dial-bezel-a: #52525b;
+      --dial-bezel-b: #19191e;
+      --dial-center: radial-gradient(circle at 50% 25%, rgba(44, 44, 54, 0.85) 0%, rgba(14, 14, 18, 0.95) 100%);
+      --tick-color: rgba(255, 255, 255, 0.2);
+      --confirm-fill-text: #111113;
+      --divider: rgba(255, 255, 255, 0.08);
+      --orb-alpha: 0.22;
+    }
+
+    [data-theme="light"] {
+      --bg: #e7e1d7;
+      --card-bg: rgba(250, 246, 239, 0.88);
+      --bar-tint: rgba(252, 249, 244, 0.45);
+      --lens-fill: linear-gradient(165deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.12) 45%, rgba(255, 255, 255, 0.3) 100%);
+      --grid-line: rgba(70, 55, 30, 0.09);
+      --card-border: rgba(255, 255, 255, 0.72);
+      --card-shadow: 0 16px 32px -20px rgba(65, 52, 32, 0.22);
+      --well-bg: rgba(212, 204, 190, 0.72);
+      --well-border: rgba(75, 60, 38, 0.1);
+      --well-shadow: inset 0 4px 12px rgba(72, 58, 36, 0.18), inset 0 1px 2px rgba(72, 58, 36, 0.14), 0 1px 0 rgba(255, 255, 255, 0.88);
+      --surface-elevated: rgba(255, 253, 249, 0.76);
+      --text: #1b1916;
+      --text-muted: rgba(27, 25, 22, 0.54);
+      --text-dim: rgba(27, 25, 22, 0.32);
+      --rib-light: rgba(255, 255, 255, 0.55);
+      --rib-dark: rgba(92, 76, 52, 0.14);
+      --liquid-fill: linear-gradient(165deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.32) 48%, rgba(255, 255, 255, 0.66) 100%);
+      --liquid-border: rgba(255, 255, 255, 0.94);
+      --liquid-shadow:
+        0 14px 28px -8px rgba(65, 52, 32, 0.24),
+        0 4px 10px -2px rgba(65, 52, 32, 0.12),
+        inset 0 2px 2px rgba(255, 255, 255, 1),
+        inset 0 -3px 5px rgba(85, 70, 45, 0.16),
+        inset 2px 0 5px rgba(100, 190, 255, 0.22),
+        inset -2px 0 5px rgba(255, 160, 90, 0.22);
+      --dial-bezel-a: #f5f1ea;
+      --dial-bezel-b: #b9b0a0;
+      --dial-center: radial-gradient(circle at 50% 25%, rgba(255, 255, 255, 0.95) 0%, rgba(226, 219, 206, 0.9) 100%);
+      --tick-color: rgba(45, 38, 28, 0.24);
+      --confirm-fill-text: #191612;
+      --divider: rgba(60, 48, 30, 0.1);
+      --orb-alpha: 0.34;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      transition: background 0.55s var(--ease-smooth), color 0.4s var(--ease-smooth);
+    }
+    /* Only on html: on body too, it becomes a scroll container and breaks the sticky topbar */
+    html { overflow-x: hidden; }
+
+    :is(.theme-track, .dial-wrap, .confirm-btn, .mini-switch, .fader-track):focus-visible,
+    :is(.g-check, .g-radio) input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+    /* Ambient Light Field behind the glass so refraction is visibly alive */
+    .ambient-field {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .ambient-orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(85px);
+      opacity: var(--orb-alpha);
+      transition: background 0.6s ease, opacity 0.5s ease;
+      will-change: transform;
+    }
+    .orb-1 {
+      width: 520px; height: 520px; top: -120px; left: 10%;
+      background: radial-gradient(circle, var(--accent), transparent 70%);
+      animation: drift1 16s ease-in-out infinite alternate;
+    }
+    .orb-2 {
+      width: 460px; height: 460px; bottom: -100px; right: 8%;
+      background: radial-gradient(circle, hsl(calc(var(--accent-h) + 140), 75%, 56%), transparent 70%);
+      animation: drift2 20s ease-in-out infinite alternate;
+    }
+    .orb-3 {
+      width: 340px; height: 340px; top: 42%; left: 46%;
+      background: radial-gradient(circle, var(--accent-bright), transparent 72%);
+      opacity: calc(var(--orb-alpha) * 0.6);
+      animation: drift3 14s ease-in-out infinite alternate;
+    }
+    @keyframes drift1 { from { transform: translate(0, 0) scale(1); } to { transform: translate(70px, 50px) scale(1.12); } }
+    @keyframes drift2 { from { transform: translate(0, 0) scale(1); } to { transform: translate(-80px, -45px) scale(1.15); } }
+    @keyframes drift3 { from { transform: translate(-40px, 20px) scale(0.95); } to { transform: translate(50px, -40px) scale(1.1); } }
+
+    /* Sharp detail for the lenses to bend; a soft glow alone looks the same bent or not */
+    .ambient-field::after {
+      content: ""; position: absolute; inset: 0;
+      background:
+        repeating-linear-gradient(90deg, var(--grid-line) 0 1px, transparent 1px 28px),
+        repeating-linear-gradient(0deg, var(--grid-line) 0 1px, transparent 1px 28px);
+    }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 22px 84px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Glossy surface, no refraction */
+    .liquid-surface {
+      background: var(--liquid-fill);
+      border: 1px solid var(--liquid-border);
+      box-shadow: var(--liquid-shadow);
+    }
+    /* Refracting glass. The script sets --lens to a filter built for the element's own shape
+       and adds .lens-on to <html>; without it these are plain frosted glass. */
+    .liquid-lens {
+      background: var(--liquid-fill);
+      border: 1px solid var(--liquid-border);
+      box-shadow: var(--liquid-shadow);
+      -webkit-backdrop-filter: blur(12px) saturate(180%);
+      backdrop-filter: blur(12px) saturate(180%);
+    }
+    .lens-on .liquid-lens {
+      background: var(--lens-fill);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: var(--lens, none);
+    }
+    /* The lens can sit over labels and icons because its centre is clear */
+    .lens-on .theme-puck, .lens-on .stage-pill { z-index: 3; }
+
+    /* Sticky Liquid-Glass Topbar */
+    .topbar {
+      position: sticky;
+      top: 12px;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 999px;
+    }
+    .topbar.liquid-lens, .lens-on .topbar.liquid-lens { background: var(--bar-tint); }
+
+    /* Wraps to several rows here, too tall to keep on screen */
+    @media (max-width: 780px) { .topbar { position: relative; top: 0; border-radius: 24px; } }
+
+    .brand {
+      display: flex; align-items: center; gap: 10px; padding-left: 6px;
+      font-size: 13px; font-weight: 600; letter-spacing: 0.01em;
+    }
+    .brand-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 0 12px var(--accent-glow);
+    }
+
+    .nav-filters { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .filter-chip {
+      appearance: none; border: 0; background: transparent; color: var(--text-muted);
+      font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+      transition: all 0.25s var(--ease-smooth);
+    }
+    .filter-chip:hover { color: var(--text); }
+    .filter-chip.active {
+      color: var(--text);
+      background: var(--liquid-fill);
+      border: 1px solid var(--liquid-border);
+      box-shadow: inset 0 1.5px 1px rgba(255,255,255,0.45), 0 4px 12px rgba(0,0,0,0.2);
+    }
+
+    .topbar-controls { display: flex; align-items: center; gap: 8px; }
+    .accent-picker {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 999px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+    }
+    .accent-swatch {
+      width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid transparent;
+      cursor: pointer; transition: transform 0.22s var(--ease-spring), border-color 0.2s ease; padding: 0;
+    }
+    .accent-swatch:hover { transform: scale(1.22); }
+    .accent-swatch.active { border-color: var(--text); transform: scale(1.12); }
+    .accent-swatch[data-set-accent="amber"]   { background: hsl(28, 95%, 58%); }
+    .accent-swatch[data-set-accent="cyan"]    { background: hsl(192, 92%, 54%); }
+    .accent-swatch[data-set-accent="emerald"] { background: hsl(152, 78%, 48%); }
+    .accent-swatch[data-set-accent="violet"]  { background: hsl(265, 90%, 66%); }
+
+    .glass-pill-btn {
+      appearance: none; border: 1px solid var(--liquid-border); background: var(--liquid-fill);
+      color: var(--text-muted); font-size: 12px; font-weight: 500; padding: 6px 12px; border-radius: 999px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--liquid-shadow);
+      transition: all 0.25s var(--ease-spring);
+    }
+    .glass-pill-btn:hover { color: var(--text); transform: translateY(-1px) scale(1.02); }
+    .glass-pill-btn:active { transform: scale(0.95); }
+    .glass-pill-btn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); }
+    .glass-pill-btn.on { color: var(--text); }
+    .glass-pill-btn.on .dot { background: var(--accent); box-shadow: 0 0 8px var(--accent-glow); }
+
+    .section-label {
+      display: flex; align-items: center; gap: 10px; padding: 8px 4px 0;
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--text-dim);
+    }
+    .section-label::after { content: ""; flex: 1; height: 1px; background: var(--divider); }
+
+    .bench-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    @media (max-width: 780px) { .bench-grid { grid-template-columns: 1fr; } }
+
+    .card {
+      position: relative;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 24px;
+      padding: 18px 22px 22px;
+      min-height: 224px;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
+      box-shadow: var(--card-shadow);
+      transition: background 0.5s var(--ease-smooth), border-color 0.5s ease, box-shadow 0.5s ease;
+      overflow: hidden;
+    }
+    .card.hidden-cat, .bench-grid.hidden-cat, .section-label.hidden-cat { display: none; }
+    .card-wide { grid-column: 1 / -1; min-height: 164px; }
+    .card-allow-overflow { overflow: visible; z-index: 5; }
+
+    .card-header {
+      position: relative; z-index: 2;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; font-weight: 500; letter-spacing: 0.01em;
+    }
+    .card-title { color: var(--text-muted); }
+    .card-status { color: var(--text-muted); font-variant-numeric: tabular-nums; transition: color 0.25s ease; }
+    .card-status.highlight { color: var(--accent); }
+
+    .card-body {
+      position: relative; z-index: 2;
+      flex: 1; display: flex; align-items: center; justify-content: center; width: 100%;
+    }
+    .card-body.col { flex-direction: column; align-items: stretch; justify-content: center; gap: 14px; }
+
+    /* 1. THEME TOGGLE (Viscous Droplet Puck + Magnified Rib Refraction) */
+    .theme-track {
+      position: relative;
+      width: 244px; height: 102px; border-radius: 999px;
+      background-color: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+      cursor: pointer; overflow: hidden;
+    }
+    .theme-track::before {
+      content: ""; position: absolute; inset: 0;
+      background-image: repeating-linear-gradient(90deg, var(--rib-light) 0px, var(--rib-light) 1.5px, transparent 1.5px, transparent 6px);
+      pointer-events: none;
+    }
+    .theme-icon-slot {
+      position: relative; z-index: 2; display: flex; align-items: center; justify-content: center;
+      color: var(--text-muted); transition: color 0.35s ease, transform 0.42s var(--ease-spring); pointer-events: none;
+    }
+    .theme-puck {
+      position: absolute; top: 7px; left: 7px; width: 112px; height: 86px; border-radius: 999px;
+      z-index: 1;
+      cursor: grab;
+      overflow: hidden;
+      will-change: transform;
+    }
+    .theme-puck::before {
+      content: ""; position: absolute; inset: 0; border-radius: inherit;
+      background: radial-gradient(90% 34% at 50% 3%, rgba(255,255,255,0.32), transparent 70%);
+    }
+    /* Sideways drags are ours, vertical swipes still scroll the page */
+    .theme-track, .stage-track { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+    .dragging, .dragging * { cursor: grabbing !important; }
+
+    [data-theme="dark"] .theme-icon-slot.moon { color: #fff; transform: scale(1.08); filter: drop-shadow(0 0 10px rgba(255,255,255,0.45)); }
+    [data-theme="light"] .theme-icon-slot.sun { color: #1c1914; transform: scale(1.08); }
+
+    /* 2. STAGE SEGMENTED CONTROL (Viscous Sliding Pill) */
+    .stage-track {
+      position: relative; width: min(100%, 348px); height: 58px; padding: 6px; border-radius: 999px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      display: grid; grid-template-columns: repeat(4, 1fr); align-items: center;
+    }
+    .stage-pill {
+      position: absolute; top: 6px; left: 6px;
+      width: calc((100% - 12px) / 4); height: calc(100% - 12px);
+      border-radius: 999px; pointer-events: none;
+      will-change: transform;
+    }
+    .stage-btn {
+      position: relative; z-index: 2; appearance: none; border: 0; background: transparent;
+      color: var(--text-muted); font-size: 13px; font-weight: 500; height: 100%; border-radius: 999px; cursor: pointer;
+      transition: color 0.25s ease;
+    }
+    .stage-btn:hover, .stage-btn.active { color: var(--text); }
+    .stage-btn.active { font-weight: 600; }
+
+    /* 3. LEVEL ROTARY DIAL */
+    .dial-wrap {
+      position: relative; width: 176px; height: 176px;
+      display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none;
+    }
+    .dial-wrap:active { cursor: grabbing; }
+    .dial-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .dial-glow-arc { transition: stroke-dashoffset 0.12s linear, stroke 0.3s ease; filter: drop-shadow(0 0 9px var(--accent-glow)); }
+    .dial-knob {
+      position: relative; width: 112px; height: 112px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      background: conic-gradient(from 0deg, var(--dial-bezel-a), var(--dial-bezel-b), var(--dial-bezel-a), var(--dial-bezel-b), var(--dial-bezel-a));
+      box-shadow: 0 14px 28px -6px rgba(0,0,0,0.65), inset 0 1.5px 1px rgba(255,255,255,0.42), inset 0 -2px 4px rgba(0,0,0,0.45);
+    }
+    .dial-knob::before {
+      content: ""; position: absolute; inset: 2px; border-radius: 50%;
+      background: repeating-conic-gradient(from 0deg, rgba(255,255,255,0.18) 0deg 2deg, rgba(0,0,0,0.28) 2deg 4deg);
+      -webkit-mask: radial-gradient(circle, transparent 41px, #000 42px);
+      mask: radial-gradient(circle, transparent 41px, #000 42px);
+    }
+    .dial-rotor { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; transition: transform 0.1s ease-out; }
+    .dial-pointer {
+      position: absolute; top: 7px; left: 50%; width: 3px; height: 9px; border-radius: 2px;
+      transform: translateX(-50%); background: var(--accent); box-shadow: 0 0 10px var(--accent-glow);
+    }
+    .dial-center {
+      position: relative; z-index: 2; width: 80px; height: 80px; border-radius: 50%;
+      background: var(--dial-center); border: 1px solid var(--liquid-border);
+      box-shadow: inset 0 2px 8px rgba(0,0,0,0.45), inset 0 1px 1px rgba(255,255,255,0.35), 0 4px 10px rgba(0,0,0,0.35);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 27px; font-weight: 500; font-variant-numeric: tabular-nums;
+    }
+
+    /* 4. HOLD TO CONFIRM (Liquid Wave Meniscus) */
+    .confirm-btn {
+      position: relative; width: min(100%, 272px); height: 76px; border-radius: 999px;
+      border: 1px solid var(--liquid-border); background-color: var(--well-bg);
+      box-shadow: var(--liquid-shadow); cursor: pointer; overflow: hidden;
+      display: flex; align-items: center; justify-content: center; padding: 0; outline: none;
+      transition: transform 0.25s var(--ease-spring), box-shadow 0.3s ease, border-color 0.3s ease;
+    }
+    .confirm-btn:hover { transform: translateY(-1.5px) scale(1.015); }
+    .confirm-btn.holding { transform: scale(0.975); }
+    .confirm-btn.confirmed { border-color: var(--accent); box-shadow: 0 0 36px -4px var(--accent-glow), var(--liquid-shadow); }
+    .confirm-ribs {
+      position: absolute; inset: 0;
+      background-image: repeating-linear-gradient(90deg, var(--rib-light) 0px, var(--rib-light) 1.5px, transparent 1.5px, transparent 6px);
+      pointer-events: none;
+    }
+    .confirm-fill {
+      position: absolute; top: 0; left: 0; bottom: 0; width: 0%;
+      background: linear-gradient(90deg, var(--accent-deep) 0%, var(--accent) 62%, var(--accent-bright) 100%);
+      box-shadow: 8px 0 28px var(--accent-glow); pointer-events: none;
+    }
+    /* Animated sloshing wave edge on the liquid fill */
+    .confirm-wave {
+      position: absolute; top: -15%; right: -14px; width: 28px; height: 130%;
+      fill: var(--accent-bright);
+      filter: drop-shadow(0 0 8px var(--accent-glow));
+      animation: waveSlosh 1.2s ease-in-out infinite alternate;
+      opacity: 0.92;
+    }
+    @keyframes waveSlosh {
+      0% { transform: translateY(-4px) scaleX(0.92); }
+      100% { transform: translateY(4px) scaleX(1.08); }
+    }
+    .confirm-glass-cap {
+      position: absolute; inset: 0; border-radius: inherit;
+      background: linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.04) 44%, rgba(0,0,0,0.22) 100%);
+      box-shadow: inset 0 2px 2px rgba(255,255,255,0.45), inset 0 -3px 5px rgba(0,0,0,0.32);
+      pointer-events: none;
+    }
+    .confirm-label { position: relative; z-index: 2; font-size: 14px; font-weight: 500; color: var(--text); }
+    .confirm-label-fill {
+      position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 600; color: var(--confirm-fill-text);
+      clip-path: inset(0 100% 0 0); pointer-events: none;
+    }
+
+    /* 5. LIQUID BUTTONS */
+    .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: center; }
+    .g-btn {
+      position: relative; overflow: hidden;
+      appearance: none; border: 1px solid var(--liquid-border); background: var(--liquid-fill);
+      color: var(--text); font-size: 13px; font-weight: 500; padding: 10px 18px;
+      border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+      box-shadow: var(--liquid-shadow);
+      transition: transform 0.28s var(--ease-spring), box-shadow 0.28s ease, border-color 0.25s ease;
+    }
+    .g-btn:hover { transform: translateY(-2px) scale(1.03); }
+    .g-btn:active { transform: scale(0.94); }
+    .g-btn.primary {
+      background: linear-gradient(170deg, var(--accent-bright) 0%, var(--accent) 55%, var(--accent-deep) 100%);
+      color: var(--confirm-fill-text);
+      border-color: rgba(255, 255, 255, 0.48);
+      box-shadow: 0 12px 26px -6px var(--accent-glow), inset 0 2px 2px rgba(255,255,255,0.65), inset 0 -2px 3px rgba(0,0,0,0.2);
+      font-weight: 600;
+    }
+    .g-btn.ghost { background: transparent; border-color: var(--card-border); box-shadow: none; color: var(--text-muted); }
+    .g-btn.ghost:hover { color: var(--text); background: var(--well-bg); }
+    .g-btn.danger { border-color: rgba(244, 63, 94, 0.42); color: var(--danger); }
+    .g-btn.danger:hover { box-shadow: 0 10px 24px -6px var(--danger-glow), var(--liquid-shadow); }
+    .g-btn.icon-only { width: 42px; height: 42px; padding: 0; justify-content: center; }
+
+    .spinner {
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid currentColor; border-top-color: transparent;
+      animation: spin 0.7s linear infinite; display: none;
+    }
+    .g-btn.loading .spinner { display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* 6. MINI SWITCHES, CHECKBOXES, RADIOS */
+    .controls-stack { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+    .control-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--text); }
+    .mini-switch {
+      position: relative; width: 54px; height: 30px; border-radius: 999px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      cursor: pointer; transition: background 0.3s ease; flex-shrink: 0;
+    }
+    .mini-switch::after {
+      content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
+      background: var(--liquid-fill); border: 1px solid var(--liquid-border); box-shadow: var(--liquid-shadow);
+      transition: transform 0.4s var(--ease-spring), background 0.3s ease;
+    }
+    .mini-switch.on { background: var(--accent-soft); border-color: var(--accent); }
+    .mini-switch.on::after { transform: translateX(24px); background: var(--accent); }
+
+    .check-radio-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .g-check, .g-radio { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--text-muted); }
+    .g-check, .g-radio { position: relative; }
+    .g-check input, .g-radio input { position: absolute; width: 20px; height: 20px; margin: 0; opacity: 0; cursor: pointer; }
+    .g-check-box {
+      width: 20px; height: 20px; border-radius: 7px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      display: flex; align-items: center; justify-content: center; transition: all 0.25s var(--ease-spring);
+    }
+    .g-check input:checked + .g-check-box { background: var(--accent); border-color: var(--accent-bright); box-shadow: 0 0 14px var(--accent-glow); }
+    .g-check-box svg { width: 12px; height: 12px; stroke: var(--confirm-fill-text); stroke-width: 2.6; fill: none; opacity: 0; transform: scale(0.5); transition: all 0.22s var(--ease-spring); }
+    .g-check input:checked + .g-check-box svg { opacity: 1; transform: scale(1); }
+    .g-check input:checked ~ span, .g-radio input:checked ~ span { color: var(--text); }
+
+    .g-radio-dot {
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      display: flex; align-items: center; justify-content: center; transition: all 0.25s ease;
+    }
+    .g-radio-dot::after {
+      content: ""; width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 0 10px var(--accent-glow);
+      transform: scale(0); transition: transform 0.28s var(--ease-spring);
+    }
+    .g-radio input:checked + .g-radio-dot { border-color: var(--accent); }
+    .g-radio input:checked + .g-radio-dot::after { transform: scale(1); }
+
+    /* 7. INPUTS & SEARCH */
+    .g-input-wrap {
+      position: relative; display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 44px; border-radius: 14px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .g-input-wrap:focus-within { border-color: var(--accent); box-shadow: var(--well-shadow), 0 0 0 3px var(--accent-soft); }
+    .g-input-wrap svg { color: var(--text-dim); flex-shrink: 0; }
+    .g-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13px; font-family: inherit; }
+    .g-input::placeholder { color: var(--text-dim); }
+    .input-action { appearance: none; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 11px; padding: 4px 8px; border-radius: 8px; }
+    .input-action:hover { color: var(--text); background: var(--card-bg); }
+
+    /* 8. SELECT & CHIPS */
+    .g-select { position: relative; width: 100%; }
+    .g-select-trigger {
+      width: 100%; height: 44px; padding: 0 14px; border-radius: 14px;
+      background: var(--liquid-fill); border: 1px solid var(--liquid-border); box-shadow: var(--liquid-shadow);
+      color: var(--text); font-size: 13px; font-weight: 500;
+      display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+    }
+    .g-select.open .g-select-trigger { border-color: var(--accent); }
+    .g-select-chevron { transition: transform 0.28s var(--ease-spring); color: var(--text-muted); }
+    .g-select.open .g-select-chevron { transform: rotate(180deg); }
+    .g-select-menu {
+      position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 30;
+      padding: 6px; border-radius: 16px;
+      background: var(--surface-elevated); border: 1px solid var(--liquid-border);
+      box-shadow: 0 24px 48px -10px rgba(0,0,0,0.65);
+      backdrop-filter: blur(26px) saturate(180%); -webkit-backdrop-filter: blur(26px) saturate(180%);
+      opacity: 0; transform: translateY(-6px) scale(0.97); pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.28s var(--ease-spring);
+    }
+    .g-select.open .g-select-menu { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .g-select-opt { padding: 9px 12px; border-radius: 10px; font-size: 13px; color: var(--text-muted); cursor: pointer; }
+    .g-select-opt:hover { background: var(--well-bg); color: var(--text); }
+    .g-select-opt.selected { color: var(--accent); font-weight: 600; }
+
+    .chips-wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .g-chip {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 12px; font-weight: 500;
+      background: var(--liquid-fill); border: 1px solid var(--liquid-border); box-shadow: var(--liquid-shadow);
+    }
+    .g-chip button { appearance: none; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 0; font-size: 14px; line-height: 1; }
+    .g-chip button:hover { color: var(--text); }
+
+    /* 9. PRECISION SLIDER & STEPPER */
+    .fader-track {
+      position: relative; height: 42px; border-radius: 999px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+      cursor: ew-resize; overflow: hidden; touch-action: none;
+    }
+    .fader-track::after {
+      content: ""; position: absolute; top: 13px; bottom: 13px; left: 4%; right: 4%;
+      background: repeating-linear-gradient(90deg, var(--text-muted) 0 1px, transparent 1px 2.5%);
+      opacity: 0.55; pointer-events: none;
+    }
+    .fader-thumb { z-index: 2; }
+    .fader-fill {
+      position: absolute; top: 4px; bottom: 4px; left: 4px; width: 64%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent-soft), var(--accent));
+      box-shadow: 0 0 18px var(--accent-soft); pointer-events: none;
+    }
+    .fader-thumb {
+      position: absolute; top: 4px; bottom: 4px; width: 54px; border-radius: 999px;
+      transform: translateX(-50%); pointer-events: none;
+    }
+    .stepper {
+      display: inline-flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+    }
+    .stepper button {
+      width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--liquid-border);
+      background: var(--liquid-fill); color: var(--text); font-size: 16px; cursor: pointer;
+      box-shadow: var(--liquid-shadow); transition: transform 0.2s var(--ease-spring);
+    }
+    .stepper button:active { transform: scale(0.88); }
+    .stepper span { min-width: 48px; text-align: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    /* 10. TABS & BREADCRUMBS */
+    .g-tabs {
+      position: relative; display: inline-flex; gap: 4px; padding: 4px; border-radius: 14px;
+      background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow);
+    }
+    .g-tab-ind {
+      position: absolute; top: 4px; bottom: 4px; left: 4px; border-radius: 10px;
+      pointer-events: none;
+      transition: transform 0.42s var(--ease-spring), width 0.42s var(--ease-spring);
+    }
+    .g-tab {
+      position: relative; z-index: 2; appearance: none; border: 0; background: transparent;
+      color: var(--text-muted); font-size: 12.5px; font-weight: 500; padding: 8px 14px; cursor: pointer; border-radius: 10px;
+    }
+    .g-tab.active { color: var(--text); }
+    .tab-panel { padding: 12px 14px; border-radius: 14px; background: var(--well-bg); border: 1px solid var(--well-border); font-size: 12.5px; color: var(--text-muted); line-height: 1.5; }
+    .breadcrumbs { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
+    .breadcrumbs a { color: var(--text-muted); text-decoration: none; }
+    .breadcrumbs a:hover { color: var(--accent); }
+    .breadcrumbs .current { color: var(--text); font-weight: 500; }
+
+    /* 11. ACCORDION */
+    .acc-list { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+    .acc-item { border-radius: 14px; background: var(--well-bg); border: 1px solid var(--well-border); overflow: hidden; }
+    .acc-item.open { border-color: var(--liquid-border); }
+    .acc-head {
+      width: 100%; appearance: none; border: 0; background: transparent; color: var(--text);
+      padding: 12px 14px; font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+    }
+    .acc-head svg { transition: transform 0.3s var(--ease-spring); color: var(--text-muted); }
+    .acc-item.open .acc-head svg { transform: rotate(180deg); color: var(--accent); }
+    .acc-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.32s var(--ease-smooth); }
+    .acc-item.open .acc-body { grid-template-rows: 1fr; }
+    .acc-inner { overflow: hidden; font-size: 12.5px; color: var(--text-muted); padding: 0 14px; line-height: 1.5; }
+    .acc-item.open .acc-inner { padding-bottom: 12px; }
+
+    /* 12. BADGES, AVATARS & PROGRESS */
+    .status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 500; background: var(--well-bg); border: 1px solid var(--well-border); }
+    .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 10px var(--success-glow); animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.85); } }
+    .avatar-stack { display: flex; align-items: center; }
+    .avatar {
+      width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--bg);
+      display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 600; margin-left: -8px;
+    }
+    .avatar:first-child { margin-left: 0; }
+    .prog-bar { width: 100%; height: 12px; border-radius: 999px; background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow); overflow: hidden; padding: 2px; }
+    .prog-bar-fill { height: 100%; width: 72%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-deep), var(--accent-bright)); box-shadow: 0 0 14px var(--accent-glow); transition: width 0.45s var(--ease-smooth); }
+
+    /* 13. HARNESS APPROVAL CARD */
+    .approval-box { width: 100%; padding: 14px 16px; border-radius: 16px; background: var(--well-bg); border: 1px solid var(--well-border); box-shadow: var(--well-shadow); display: flex; flex-direction: column; gap: 10px; }
+    .approval-cmd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--accent-bright); padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.25); border: 1px solid var(--divider); overflow-x: auto; }
+    [data-theme="light"] .approval-cmd { background: rgba(255,255,255,0.55); color: var(--accent-deep); }
+    .approval-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+    /* 14. TOOLTIP & MODAL & TOASTS */
+    .tooltip-wrap { position: relative; display: inline-flex; }
+    .tooltip-bubble {
+      position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%) translateY(4px);
+      padding: 6px 11px; border-radius: 10px; font-size: 11.5px; white-space: nowrap;
+      background: var(--surface-elevated); border: 1px solid var(--liquid-border); box-shadow: var(--liquid-shadow);
+      backdrop-filter: blur(18px); opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.25s var(--ease-spring);
+    }
+    .tooltip-wrap:hover .tooltip-bubble { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .toast-stack { position: fixed; bottom: 20px; right: 20px; z-index: 60; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+    .toast {
+      pointer-events: auto; min-width: 240px; max-width: 320px; padding: 12px 16px; border-radius: 16px;
+      background: var(--surface-elevated); border: 1px solid var(--liquid-border);
+      box-shadow: var(--liquid-shadow); backdrop-filter: blur(24px) saturate(180%);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px;
+      animation: toastIn 0.36s var(--ease-spring);
+    }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(14px) scale(0.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,0.45); backdrop-filter: blur(12px);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+      opacity: 0; pointer-events: none; transition: opacity 0.28s ease;
+    }
+    .modal-backdrop.open { opacity: 1; pointer-events: auto; }
+    .modal-card {
+      width: min(100%, 420px); padding: 22px; border-radius: 24px;
+      background: var(--surface-elevated); border: 1px solid var(--liquid-border);
+      box-shadow: 0 32px 64px -16px rgba(0,0,0,0.75), inset 0 2px 2px rgba(255,255,255,0.4);
+      transform: scale(0.92) translateY(12px); transition: transform 0.38s var(--ease-spring);
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .modal-backdrop.open .modal-card { transform: scale(1) translateY(0); }
+    .modal-card h3 { margin: 0; font-size: 16px; font-weight: 600; }
+    .modal-card p { margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <!-- The script puts one lens filter per glass control in here -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none;" aria-hidden="true"><defs id="lensDefs"></defs></svg>
+
+  <!-- Ambient Light Field behind glass -->
+  <div class="ambient-field" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+
+  <main class="page">
+    <header class="topbar liquid-lens">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Glass bench</span>
+      </div>
+
+      <nav class="nav-filters" aria-label="Component categories">
+        <button class="filter-chip active" data-filter="all" type="button">All</button>
+        <button class="filter-chip" data-filter="tactile" type="button">Tactile</button>
+        <button class="filter-chip" data-filter="inputs" type="button">Inputs</button>
+        <button class="filter-chip" data-filter="nav" type="button">Navigation</button>
+        <button class="filter-chip" data-filter="feedback" type="button">Feedback</button>
+      </nav>
+
+      <div class="topbar-controls">
+        <div class="accent-picker" role="group" aria-label="Accent color">
+          <button class="accent-swatch active" data-set-accent="amber" title="Amber"></button>
+          <button class="accent-swatch" data-set-accent="cyan" title="Cyan"></button>
+          <button class="accent-swatch" data-set-accent="emerald" title="Emerald"></button>
+          <button class="accent-swatch" data-set-accent="violet" title="Violet"></button>
+        </div>
+
+        <button id="soundToggle" class="glass-pill-btn on" type="button" aria-pressed="true">
+          <span class="dot"></span>
+          <span id="soundLabel">Sound On</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="section-label">Core Tactile Bench</div>
+    <section class="bench-grid">
+      <!-- 1. Theme Toggle -->
+      <article class="card" data-cat="tactile">
+        <div class="card-header">
+          <span class="card-title">Theme</span>
+          <span class="card-status" id="themeStatus">Dark</span>
+        </div>
+        <div class="card-body">
+          <div id="themeSwitch" class="theme-track" role="switch" aria-checked="true" tabindex="0">
+            <div id="themePuck" class="theme-puck liquid-lens"></div>
+            <div class="theme-icon-slot sun">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+              </svg>
+            </div>
+            <div class="theme-icon-slot moon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20.354 15.354A9 9 0 0 1 8.646 3.646 9.003 9.003 0 0 0 12 21a9.003 9.003 0 0 0 8.354-5.646Z"></path>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 2. Stage Segmented Control -->
+      <article class="card" data-cat="tactile">
+        <div class="card-header">
+          <span class="card-title">Stage</span>
+          <span class="card-status" id="stageStatus">Ship</span>
+        </div>
+        <div class="card-body">
+          <div id="stageTrack" class="stage-track" role="tablist">
+            <div id="stagePill" class="stage-pill liquid-lens"></div>
+            <button class="stage-btn" data-stage="0" type="button">Draft</button>
+            <button class="stage-btn" data-stage="1" type="button">Review</button>
+            <button class="stage-btn active" data-stage="2" type="button">Ship</button>
+            <button class="stage-btn" data-stage="3" type="button">Live</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- 3. Level Rotary Dial -->
+      <article class="card" data-cat="tactile">
+        <div class="card-header">
+          <span class="card-title">Level</span>
+          <span class="card-status" id="levelStatus">Step 9 of 20</span>
+        </div>
+        <div class="card-body">
+          <div id="dialWrap" class="dial-wrap" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="45">
+            <svg class="dial-svg" viewBox="0 0 176 176">
+              <g id="dialTicks"></g>
+              <circle cx="88" cy="88" r="69" fill="none" stroke="var(--tick-color)" stroke-width="3" stroke-dasharray="325 434" stroke-linecap="round" transform="rotate(135 88 88)" />
+              <circle id="dialArc" class="dial-glow-arc" cx="88" cy="88" r="69" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-dasharray="325 434" stroke-dashoffset="179" stroke-linecap="round" transform="rotate(135 88 88)" />
+            </svg>
+            <div class="dial-knob">
+              <div id="dialRotor" class="dial-rotor"><span class="dial-pointer"></span></div>
+              <div id="dialValue" class="dial-center">45</div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 4. Hold to Confirm -->
+      <article class="card" data-cat="tactile">
+        <div class="card-header">
+          <span class="card-title">Confirm</span>
+          <span class="card-status" id="confirmStatus">0%</span>
+        </div>
+        <div class="card-body">
+          <button id="confirmBtn" class="confirm-btn" type="button">
+            <span class="confirm-ribs"></span>
+            <span id="confirmFill" class="confirm-fill">
+              <svg class="confirm-wave" viewBox="0 0 28 120" preserveAspectRatio="none">
+                <path d="M0,0 Q14,30 6,60 T12,120 L0,120 Z" />
+              </svg>
+            </span>
+            <span class="confirm-glass-cap"></span>
+            <span id="confirmLabel" class="confirm-label">Hold to confirm</span>
+            <span id="confirmLabelFill" class="confirm-label-fill">Hold to confirm</span>
+          </button>
+        </div>
+      </article>
+    </section>
+
+    <div class="section-label">Buttons, Switches &amp; Inputs</div>
+    <section class="bench-grid">
+      <!-- 5. Glass Buttons -->
+      <article class="card" data-cat="tactile">
+        <div class="card-header">
+          <span class="card-title">Buttons &amp; Actions</span>
+          <span class="card-status" id="btnStatus">Idle</span>
+        </div>
+        <div class="card-body col">
+          <div class="btn-row">
+            <button class="g-btn primary" type="button" id="asyncBtn">
+              <span class="spinner"></span>
+              <span>Deploy</span>
+            </button>
+            <button class="g-btn" type="button" data-ping="Secondary">Frosted</button>
+            <button class="g-btn ghost" type="button" data-ping="Ghost">Ghost</button>
+            <button class="g-btn danger" type="button" data-ping="Revoked">Revoke</button>
+          </div>
+          <div class="btn-row">
+            <button class="g-btn icon-only" type="button" title="Command" data-ping="Command">&#8984;</button>
+            <button class="g-btn icon-only" type="button" title="Add" data-ping="Added">+</button>
+            <div class="tooltip-wrap">
+              <button class="g-btn icon-only" type="button" title="Spark" data-ping="Spark">&#10022;</button>
+              <span class="tooltip-bubble">Liquid Tooltip</span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 6. Switches, Checkboxes & Radios -->
+      <article class="card" data-cat="inputs">
+        <div class="card-header">
+          <span class="card-title">Switches, Checkboxes &amp; Radios</span>
+          <span class="card-status" id="switchStatus">2 Active</span>
+        </div>
+        <div class="card-body col">
+          <div class="controls-stack">
+            <div class="control-line">
+              <span>Auto-approve safe reads</span>
+              <div class="mini-switch on" role="switch" aria-checked="true" tabindex="0"></div>
+            </div>
+            <div class="control-line">
+              <span>Stream tool output</span>
+              <div class="mini-switch" role="switch" aria-checked="false" tabindex="0"></div>
+            </div>
+          </div>
+          <div class="check-radio-row">
+            <label class="g-check">
+              <input type="checkbox" checked />
+              <span class="g-check-box"><svg viewBox="0 0 16 16"><polyline points="3 8.5 6.5 12 13 4.5" /></svg></span>
+              <span>Undoable</span>
+            </label>
+            <label class="g-radio">
+              <input type="radio" name="mode" checked />
+              <span class="g-radio-dot"></span>
+              <span>Local</span>
+            </label>
+            <label class="g-radio">
+              <input type="radio" name="mode" />
+              <span class="g-radio-dot"></span>
+              <span>Sandbox</span>
+            </label>
+          </div>
+        </div>
+      </article>
+
+      <!-- 7. Text & Search Inputs -->
+      <article class="card" data-cat="inputs">
+        <div class="card-header">
+          <span class="card-title">Text, Search &amp; Secret Inputs</span>
+          <span class="card-status" id="inputStatus">Ready</span>
+        </div>
+        <div class="card-body col">
+          <div class="g-input-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="searchInput" class="g-input" type="text" placeholder="Search tools, notes, or commands..." />
+            <button id="clearSearch" class="input-action" type="button">Clear</button>
+          </div>
+          <div class="g-input-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <input id="secretInput" class="g-input" type="password" value="sk-atomic-glass-9421" />
+            <button id="toggleSecret" class="input-action" type="button">Show</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- 8. Custom Select & Tags -->
+      <article class="card card-allow-overflow" data-cat="inputs">
+        <div class="card-header">
+          <span class="card-title">Select &amp; Chips</span>
+          <span class="card-status" id="selectStatus">4B Local</span>
+        </div>
+        <div class="card-body col">
+          <div id="glassSelect" class="g-select">
+            <button class="g-select-trigger" type="button">
+              <span id="selectValue">4B Local (Ollama)</span>
+              <svg class="g-select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="g-select-menu">
+              <div class="g-select-opt selected" data-val="4B Local (Ollama)">4B Local (Ollama)</div>
+              <div class="g-select-opt" data-val="Hydrogen Medium">Hydrogen Medium</div>
+              <div class="g-select-opt" data-val="Cloud Sandbox">Cloud Sandbox</div>
+            </div>
+          </div>
+          <div class="chips-wrap" id="chipsWrap">
+            <span class="g-chip">liquid-glass <button type="button">&times;</button></span>
+            <span class="g-chip">refraction <button type="button">&times;</button></span>
+            <span class="g-chip">atomic-ui <button type="button">&times;</button></span>
+          </div>
+        </div>
+      </article>
+
+      <!-- 9. Precision Slider & Stepper -->
+      <article class="card card-wide" data-cat="inputs">
+        <div class="card-header">
+          <span class="card-title">Precision Fader &amp; Numeric Stepper</span>
+          <span class="card-status" id="faderReadout">64%</span>
+        </div>
+        <div class="card-body">
+          <div style="display:grid; grid-template-columns: 1fr auto; gap: 20px; width:100%; align-items:center;">
+            <div id="faderTrack" class="fader-track" role="slider" aria-valuemin="4" aria-valuemax="96" aria-valuenow="64" tabindex="0">
+              <div id="faderFill" class="fader-fill"></div>
+              <div id="faderThumb" class="fader-thumb liquid-lens" style="left: 64%;"></div>
+            </div>
+            <div class="stepper">
+              <button id="stepDec" type="button">&minus;</button>
+              <span id="stepVal">12</span>
+              <button id="stepInc" type="button">+</button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <div class="section-label">Navigation, Overlays &amp; Harness Feedback</div>
+    <section class="bench-grid">
+      <!-- 10. Tabs & Breadcrumbs -->
+      <article class="card" data-cat="nav">
+        <div class="card-header">
+          <span class="card-title">Tabs &amp; Breadcrumbs</span>
+          <span class="card-status" id="tabStatus">Overview</span>
+        </div>
+        <div class="card-body col">
+          <div class="breadcrumbs">
+            <a href="#top">Atomic</a> <span>/</span>
+            <a href="#top">Apps</a> <span>/</span>
+            <span class="current">Glass Bench</span>
+          </div>
+          <div id="glassTabs" class="g-tabs">
+            <div id="tabInd" class="g-tab-ind liquid-surface"></div>
+            <button class="g-tab active" data-tab="Overview" type="button">Overview</button>
+            <button class="g-tab" data-tab="Refraction" type="button">Refraction</button>
+            <button class="g-tab" data-tab="Motion" type="button">Motion</button>
+          </div>
+          <div id="tabPanel" class="tab-panel">
+            Clear glass that bends light at its rim, on flat cards.
+          </div>
+        </div>
+      </article>
+
+      <!-- 11. Accordion -->
+      <article class="card" data-cat="nav">
+        <div class="card-header">
+          <span class="card-title">Accordion</span>
+          <span class="card-status">Collapsible</span>
+        </div>
+        <div class="card-body col">
+          <div class="acc-list">
+            <div class="acc-item open">
+              <button class="acc-head" type="button">
+                <span>Optical Refraction</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="acc-body"><div class="acc-inner">The top bar, theme puck, stage pill and fader thumb bend whatever passes under their rims.</div></div>
+            </div>
+            <div class="acc-item">
+              <button class="acc-head" type="button">
+                <span>Viscous Droplet Stretch</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="acc-body"><div class="acc-inner">The puck and pill ride a spring, so they stretch with their speed and carry the momentum of a flick.</div></div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 12. Progress, Badges & Avatars -->
+      <article class="card" data-cat="feedback">
+        <div class="card-header">
+          <span class="card-title">Status, Avatars &amp; Progress</span>
+          <span class="card-status highlight" id="progLabel">72%</span>
+        </div>
+        <div class="card-body col">
+          <div class="status-row">
+            <span class="badge"><span class="pulse-dot"></span> Harness Online</span>
+            <div class="avatar-stack">
+              <span class="avatar liquid-surface">AT</span>
+              <span class="avatar liquid-surface">UI</span>
+              <span class="avatar liquid-surface">+3</span>
+            </div>
+          </div>
+          <div class="prog-bar"><div id="progFill" class="prog-bar-fill"></div></div>
+          <div class="btn-row" style="justify-content:flex-start;">
+            <button class="g-btn" id="bumpProg" type="button">Advance Progress</button>
+          </div>
+        </div>
+      </article>
+
+      <!-- 13. Harness Approval & Overlays -->
+      <article class="card" data-cat="feedback">
+        <div class="card-header">
+          <span class="card-title">Approval Card, Toasts &amp; Modal</span>
+          <span class="card-status" id="approvalStatus">Pending</span>
+        </div>
+        <div class="card-body col">
+          <div class="approval-box">
+            <div class="approval-cmd">git commit -m "feat(ui): liquid glass tokens"</div>
+            <div class="approval-actions">
+              <button class="g-btn ghost" id="denyBtn" type="button">Deny</button>
+              <button class="g-btn primary" id="approveBtn" type="button">Approve</button>
+            </div>
+          </div>
+          <div class="btn-row" style="justify-content:flex-start;">
+            <button class="g-btn" id="spawnToast" type="button">Spawn Toast</button>
+            <button class="g-btn" id="openModal" type="button">Open Modal</button>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <div id="modalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <h3 id="modalTitle">Liquid-Glass Dialog</h3>
+      <p>Frosted backdrop, top-edge highlight, and spring scale entrance. Press Escape or click outside to dismiss.</p>
+      <div class="approval-actions">
+        <button class="g-btn ghost" id="closeModal" type="button">Cancel</button>
+        <button class="g-btn primary" id="confirmModal" type="button">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const root = document.documentElement;
+
+      // ---------- Liquid Lens ----------
+      // Only Chromium renders SVG filters in backdrop-filter. The others still claim support
+      // through CSS.supports, so the engine has to be checked by name.
+      const canRefract = /\bChrome\/\d/.test(navigator.userAgent);
+
+      // How far a ray lands from where it entered, t = 0 at the rim to 1 where the glass is flat.
+      // The rim is a convex squircle; light bends by Snell's law with glass at n = 1.5.
+      function rimBend(t) {
+        const u = 1 - Math.max(t, 0.02);
+        const height = (1 - u ** 4) ** 0.25;
+        const tilt = Math.atan(u ** 3 / (1 - u ** 4) ** 0.75);
+        return Math.tan(tilt - Math.asin(Math.sin(tilt) / 1.5)) * (height + 0.6);
+      }
+      const BEND_STEPS = 256;
+      const bendTable = Array.from({ length: BEND_STEPS + 1 }, (_, i) => rimBend(i / BEND_STEPS));
+      const bendMax = Math.max(...bendTable);
+
+      function toUrl(img) {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width; canvas.height = img.height;
+        canvas.getContext("2d").putImageData(img, 0, 0);
+        return canvas.toDataURL();
+      }
+      // bend: red and green hold the x and y shift, mid-grey is none. mask: white at the rim, black in
+      // the flat middle. Two images, because display colour conversion leaks one channel into another.
+      function lensMaps(w, h, radius, rim) {
+        const bendImg = new ImageData(w, h), maskImg = new ImageData(w, h);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const px = x + 0.5 - w / 2, py = y + 0.5 - h / 2;
+            const qx = Math.abs(px) - (w / 2 - radius), qy = Math.abs(py) - (h / 2 - radius);
+            const ox = Math.max(qx, 0), oy = Math.max(qy, 0), len = Math.hypot(ox, oy);
+            const inside = radius - len - Math.min(Math.max(qx, qy), 0);
+            let nx, ny;
+            if (len > 0) { nx = (ox / len) * Math.sign(px); ny = (oy / len) * Math.sign(py); }
+            else if (qx > qy) { nx = Math.sign(px); ny = 0; }
+            else { nx = 0; ny = Math.sign(py); }
+            const t = Math.max(0, Math.min(1, inside / rim));
+            const bend = bendTable[Math.round(t * BEND_STEPS)] / bendMax;
+            const i = (y * w + x) * 4;
+            bendImg.data.set([127.5 - nx * bend * 127.5, 127.5 - ny * bend * 127.5, 128, 255], i);
+            const edge = 255 * (1 - t * t * (3 - 2 * t));
+            maskImg.data.set([edge, edge, edge, 255], i);
+          }
+        }
+        return { bendUrl: toUrl(bendImg), maskUrl: toUrl(maskImg) };
+      }
+
+      // rim: width of the curved edge; depth: furthest shift; fringe: colour split; frost: blur in the
+      // flat middle, for glass that carries its own text. All in px except fringe.
+      let lensCount = 0;
+      function attachLens(el, { rim, depth, fringe = 0.12, frost = 0 }) {
+        let filter = null, size = "";
+        const build = () => {
+          const w = el.offsetWidth, h = el.offsetHeight;
+          if (!w || !h) return;
+          const radius = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, w / 2, h / 2);
+          if (size === `${w}x${h}x${radius}`) return;
+          size = `${w}x${h}x${radius}`;
+          const id = `lens-${++lensCount}`;
+          // Chromium converts filter colours to the display's own curve, so mid-grey reads as a small
+          // shift. Moving the source back by the same grey first cancels it on any display.
+          const channel = (name, row, k) => `
+            <feDisplacementMap in="SourceGraphic" in2="still" scale="${-2 * depth * k}" xChannelSelector="R" yChannelSelector="G" result="${name}Level"/>
+            <feDisplacementMap in="${name}Level" in2="map" scale="${2 * depth * k}" xChannelSelector="R" yChannelSelector="G" result="${name}Bent"/>
+            <feColorMatrix in="${name}Bent" values="${[0, 1, 2].map((n) => (n === row ? [0, 1, 2].map((c) => +(c === row)).join(" ") + " 0 0" : "0 0 0 0 0")).join(" ")} 0 0 0 1 0" result="${name}"/>`;
+          const next = document.createElementNS("http://www.w3.org/2000/svg", "filter");
+          for (const [k, v] of Object.entries({ id, filterUnits: "userSpaceOnUse", x: 0, y: 0, width: w, height: h, "color-interpolation-filters": "sRGB" })) next.setAttribute(k, v);
+          const { bendUrl, maskUrl } = lensMaps(w, h, radius, rim);
+          const image = (href, name) => `<feImage href="${href}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="${name}"/>`;
+          next.innerHTML = `
+            ${image(bendUrl, "map")}${image(maskUrl, "mask")}
+            <feFlood flood-color="rgb(128,128,128)" result="still"/>
+            ${channel("r", 0, 1 + fringe)}${channel("g", 1, 1)}${channel("b", 2, 1 - fringe)}
+            <feBlend in="r" in2="g" mode="screen" result="rg"/>
+            <feBlend in="rg" in2="b" mode="screen" result="bent"/>
+            ${frost ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${frost}" result="middle"/>` : `<feOffset in="SourceGraphic" result="middle"/>`}
+            <feColorMatrix in="mask" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ${frost ? 1 : 10} 0 0" result="rimMask"/>
+            <feComposite in="bent" in2="rimMask" operator="in" result="rimOnly"/>
+            <feMerge><feMergeNode in="middle"/><feMergeNode in="rimOnly"/></feMerge>`;
+          document.getElementById("lensDefs").appendChild(next);
+          el.style.setProperty("--lens", `url(#${id})`);
+          filter?.remove();
+          filter = next;
+        };
+        new ResizeObserver(build).observe(el, { box: "border-box" });
+        build();
+      }
+      if (canRefract) {
+        root.classList.add("lens-on");
+        attachLens(document.querySelector(".topbar"), { rim: 18, depth: 22, frost: 5 });
+        attachLens(document.getElementById("themePuck"), { rim: 26, depth: 26 });
+        attachLens(document.getElementById("stagePill"), { rim: 13, depth: 14 });
+        attachLens(document.getElementById("faderThumb"), { rim: 13, depth: 16 });
+      }
+
+      // ---------- Web Audio Tactile Engine ----------
+      let soundEnabled = true;
+      let audioCtx = null;
+
+      function ensureAudio() {
+        if (!soundEnabled) return null;
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return null;
+          audioCtx = new Ctx();
+        }
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+        return audioCtx;
+      }
+      function playTick(freq = 900, duration = 0.022, gainVal = 0.04) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = "triangle"; osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.45, now + duration);
+        gain.gain.setValueAtTime(gainVal, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(gain); gain.connect(ctx.destination); osc.start(now); osc.stop(now + duration);
+      }
+      function playThock(freq = 240) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = "sine"; osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(85, now + 0.065);
+        gain.gain.setValueAtTime(0.08, now); gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+        osc.connect(gain); gain.connect(ctx.destination); osc.start(now); osc.stop(now + 0.075);
+      }
+      function playChime() {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        [523.25, 659.25, 783.99].forEach((f, idx) => {
+          const osc = ctx.createOscillator(), gain = ctx.createGain();
+          osc.type = "sine"; const t = now + idx * 0.055;
+          osc.frequency.setValueAtTime(f, t);
+          gain.gain.setValueAtTime(0.001, t); gain.gain.linearRampToValueAtTime(0.07, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+          osc.connect(gain); gain.connect(ctx.destination); osc.start(t); osc.stop(t + 0.38);
+        });
+      }
+
+      // Topbar Controls
+      const soundBtn = document.getElementById("soundToggle");
+      const soundLabel = document.getElementById("soundLabel");
+      soundBtn.addEventListener("click", () => {
+        soundEnabled = !soundEnabled;
+        soundBtn.classList.toggle("on", soundEnabled);
+        soundBtn.setAttribute("aria-pressed", String(soundEnabled));
+        soundLabel.textContent = soundEnabled ? "Sound On" : "Sound Off";
+        if (soundEnabled) playTick(1050, 0.03, 0.05);
+      });
+
+      document.querySelectorAll("[data-set-accent]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll("[data-set-accent]").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          root.setAttribute("data-accent", btn.dataset.setAccent);
+          playTick(840, 0.028, 0.045);
+        });
+      });
+
+      document.querySelectorAll(".filter-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          document.querySelectorAll(".filter-chip").forEach((c) => c.classList.remove("active"));
+          chip.classList.add("active");
+          const f = chip.dataset.filter;
+          document.querySelectorAll(".card").forEach((card) => {
+            card.classList.toggle("hidden-cat", f !== "all" && card.dataset.cat !== f);
+          });
+          document.querySelectorAll(".bench-grid").forEach((grid) => {
+            const empty = !grid.querySelector(".card:not(.hidden-cat)");
+            grid.classList.toggle("hidden-cat", empty);
+            grid.previousElementSibling.classList.toggle("hidden-cat", empty);
+          });
+          playTick(760, 0.02, 0.035);
+        });
+      });
+
+      // ---------- Draggable Glass on a Spring ----------
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+      // Moves el between the x positions in stops(). Pressing el and moving drags it; anything else in
+      // the track stays an ordinary click. onNear(i) runs as a drag passes each stop, onDrop(i) on release.
+      function makeGlider(el, track, { stops, index, onNear, onDrop }) {
+        const SETTLE = { k: 320, c: 23 }, FOLLOW = { k: 1400, c: 62 };
+        const FLICK = 0.12;          // seconds of travel a release is projected ahead
+        const OVERRUN = 7;           // furthest it can be pulled past either end, in px
+        let at = index, x = stops()[at], v = 0, target = x;
+        let grab = null, dragged = false, raf = 0, last = 0;
+
+        const nearest = (px) => stops().reduce((best, s, i, all) => (Math.abs(s - px) < Math.abs(all[best] - px) ? i : best), 0);
+        const resist = (over) => OVERRUN * (1 - Math.exp(-over / (OVERRUN * 4)));
+        function draw() {
+          const all = stops(), max = all[all.length - 1];
+          const shown = x < 0 ? -resist(-x) : x > max ? max + resist(x - max) : x;
+          const stretch = Math.min(Math.abs(v) / 5000, 0.24);
+          el.style.transform = `translateX(${shown.toFixed(2)}px) scale(${(1 + stretch).toFixed(4)}, ${(1 - stretch * 0.6).toFixed(4)})`;
+        }
+        function frame(now) {
+          let left = Math.min((now - last) / 1000, 1 / 30);
+          last = now;
+          const { k, c } = grab ? FOLLOW : SETTLE;
+          while (left > 0) {
+            const dt = Math.min(left, 1 / 240);
+            v += (k * (target - x) - c * v) * dt;
+            x += v * dt;
+            left -= dt;
+          }
+          const resting = Math.abs(target - x) < 0.1 && Math.abs(v) < 4;
+          if (resting) { x = target; v = 0; }
+          draw();
+          raf = resting ? 0 : requestAnimationFrame(frame);
+        }
+        function moveTo(px) {
+          target = px;
+          if (reducedMotion.matches) { x = px; v = 0; draw(); return; }
+          if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+        }
+
+        function onMove(e) {
+          if (e.pointerId !== grab.id) return;
+          if (!e.buttons) { onEnd(e); return; }
+          const dx = e.clientX - grab.startX;
+          if (!dragged && Math.abs(dx) < 4) return;
+          if (!dragged) { dragged = true; track.classList.add("dragging"); }
+          moveTo(grab.x + dx);
+          const i = nearest(target);
+          if (i !== at) { at = i; onNear?.(i); }
+        }
+        function onEnd(e) {
+          if (e.pointerId !== grab.id) return;
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onEnd);
+          window.removeEventListener("pointercancel", onEnd);
+          track.classList.remove("dragging");
+          grab = null;
+          if (!dragged) return;
+          // From the pointer, not x: the glass trails behind it. A flick carries one stop at most.
+          const gap = stops()[1] - stops()[0];
+          at = nearest(target + Math.max(-gap, Math.min(gap, v * FLICK)));
+          moveTo(stops()[at]);
+          onDrop(at);
+        }
+        track.addEventListener("pointerdown", (e) => {
+          dragged = false;
+          const r = el.getBoundingClientRect();
+          if (grab || e.button !== 0 || e.clientX < r.left || e.clientX > r.right) return;
+          grab = { id: e.pointerId, startX: e.clientX, x };
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onEnd);
+          window.addEventListener("pointercancel", onEnd);
+        });
+        // Letting go of a drag also fires a click, which would press whatever is underneath
+        track.addEventListener("click", (e) => { if (dragged && e.detail) { e.stopPropagation(); e.preventDefault(); } dragged = false; }, true);
+        // Stops move when the layout does
+        new ResizeObserver(() => { if (!grab && el.offsetWidth) { x = target = stops()[at]; v = 0; draw(); } }).observe(track);
+        draw();
+        return { go(i) { at = i; moveTo(stops()[i]); } };
+      }
+
+      // 1. Theme Switch
+      const themeSwitch = document.getElementById("themeSwitch");
+      const themePuck = document.getElementById("themePuck");
+      const themeStatus = document.getElementById("themeStatus");
+      const THEMES = ["light", "dark"];
+      const themeIndex = () => THEMES.indexOf(root.getAttribute("data-theme"));
+      function setTheme(i) {
+        if (i === themeIndex()) return;
+        root.setAttribute("data-theme", THEMES[i]);
+        themeStatus.textContent = i ? "Dark" : "Light";
+        themeSwitch.setAttribute("aria-checked", String(i === 1));
+        playThock(i ? 210 : 320);
+      }
+      const themeGlider = makeGlider(themePuck, themeSwitch, { stops: () => [0, 116], index: themeIndex(), onDrop: setTheme });
+      function toggleTheme() { const i = 1 - themeIndex(); themeGlider.go(i); setTheme(i); }
+      themeSwitch.addEventListener("click", toggleTheme);
+      themeSwitch.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleTheme(); } });
+
+      // 2. Stage Segmented Control
+      const stageTrack = document.getElementById("stageTrack");
+      const stagePill = document.getElementById("stagePill");
+      const stageStatus = document.getElementById("stageStatus");
+      const stageBtns = Array.from(stageTrack.querySelectorAll(".stage-btn"));
+      const stageNames = ["Draft", "Review", "Ship", "Live"];
+      let currentStage = 2;
+      function setStage(i) {
+        if (i === currentStage) return;
+        currentStage = i;
+        stageBtns.forEach((b, k) => b.classList.toggle("active", k === i));
+        stageStatus.textContent = stageNames[i];
+        playThock(260 + i * 35);
+      }
+      const stageGlider = makeGlider(stagePill, stageTrack, {
+        stops: () => stageNames.map((_, i) => i * stagePill.offsetWidth),
+        index: currentStage, onNear: setStage, onDrop: setStage,
+      });
+      stageBtns.forEach((btn, i) => btn.addEventListener("click", () => { stageGlider.go(i); setStage(i); }));
+
+      // 3. Level Rotary Dial
+      const dialWrap = document.getElementById("dialWrap");
+      const dialTicks = document.getElementById("dialTicks");
+      const dialArc = document.getElementById("dialArc");
+      const dialRotor = document.getElementById("dialRotor");
+      const dialValue = document.getElementById("dialValue");
+      const levelStatus = document.getElementById("levelStatus");
+      const TOTAL_STEPS = 20, ARC_LEN = 325;
+      let levelStep = 9;
+
+      for (let i = 0; i <= TOTAL_STEPS; i++) {
+        const deg = -135 + (i / TOTAL_STEPS) * 270;
+        const rad = ((deg - 90) * Math.PI) / 180;
+        const isMajor = i % 5 === 0;
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        line.setAttribute("x1", (88 + Math.cos(rad) * 76).toFixed(2));
+        line.setAttribute("y1", (88 + Math.sin(rad) * 76).toFixed(2));
+        line.setAttribute("x2", (88 + Math.cos(rad) * (isMajor ? 84 : 80)).toFixed(2));
+        line.setAttribute("y2", (88 + Math.sin(rad) * (isMajor ? 84 : 80)).toFixed(2));
+        line.setAttribute("stroke", "var(--tick-color)");
+        line.setAttribute("stroke-width", isMajor ? "1.6" : "1");
+        line.setAttribute("stroke-linecap", "round");
+        dialTicks.appendChild(line);
+      }
+
+      function renderDial(step, silent = false) {
+        const clamped = Math.max(0, Math.min(TOTAL_STEPS, step));
+        const changed = clamped !== levelStep;
+        levelStep = clamped;
+        const pct = levelStep / TOTAL_STEPS;
+        dialArc.style.strokeDashoffset = String(ARC_LEN * (1 - pct));
+        dialRotor.style.transform = `rotate(${-135 + pct * 270}deg)`;
+        dialValue.textContent = String(levelStep * 5);
+        dialWrap.setAttribute("aria-valuenow", String(levelStep * 5));
+        levelStatus.textContent = `Step ${levelStep} of ${TOTAL_STEPS}`;
+        if (changed && !silent) playTick(740 + levelStep * 22, 0.018, 0.04);
+      }
+      renderDial(9, true);
+
+      let draggingDial = false, dialStartY = 0, dialStartStep = 9;
+      dialWrap.addEventListener("pointerdown", (e) => { draggingDial = true; dialStartY = e.clientY; dialStartStep = levelStep; dialWrap.setPointerCapture(e.pointerId); });
+      dialWrap.addEventListener("pointermove", (e) => { if (draggingDial) renderDial(dialStartStep + Math.round((dialStartY - e.clientY) / 10)); });
+      dialWrap.addEventListener("pointerup", (e) => { draggingDial = false; if (dialWrap.hasPointerCapture(e.pointerId)) dialWrap.releasePointerCapture(e.pointerId); });
+      dialWrap.addEventListener("wheel", (e) => { e.preventDefault(); renderDial(levelStep + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+      dialWrap.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowRight") { e.preventDefault(); renderDial(levelStep + 1); }
+        if (e.key === "ArrowDown" || e.key === "ArrowLeft") { e.preventDefault(); renderDial(levelStep - 1); }
+      });
+
+      // 4. Hold to Confirm
+      const confirmBtn = document.getElementById("confirmBtn");
+      const confirmFill = document.getElementById("confirmFill");
+      const confirmStatus = document.getElementById("confirmStatus");
+      const confirmLabel = document.getElementById("confirmLabel");
+      const confirmLabelFill = document.getElementById("confirmLabelFill");
+      let holding = false, confirmed = false, progress = 0, lastTs = 0, rafId = null;
+
+      function setConfirmProgress(p) {
+        progress = Math.max(0, Math.min(1, p));
+        const pct = Math.round(progress * 100);
+        confirmFill.style.width = `${pct}%`;
+        confirmLabelFill.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        if (!confirmed) {
+          confirmStatus.textContent = `${pct}%`;
+          confirmStatus.classList.toggle("highlight", pct > 0);
+        }
+      }
+      function stepConfirm(ts) {
+        if (!lastTs) lastTs = ts;
+        const dt = ts - lastTs;
+        lastTs = ts;
+        if (holding && !confirmed) {
+          setConfirmProgress(progress + dt / 1150);
+          if (progress >= 1) {
+            confirmed = true; holding = false;
+            confirmBtn.classList.remove("holding"); confirmBtn.classList.add("confirmed");
+            confirmLabel.textContent = "Confirmed"; confirmLabelFill.textContent = "Confirmed";
+            confirmStatus.textContent = "100%"; confirmStatus.classList.add("highlight");
+            playChime();
+            setTimeout(() => {
+              confirmed = false; confirmBtn.classList.remove("confirmed");
+              confirmLabel.textContent = "Hold to confirm"; confirmLabelFill.textContent = "Hold to confirm";
+              lastTs = 0; rafId = requestAnimationFrame(stepConfirm);
+            }, 1200);
+            return;
+          }
+          rafId = requestAnimationFrame(stepConfirm);
+        } else if (!holding && !confirmed && progress > 0) {
+          setConfirmProgress(progress - dt / 380);
+          rafId = progress > 0 ? requestAnimationFrame(stepConfirm) : null;
+          if (!rafId) lastTs = 0;
+        } else { rafId = null; lastTs = 0; }
+      }
+      function startHold() { if (!confirmed) { holding = true; confirmBtn.classList.add("holding"); playTick(520, 0.03, 0.05); lastTs = 0; if (!rafId) rafId = requestAnimationFrame(stepConfirm); } }
+      function endHold() { holding = false; confirmBtn.classList.remove("holding"); if (!confirmed && progress > 0 && !rafId) { lastTs = 0; rafId = requestAnimationFrame(stepConfirm); } }
+      confirmBtn.addEventListener("pointerdown", (e) => { confirmBtn.setPointerCapture(e.pointerId); startHold(); });
+      confirmBtn.addEventListener("pointerup", endHold);
+      confirmBtn.addEventListener("pointercancel", endHold);
+      confirmBtn.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) startHold(); } });
+      confirmBtn.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") endHold(); });
+      confirmBtn.addEventListener("blur", endHold);
+
+      // 5. Buttons
+      const btnStatus = document.getElementById("btnStatus");
+      const asyncBtn = document.getElementById("asyncBtn");
+      asyncBtn.addEventListener("click", () => {
+        if (asyncBtn.classList.contains("loading")) return;
+        asyncBtn.classList.add("loading");
+        btnStatus.textContent = "Deploying...";
+        playThock(280);
+        setTimeout(() => { asyncBtn.classList.remove("loading"); btnStatus.textContent = "Deployed"; playChime(); }, 1100);
+      });
+      document.querySelectorAll("[data-ping]").forEach((b) => {
+        b.addEventListener("click", () => { btnStatus.textContent = b.dataset.ping; playTick(820, 0.022, 0.04); });
+      });
+
+      // 6. Mini Switches
+      const switchStatus = document.getElementById("switchStatus");
+      document.querySelectorAll(".mini-switch").forEach((sw) => {
+        const toggle = () => {
+          const isOn = sw.classList.toggle("on");
+          sw.setAttribute("aria-checked", String(isOn));
+          switchStatus.textContent = `${document.querySelectorAll(".mini-switch.on").length} Active`;
+          playThock(isOn ? 300 : 210);
+        };
+        sw.addEventListener("click", toggle);
+        sw.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) toggle(); } });
+      });
+
+      // 7. Inputs
+      const searchInput = document.getElementById("searchInput");
+      const inputStatus = document.getElementById("inputStatus");
+      searchInput.addEventListener("input", () => { inputStatus.textContent = searchInput.value ? `${searchInput.value.length} chars` : "Ready"; });
+      document.getElementById("clearSearch").addEventListener("click", () => { searchInput.value = ""; inputStatus.textContent = "Cleared"; playTick(700, 0.02, 0.03); });
+      const secretInput = document.getElementById("secretInput");
+      const toggleSecret = document.getElementById("toggleSecret");
+      toggleSecret.addEventListener("click", () => {
+        const hidden = secretInput.type === "password";
+        secretInput.type = hidden ? "text" : "password";
+        toggleSecret.textContent = hidden ? "Hide" : "Show";
+        playTick(880, 0.02, 0.03);
+      });
+
+      // 8. Select & Chips
+      const glassSelect = document.getElementById("glassSelect");
+      const selectValue = document.getElementById("selectValue");
+      const selectStatus = document.getElementById("selectStatus");
+      glassSelect.querySelector(".g-select-trigger").addEventListener("click", (e) => { e.stopPropagation(); glassSelect.classList.toggle("open"); playTick(760, 0.02, 0.03); });
+      glassSelect.querySelectorAll(".g-select-opt").forEach((opt) => {
+        opt.addEventListener("click", () => {
+          glassSelect.querySelectorAll(".g-select-opt").forEach((o) => o.classList.remove("selected"));
+          opt.classList.add("selected");
+          selectValue.textContent = opt.dataset.val;
+          selectStatus.textContent = opt.dataset.val.split(" ")[0];
+          glassSelect.classList.remove("open");
+          playThock(270);
+        });
+      });
+      document.addEventListener("click", () => glassSelect.classList.remove("open"));
+      document.getElementById("chipsWrap").addEventListener("click", (e) => {
+        if (e.target.tagName === "BUTTON") { e.target.closest(".g-chip").remove(); playTick(600, 0.02, 0.035); }
+      });
+
+      // 9. Fader & Stepper
+      const faderTrack = document.getElementById("faderTrack");
+      const faderFill = document.getElementById("faderFill");
+      const faderThumb = document.getElementById("faderThumb");
+      const faderReadout = document.getElementById("faderReadout");
+      let faderPct = 64, draggingFader = false;
+      const FADER_MIN = 4, FADER_MAX = 96;
+      function setFader(pct) {
+        const next = Math.max(FADER_MIN, Math.min(FADER_MAX, Math.round(pct)));
+        if (next === faderPct) return;
+        faderPct = next;
+        faderFill.style.width = `${faderPct}%`;
+        faderThumb.style.left = `${faderPct}%`;
+        faderReadout.textContent = `${faderPct}%`;
+        faderTrack.setAttribute("aria-valuenow", String(faderPct));
+      }
+      function updateFader(x) {
+        const r = faderTrack.getBoundingClientRect();
+        setFader(((x - r.left) / r.width) * 100);
+      }
+      faderTrack.addEventListener("keydown", (e) => {
+        const next = { ArrowRight: faderPct + 1, ArrowUp: faderPct + 1, ArrowLeft: faderPct - 1, ArrowDown: faderPct - 1,
+          PageUp: faderPct + 10, PageDown: faderPct - 10, Home: FADER_MIN, End: FADER_MAX }[e.key];
+        if (next === undefined) return;
+        e.preventDefault();
+        setFader(next);
+      });
+      faderTrack.addEventListener("pointerdown", (e) => { draggingFader = true; faderTrack.setPointerCapture(e.pointerId); updateFader(e.clientX); playTick(680, 0.018, 0.035); });
+      faderTrack.addEventListener("pointermove", (e) => { if (draggingFader) updateFader(e.clientX); });
+      faderTrack.addEventListener("pointerup", (e) => { draggingFader = false; if (faderTrack.hasPointerCapture(e.pointerId)) faderTrack.releasePointerCapture(e.pointerId); });
+
+      let stepCount = 12;
+      const stepVal = document.getElementById("stepVal");
+      document.getElementById("stepDec").addEventListener("click", () => { stepCount = Math.max(0, stepCount - 1); stepVal.textContent = stepCount; playTick(660, 0.02, 0.035); });
+      document.getElementById("stepInc").addEventListener("click", () => { stepCount = Math.min(99, stepCount + 1); stepVal.textContent = stepCount; playTick(880, 0.02, 0.035); });
+
+      // 10. Tabs
+      const tabsEl = document.getElementById("glassTabs");
+      const tabInd = document.getElementById("tabInd");
+      const tabPanel = document.getElementById("tabPanel");
+      const tabStatus = document.getElementById("tabStatus");
+      const tabCopy = {
+        Overview: "Clear glass that bends light at its rim, on flat cards.",
+        Refraction: "Each lens map is computed from the control's own rounded shape using Snell's law.",
+        Motion: "Drag or flick the theme puck and stage pill. They stretch with their speed and spring into place."
+      };
+      function positionTab(btn) {
+        tabInd.style.width = `${btn.offsetWidth}px`;
+        tabInd.style.transform = `translateX(${btn.offsetLeft - 4}px)`;
+      }
+      positionTab(tabsEl.querySelector(".g-tab.active"));
+      tabsEl.querySelectorAll(".g-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          tabsEl.querySelectorAll(".g-tab").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          positionTab(btn);
+          tabPanel.textContent = tabCopy[btn.dataset.tab];
+          tabStatus.textContent = btn.dataset.tab;
+          playThock(280);
+        });
+      });
+
+      // 11. Accordion
+      document.querySelectorAll(".acc-head").forEach((head) => {
+        head.addEventListener("click", () => { head.closest(".acc-item").classList.toggle("open"); playTick(720, 0.02, 0.03); });
+      });
+
+      // 12. Progress
+      let prog = 72;
+      const progFill = document.getElementById("progFill");
+      const progLabel = document.getElementById("progLabel");
+      document.getElementById("bumpProg").addEventListener("click", () => {
+        prog = prog >= 100 ? 20 : Math.min(100, prog + 14);
+        progFill.style.width = `${prog}%`; progLabel.textContent = `${prog}%`;
+        playTick(700 + prog * 3, 0.025, 0.04);
+      });
+
+      // 13. Approval, Toast & Modal
+      const approvalStatus = document.getElementById("approvalStatus");
+      document.getElementById("approveBtn").addEventListener("click", () => { approvalStatus.textContent = "Approved"; approvalStatus.classList.add("highlight"); playChime(); addToast("Command approved & executed"); });
+      document.getElementById("denyBtn").addEventListener("click", () => { approvalStatus.textContent = "Denied"; approvalStatus.classList.remove("highlight"); playThock(180); addToast("Action denied"); });
+
+      const toastStack = document.getElementById("toastStack");
+      function addToast(msg) {
+        const el = document.createElement("div");
+        el.className = "toast";
+        el.innerHTML = `<span></span><button class="input-action" type="button">Dismiss</button>`;
+        el.querySelector("span").textContent = msg;
+        el.querySelector("button").addEventListener("click", () => el.remove());
+        toastStack.appendChild(el);
+        setTimeout(() => el.remove(), 3200);
+      }
+      document.getElementById("spawnToast").addEventListener("click", () => { playTick(920, 0.025, 0.04); addToast("Liquid-glass notification ready"); });
+
+      const modal = document.getElementById("modalBackdrop");
+      function closeModal() { modal.classList.remove("open"); playTick(640, 0.02, 0.03); }
+      document.getElementById("openModal").addEventListener("click", () => { modal.classList.add("open"); playThock(290); });
+      document.getElementById("closeModal").addEventListener("click", closeModal);
+      document.getElementById("confirmModal").addEventListener("click", closeModal);
+      modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modal.classList.contains("open")) closeModal(); });
+    })();
+  </script>
+</body>
+</html>

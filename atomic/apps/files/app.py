@@ -1,4 +1,4 @@
-"""Files: browse, read, write, move, delete and search files in the shared folders and the project's folders."""
+"""Files: browse, read, write, move, delete and search files in the shared folders and projects."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -149,7 +149,7 @@ def render_search(result: dict, args: dict) -> str:
 
 
 async def folders(h) -> list[str]:
-    """Panel only: the folders this panel may show (the project's, or the shared ones)."""
+    """Panel only: the folders this panel may show."""
     r = await h.call("fs.list", path="")
     return [r["path"]]
 
@@ -182,6 +182,7 @@ async def preview(h, path: str) -> dict:
 APP = App(
     id="files",
     name="Files",
+    category="Productivity",
     icon="folder",
     description="Browse, read, write, move, delete and search your files, and get the words from scans.",
     keywords=("file", "files", "folder", "folders", "directory", "document", "documents", "txt", "pdf", "csv", "md", "path",

@@ -1,6 +1,7 @@
 // Calendar panel: Day, Week, Month, and Agenda views with combined multi-account toggles and modal event CRUD.
 
-const PALETTE = ["#4f83f1", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4"];
+const PALETTE = ["#3b6fd4", "#2a8f6c", "#c27c2c", "#b84a6a", "#6e5bc2", "#2b8296"];
+const HOUR_PX = 48;
 
 export function render(el, ctx) {
   const { h, api, icon } = ctx;
@@ -15,6 +16,7 @@ export function render(el, ctx) {
   let selected = null;
   let detailMode = null;   // null | "view" | "create" | "edit"
   let formSeed = {};
+  let savedGridScroll = null;
 
   const label = h("span", { class: "cal-title" });
   const modeBtns = {};
@@ -28,6 +30,7 @@ export function render(el, ctx) {
       const b = h("button", { class: `mode${m === mode ? " active" : ""}`, "data-m": m, onclick: () => {
         mode = m;
         ctx.state.mode = m;
+        savedGridScroll = null;
         syncModeButtons();
         load();
       } }, text);
@@ -165,10 +168,6 @@ export function render(el, ctx) {
     if (Number.isNaN(d.getTime())) return s.slice(0, 16);
     return `${iso(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
-  const fmtStart = (e) => {
-    if (isAllDay(e)) return "All day";
-    return new Date(e.start).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
-  };
   const fmtTime = (e) => {
     if (isAllDay(e)) return "All day";
     const s = new Date(e.start), en = new Date(e.end || e.start);
@@ -195,6 +194,21 @@ export function render(el, ctx) {
     }
     return w;
   };
+  const fmtHourLabel = (hr) => {
+    if (hr === 0) return "";
+    if (hr === 12) return "12 PM";
+    return hr < 12 ? `${hr} AM` : `${hr - 12} PM`;
+  };
+  const evSortTime = (e) => {
+    if (isAllDay(e)) return Date.parse(`${(e.start || "").slice(0, 10)}T00:00:00`) || 0;
+    return Date.parse(e.start) || 0;
+  };
+  const sortEvents = (list) => list.slice().sort((a, b) => {
+    const ta = evSortTime(a), tb = evSortTime(b);
+    if (ta !== tb) return ta - tb;
+    const ad = Number(isAllDay(b)) - Number(isAllDay(a));
+    return ad || String(a.title || "").localeCompare(String(b.title || ""));
+  });
 
   function viewRange() {
     const base = new Date(anchor);
@@ -247,16 +261,6 @@ export function render(el, ctx) {
     const first = iso(new Date(e.start));
     return key >= first && key <= lastDay(e);
   }
-  // Time label for one day of an event: spanning events read "→ 14:00", "All day", "09:00 →".
-  function dayTime(e, key) {
-    if (isAllDay(e)) return "All day";
-    const first = iso(new Date(e.start)), last = lastDay(e);
-    if (first === last) return fmtTime(e);
-    const o = { hour: "2-digit", minute: "2-digit", hour12: false };
-    if (key === first) return `${new Date(e.start).toLocaleTimeString(undefined, o)} →`;
-    if (key === last) return `→ ${new Date(e.end).toLocaleTimeString(undefined, o)}`;
-    return "All day";
-  }
 
   // An event to open once its days are loaded.
   let wanted = ctx.params.event ? { id: ctx.params.event, account: ctx.params.account } : null;
@@ -291,7 +295,7 @@ export function render(el, ctx) {
     label.textContent = rng.title;
     try {
       const res = await ctx.call("week", { start: iso(rng.start), days: rng.days, accounts: selectedAccounts });
-      events = res.events || [];
+      events = sortEvents(res.events || []);
       if (res.errors?.length) ctx.toast(res.errors.map((e) => `${e.account}: ${e.error}`).join("; "));
     } catch (e) {
       viewBox.replaceChildren(h("div", { class: "app-empty" }, e.message));
@@ -304,6 +308,8 @@ export function render(el, ctx) {
   }
 
   function openEvent(e) {
+    const sc = viewBox.querySelector(".cal-tg-scroll");
+    if (sc) savedGridScroll = sc.scrollTop;
     selected = e;
     detailMode = "view";
     drawView(viewRange());
@@ -314,31 +320,11 @@ export function render(el, ctx) {
     ? h("span", { class: "acct-dot", title: email, style: { "--acct-color": colorOf(email) } })
     : null);
 
-  const acctBadge = (email, label = email?.split("@")[0]) => (email && allAccounts.length > 1
-    ? h("span", { class: "acct-pill", title: email }, acctDot(email), label)
+  const acctBadge = (email, labelText = email?.split("@")[0]) => (email && allAccounts.length > 1
+    ? h("span", { class: "acct-pill", title: email }, acctDot(email), labelText)
     : null);
 
-  function eventCard(e, key) {
-    const allday = isAllDay(e);
-    const loc = fmtWhere(e.where);
-    const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
-    return h("button", {
-      type: "button",
-      class: `cal-ev${allday ? " allday" : ""}${sameEv(e, selected) ? " sel" : ""}`,
-      title: `${fmtTime(e)} ${e.title}${e.account ? ` (${e.account})` : ""}`,
-      onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
-    },
-    h("div", { class: "cal-ev-top" },
-      mode !== "day" ? acctDot(acc) : null,
-      h("span", { class: "cal-ev-time" }, key ? dayTime(e, key) : fmtTime(e)),
-      h("span", { class: "cal-ev-right" },
-        mode === "day" ? acctBadge(e.account || acc) : null,
-        e.recurring ? h("span", { class: "cal-ev-rec", title: "Recurring" }, "↻") : null)),
-    h("div", { class: "cal-ev-title" }, e.title),
-    loc ? h("div", { class: "cal-ev-loc" }, loc) : null);
-  }
-
-  function monthPill(e, key) {
+  function monthPill(e) {
     const allday = isAllDay(e);
     const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
     return h("button", {
@@ -358,10 +344,190 @@ export function render(el, ctx) {
   const evFirst = (e) => (isAllDay(e) ? (e.start || "").slice(0, 10) : iso(new Date(e.start)));
   const evLast = (e) => { const f = evFirst(e); const l = isAllDay(e) ? incEnd(e) : lastDay(e); return l < f ? f : l; };
   const isSpan = (e) => evLast(e) > evFirst(e);
+  const isHeaderBar = (e) => isAllDay(e) || ((new Date(e.end || e.start).getTime() - new Date(e.start).getTime()) >= 86400000);
   const dayDiff = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000);
 
-  // One week row: day cells plus bars that stretch across the days of multi-day events.
-  function buildWeek(startDate, rng, { pills, weekHead = false }) {
+  // Pack overlapping intervals on a single day into side-by-side columns.
+  function layoutTimedDay(dayEvs, key) {
+    const dayStartMs = new Date(`${key}T00:00:00`).getTime();
+    const dayEndMs = dayStartMs + 86400000;
+    const raw = dayEvs.map((e) => {
+      const stMs = Math.max(dayStartMs, new Date(e.start).getTime());
+      const parsedEnd = new Date(e.end || e.start).getTime();
+      const enMs = Math.min(dayEndMs, Number.isNaN(parsedEnd) || parsedEnd <= stMs ? stMs + 1800000 : parsedEnd);
+      const startMin = Math.max(0, Math.min(1410, (stMs - dayStartMs) / 60000));
+      const endMin = Math.max(startMin + 30, Math.min(1440, (enMs - dayStartMs) / 60000));
+      return { e, startMin, endMin, col: 0, cols: 1 };
+    }).sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+
+    let cluster = [];
+    let clusterEnd = -1;
+    const flushCluster = () => {
+      if (!cluster.length) return;
+      const colEnds = [];
+      for (const it of cluster) {
+        let c = colEnds.findIndex((end) => end <= it.startMin);
+        if (c < 0) c = colEnds.length;
+        colEnds[c] = it.endMin;
+        it.col = c;
+      }
+      const total = Math.max(1, colEnds.length);
+      for (const it of cluster) it.cols = total;
+      cluster = [];
+    };
+
+    for (const it of raw) {
+      if (cluster.length && it.startMin >= clusterEnd) flushCluster();
+      cluster.push(it);
+      clusterEnd = Math.max(clusterEnd, it.endMin);
+    }
+    flushCluster();
+    return raw;
+  }
+
+  // 24-hour scrollable time grid for Week (7 columns) and Day (1 column) views.
+  function buildTimeGrid(daysCount, rng) {
+    const todayIso = iso(new Date());
+    const keys = Array.from({ length: daysCount }, (_, i) => {
+      const d = new Date(rng.start);
+      d.setDate(rng.start.getDate() + i);
+      return iso(d);
+    });
+    const wk0 = keys[0], wkLast = keys[keys.length - 1];
+    const gridCols = `52px repeat(${daysCount}, minmax(0, 1fr))`;
+
+    // Sticky weekday + date header row
+    const dayHeadCells = keys.map((key) => {
+      const d = new Date(`${key}T00:00:00`);
+      return h("div", { class: `cal-tg-dayhead${key === todayIso ? " today" : ""}` },
+        h("span", { class: "cal-wd" }, d.toLocaleDateString(undefined, { weekday: "short" })),
+        h("span", { class: "cal-num" }, String(d.getDate())),
+        h("button", {
+          type: "button",
+          class: "icon-btn cal-day-add",
+          title: `New event on ${key}`,
+          onclick: (ev) => { ev.stopPropagation(); openCreate(key); },
+        }, "+"));
+    });
+    const headDaysRow = h("div", { class: "cal-tg-days", style: { gridTemplateColumns: gridCols } },
+      h("div", { class: "cal-tg-gutter" }),
+      ...dayHeadCells);
+
+    // Sticky all-day / multi-day spanning lane row
+    const barSegs = events.filter((e) => isHeaderBar(e) && evFirst(e) <= wkLast && evLast(e) >= wk0).map((e) => {
+      const f = evFirst(e), l = evLast(e);
+      const a = f < wk0 ? wk0 : f, b = l > wkLast ? wkLast : l;
+      return { e, col: dayDiff(wk0, a), n: dayDiff(a, b) + 1, cutL: f < wk0, cutR: l > wkLast };
+    }).sort((x, y) => x.col - y.col || y.n - x.n);
+    const laneEnds = [];
+    for (const sg of barSegs) {
+      let ln = laneEnds.findIndex((end) => end <= sg.col);
+      if (ln < 0) ln = laneEnds.length;
+      laneEnds[ln] = sg.col + sg.n;
+      sg.lane = ln;
+    }
+
+    const allDayRow = barSegs.length ? h("div", { class: "cal-tg-allday", style: { gridTemplateColumns: "52px minmax(0, 1fr)" } },
+      h("div", { class: "cal-tg-allday-lbl" }, "all-day"),
+      h("div", { class: "cal-tg-allday-lanes", style: { gridTemplateColumns: `repeat(${daysCount}, minmax(0, 1fr))` } },
+        ...barSegs.map((sg) => {
+          const e = sg.e;
+          const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
+          return h("button", {
+            type: "button",
+            class: `cal-pill allday cal-tg-span${sg.cutL ? " cut-l" : ""}${sg.cutR ? " cut-r" : ""}${sameEv(e, selected) ? " sel" : ""}`,
+            title: `${e.title}${e.account ? ` (${e.account})` : ""}`,
+            style: { gridColumn: `${sg.col + 1} / span ${sg.n}`, gridRow: String(sg.lane + 1), "--acct-color": colorOf(acc) },
+            onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
+          },
+          acctDot(acc),
+          h("span", { class: "cal-pill-title" }, e.title));
+        }))) : null;
+
+    const stickyHead = h("div", { class: "cal-tg-header" }, headDaysRow, allDayRow);
+
+    // 24-hour left gutter
+    const timesCol = h("div", { class: "cal-tg-times", style: { height: `${24 * HOUR_PX}px` } },
+      ...Array.from({ length: 24 }, (_, hr) => (hr === 0 ? null : h("span", {
+        class: "cal-tg-hr",
+        style: { top: `${hr * HOUR_PX}px` },
+      }, fmtHourLabel(hr)))));
+
+    // Day columns with positioned event blocks
+    let earliestMin = null;
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+
+    const dayCols = keys.map((key) => {
+      const timed = events.filter((e) => !isHeaderBar(e) && dayMatches(e, key));
+      const positioned = layoutTimedDay(timed, key);
+      for (const it of positioned) {
+        if (earliestMin === null || it.startMin < earliestMin) earliestMin = it.startMin;
+      }
+      const colItems = h("div", {
+        class: "cal-day-items cal-tg-col",
+        style: { height: `${24 * HOUR_PX}px` },
+        onclick: (ev) => {
+          if (ev.target !== colItems) return;
+          const rect = colItems.getBoundingClientRect();
+          const hr = Math.max(0, Math.min(23, Math.floor((ev.clientY - rect.top) / HOUR_PX)));
+          openCreateAt(key, hr);
+        },
+      },
+      key === todayIso ? h("div", { class: "cal-now-line", style: { top: `${(nowMin / 60) * HOUR_PX}px` } }) : null,
+      ...positioned.map((it) => {
+        const e = it.e;
+        const durMin = it.endMin - it.startMin;
+        const isTall = durMin >= 55;
+        const loc = durMin >= 85 ? fmtWhere(e.where) : "";
+        const acc = e.account || selectedAccounts[0] || allAccounts[0] || "";
+        const topPx = Math.round((it.startMin / 60) * HOUR_PX) + 1;
+        const heightPx = Math.max(20, Math.round((durMin / 60) * HOUR_PX) - 2);
+        return h("button", {
+          type: "button",
+          class: `cal-pill cal-time-ev${isTall ? " is-tall" : ""}${sameEv(e, selected) ? " sel" : ""}`,
+          title: `${fmtTime(e)} ${e.title}${e.account ? ` (${e.account})` : ""}`,
+          style: {
+            top: `${topPx}px`,
+            height: `${heightPx}px`,
+            left: `calc(${(it.col / it.cols) * 100}% + 2px)`,
+            width: `calc(${(1 / it.cols) * 100}% - 4px)`,
+            "--acct-color": colorOf(acc),
+          },
+          onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
+        },
+        h("span", { class: "cal-time-ev-row" },
+          acctDot(acc),
+          h("span", { class: "cal-pill-time" }, fmtShort(e.start)),
+          !isTall ? h("span", { class: "cal-pill-title" }, e.title) : null,
+          e.recurring ? h("span", { class: "cal-ev-rec" }, "↻") : null),
+        isTall ? h("span", { class: "cal-time-ev-title cal-pill-title" }, e.title) : null,
+        loc ? h("span", { class: "cal-time-ev-loc" }, loc) : null);
+      }));
+      return h("div", { class: `cal-day cal-tg-day${key === todayIso ? " today" : ""}` }, colItems);
+    });
+
+    const bodyGrid = h("div", { class: "cal-tg-body", style: { gridTemplateColumns: gridCols } }, timesCol, ...dayCols);
+    const scroller = h("div", {
+      class: `cal-tg-scroll cal-cols-${daysCount}`,
+      onscroll: () => { savedGridScroll = scroller.scrollTop; },
+    }, stickyHead, bodyGrid);
+
+    requestAnimationFrame(() => {
+      if (!scroller.isConnected) return;
+      if (savedGridScroll !== null) {
+        scroller.scrollTop = savedGridScroll;
+      } else {
+        const startHr = earliestMin !== null ? Math.max(0, Math.min(16, Math.floor(earliestMin / 60) - 1)) : 8;
+        scroller.scrollTop = startHr * HOUR_PX;
+      }
+    });
+
+    return scroller;
+  }
+
+  // One week row in Month view: day cells plus bars that stretch across the days of multi-day events.
+  function buildMonthWeek(startDate, rng) {
     const todayIso = iso(new Date());
     const keys = Array.from({ length: 7 }, (_, i) => { const d = new Date(startDate); d.setDate(startDate.getDate() + i); return iso(d); });
     const wk0 = keys[0], wk6 = keys[6];
@@ -378,40 +544,27 @@ export function render(el, ctx) {
       sg.lane = ln;
     }
     const lanes = laneEnd.length;
-    const cells = keys.map((key, i) => {
+    const cells = keys.map((key) => {
       const d = new Date(`${key}T00:00:00`);
       const otherMonth = rng.month !== undefined && d.getMonth() !== rng.month;
       const dayEvents = events.filter((e) => !isSpan(e) && dayMatches(e, key));
-      const allDayEvs = dayEvents.filter(isAllDay);
-      const rest = dayEvents.filter((e) => !isAllDay(e));
-      const list = [...allDayEvs, ...rest];
-      let items;
-      if (pills) {
-        const more = h("button", { class: "cal-more", style: { display: "none" }, onclick: (ev) => {
-          ev.stopPropagation();
-          anchor = new Date(`${key}T00:00:00`);
-          mode = "day";
-          ctx.state.mode = "day";
-          syncModeButtons();
-          load();
-        } });
-        items = [...list.map((e) => monthPill(e, key)), more];
-      } else {
-        items = list.map((e) => eventCard(e, key));
-      }
-      const head = !weekHead
-        ? h("div", { class: "cal-head" },
-          h("span", { class: "cal-num" }, d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : String(d.getDate())),
-          h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+"))
-        : h("div", { class: "cal-head cal-col-head" },
-          h("span", { class: "cal-wd" }, d.toLocaleDateString(undefined, { weekday: "short" })),
-          h("span", { class: "cal-num" }, String(d.getDate())),
-          h("span", { class: "grow" }),
-          h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+"));
+      const more = h("button", { class: "cal-more", style: { display: "none" }, onclick: (ev) => {
+        ev.stopPropagation();
+        anchor = new Date(`${key}T00:00:00`);
+        mode = "day";
+        ctx.state.mode = "day";
+        savedGridScroll = null;
+        syncModeButtons();
+        load();
+      } });
+      const items = [...dayEvents.map((e) => monthPill(e)), more];
+      const head = h("div", { class: "cal-head" },
+        h("span", { class: "cal-num" }, d.getDate() === 1 ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : String(d.getDate())),
+        h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+"));
       return h("div", { class: `cal-day${key === todayIso ? " today" : ""}${otherMonth ? " other" : ""}` },
         head,
         h("div", { class: "cal-day-items" },
-          lanes ? h("div", { class: "cal-span-gap", style: { height: `${lanes * 24 - 4}px` } }) : null,
+          lanes ? h("div", { class: "cal-span-gap", style: { height: `${lanes * 22 - 2}px` } }) : null,
           ...items));
     });
     const layer = lanes ? h("div", { class: "cal-span-layer" }, ...segs.map((sg) => {
@@ -426,7 +579,7 @@ export function render(el, ctx) {
         onclick: (ev) => { ev.stopPropagation(); openEvent(e); },
       }, h("span", { class: "cal-pill-title" }, t0 + e.title));
     })) : null;
-    const week = h("div", { class: "cal-week", style: pills && lanes ? { minHeight: `${108 + lanes * 24}px` } : {} }, ...cells, layer);
+    const week = h("div", { class: "cal-week", style: lanes ? { minHeight: `${104 + lanes * 22}px` } : {} }, ...cells, layer);
     if (layer) requestAnimationFrame(() => {
       const box = cells[0].querySelector(".cal-day-items");
       if (box && box.offsetHeight >= 0 && box.offsetTop) layer.style.top = `${box.offsetTop}px`;
@@ -463,6 +616,7 @@ export function render(el, ctx) {
   }
 
   function drawView(rng) {
+    fitObserver?.disconnect();
     const todayIso = iso(new Date());
     if (mode === "agenda") {
       const days = new Map();
@@ -499,7 +653,7 @@ export function render(el, ctx) {
             h("span", { class: "cal-agenda-time" }, agendaTime(e), e.recurring ? " ↻" : ""),
             h("div", { class: "cal-agenda-main" },
               h("div", { class: "cal-agenda-title" }, e.title),
-              isSpan(e) ? h("div", { class: "cal-agenda-loc" }, agendaUntil(e)) : null,
+              isSpan(e) ? h("div", { class: "cal-agenda-until" }, agendaUntil(e)) : null,
               loc ? h("div", { class: "cal-agenda-loc" }, loc) : null),
             h("div", { class: "cal-agenda-badges" },
               acctBadge(e.account || acc),
@@ -518,48 +672,45 @@ export function render(el, ctx) {
       for (let w = 0; w < rng.weeks; w++) {
         const ws = new Date(rng.start);
         ws.setDate(rng.start.getDate() + w * 7);
-        weeks.push(buildWeek(ws, rng, { pills: true }));
+        weeks.push(buildMonthWeek(ws, rng));
       }
       grid.replaceChildren(...weeks);
       viewBox.replaceChildren(h("div", { class: "cal-month-wrap" }, head, grid));
       fitMonth(grid);
-      fitObserver?.disconnect();
       fitObserver = new ResizeObserver(() => fitMonth(grid));
       fitObserver.observe(grid);
       return;
     }
 
-    // Day or Week view
-    if (mode === "week") {
-      const grid = h("div", { class: "cal-grid cal-cols-7 cal-weekwrap cal-month" }, buildWeek(rng.start, rng, { pills: true, weekHead: true }));
-      viewBox.replaceChildren(grid);
-      fitMonth(grid);
-      fitObserver?.disconnect();
-      fitObserver = new ResizeObserver(() => fitMonth(grid));
-      fitObserver.observe(grid);
-      return;
-    }
-    const key = iso(rng.start);
-    const dayEvents = events.filter((e) => dayMatches(e, key));
-    const grid = h("div", { class: "cal-grid cal-cols-1" });
-    grid.style.gridTemplateColumns = "minmax(0, 1fr)";
-    grid.replaceChildren(h("div", { class: `cal-day${key === todayIso ? " today" : ""}` },
-      h("div", { class: "cal-head cal-col-head" },
-        h("span", { class: "cal-wd" }, rng.start.toLocaleDateString(undefined, { weekday: "short" })),
-        h("span", { class: "cal-num" }, String(rng.start.getDate())),
-        h("span", { class: "grow" }),
-        h("button", { class: "icon-btn cal-day-add", title: `New event on ${key}`, onclick: (ev) => { ev.stopPropagation(); openCreate(key); } }, "+")),
-      h("div", { class: "cal-day-items" }, ...[...dayEvents.filter(isAllDay), ...dayEvents.filter((e) => !isAllDay(e))].map((e) => eventCard(e, key)))));
-    viewBox.replaceChildren(grid);
+    viewBox.replaceChildren(buildTimeGrid(mode === "week" ? 7 : 1, rng));
+  }
+
+  function openCreateAt(dateIso, startHr = 9) {
+    if (!allAccounts.length) return ctx.toast("No Google account is signed in.");
+    const sc = viewBox.querySelector(".cal-tg-scroll");
+    if (sc) savedGridScroll = sc.scrollTop;
+    const endHr = Math.min(23, startHr + 1);
+    const endMin = startHr >= 23 ? "59" : "00";
+    selected = null;
+    detailMode = "create";
+    formSeed = {
+      title: "",
+      all_day: false,
+      start: `${dateIso}T${pad(startHr)}:00`,
+      end: `${dateIso}T${pad(endHr)}:${endMin}`,
+      where: "",
+      guests: "",
+      meet: false,
+      description: "",
+      repeat: "",
+      account: selectedAccounts[0] || allAccounts[0],
+    };
+    drawView(viewRange());
+    drawModal();
   }
 
   function openCreate(dateIso) {
-    if (!allAccounts.length) return ctx.toast("No Google account is signed in.");
-    selected = null;
-    detailMode = "create";
-    formSeed = { title: "", all_day: false, start: `${dateIso}T09:00`, end: `${dateIso}T10:00`, where: "", guests: "", meet: false, description: "", repeat: "", account: selectedAccounts[0] || allAccounts[0] };
-    drawView(viewRange());
-    drawModal();
+    openCreateAt(dateIso, 9);
   }
 
   async function openEdit(ev, wholeSeries = false) {
@@ -591,6 +742,8 @@ export function render(el, ctx) {
   }
 
   function closeDetail() {
+    const sc = viewBox.querySelector(".cal-tg-scroll");
+    if (sc) savedGridScroll = sc.scrollTop;
     detailMode = null;
     selected = null;
     drawView(viewRange());
@@ -745,7 +898,7 @@ export function render(el, ctx) {
     context: () => (selected
       ? { label: selected.title, detail: `event_id=${selected.id}, when=${selected.when}${selected.account ? `, account=${selected.account}` : ""}` }
       : { label: `${mode} · ${iso(viewRange().start)}`, detail: `mode=${mode}, start=${iso(viewRange().start)}` }),
-    navigate: (p) => { if (p.event) wanted = { id: p.event, account: p.account }; if (p.day) anchor = new Date(`${p.day.slice(0, 10)}T00:00:00`); if (p.mode) { mode = p.mode; syncModeButtons(); } load(); },
+    navigate: (p) => { if (p.event) wanted = { id: p.event, account: p.account }; if (p.day) anchor = new Date(`${p.day.slice(0, 10)}T00:00:00`); if (p.mode) { mode = p.mode; savedGridScroll = null; syncModeButtons(); } load(); },
   });
   const onKey = (ev) => {
     if (ev.key === "Escape" && detailMode && !document.querySelector(".bar-overlay")) {

@@ -18,6 +18,11 @@ from .registry import CoreTool, Registry
 from .undo import Undo
 
 
+# Core tools that publish their own event when something changes (app_data, files_changed, timers, agents...).
+# A change by any other tool, such as a connector's, is announced as "app_changed" for the app that made it.
+ANNOUNCED = ("db.", "fs.", "ui.", "cache.", "schedule.", "notify", "contacts.", "suggest.", "agent.", "automation.")
+
+
 @dataclass
 class CallCtx:
     """Who is calling a core tool, on whose behalf, and under which limits."""
@@ -25,14 +30,21 @@ class CallCtx:
     app: App | None
     run: Any = None                  # agent.run.Run, or None when the owner acts from a panel
     project: str | None = None
-    origin: str = "agent"            # agent | owner | job
+    origin: str = "agent"            # agent | owner | job | voice (live voice working a panel: the agent's rules, the panel's tools)
     model_tool: str | None = None    # the model-facing tool this call is part of
+    client: str | None = None        # the interface the owner acts from without a run: "gui" or "tui"
     effects: list[str] = field(default_factory=list)
+    changed: bool = False            # it changed something whose core tool does not announce it
     undo: list[str] = field(default_factory=list)
 
     @property
     def conversation(self) -> str | None:
         return self.run.conversation if self.run else None
+
+    @property
+    def surface(self) -> str | None:
+        """The interface this came from, so what it opens is shown there and not in the other one."""
+        return getattr(self.run, "surface", None) or self.client
 
     _pending: list = field(default_factory=list)
 
@@ -120,16 +132,20 @@ class Core:
         self.secrets = Secrets(root)
         self.projects = Projects(self)
         self.apps: dict[str, App] = {}
+        self.app_changed = lambda app_id: None   # the server sets this: drop what it kept of the app's slow reads
         self.clock = None   # tests replace with a fixed datetime factory
 
     def now(self):
         from datetime import datetime
         return self.clock() if self.clock else datetime.now().astimezone()
 
-    def ctx(self, app: App | None, run=None, project: str | None = None, origin: str = "agent", model_tool: str | None = None) -> CallCtx:
+    def ctx(self, app: App | None, run=None, project: str | None = None, origin: str = "agent", model_tool: str | None = None,
+            client: str | None = None) -> CallCtx:
         if run is not None and project is None:
             project = run.project
-        return CallCtx(self, app, run, project, origin, model_tool)
+        if app is None or "project.open" not in app.uses:
+            project = None      # the open project is Code's alone; other apps start in the shared folders
+        return CallCtx(self, app, run, project, origin, model_tool, client)
 
     def app_setting(self, app: App, key: str, default=None):
         spec = next((s for s in app.settings if s.key == key), None)
@@ -177,7 +193,6 @@ class Core:
             if limits is None:
                 raise Denied(f"The {ctx.app.name} app has not declared {name}, so it cannot use it.")
             check_limits(limits, args, f"The {ctx.app.name} app's grant")
-            self.projects.check_app(ctx.project, ctx.app.id)
         if ctx.run is not None:
             ctx.run.check()
         effect = tool.effect
@@ -187,6 +202,8 @@ class Core:
                 raise Denied(cls["reason"])
             if cls["class"] == "read":
                 effect = "read"
+        if ctx.run is not None and getattr(ctx.run, "read_only", False) and effect != "read":
+            raise Denied("This runs in the background and may only read. Suggest it to the owner instead.")
         if self.needs_card(ctx, tool, effect):
             detail = await tool.detail(args) if tool.detail else {}
             if cls and cls.get("warnings"):
@@ -195,7 +212,9 @@ class Core:
                                      text=tool.text(args), effect=effect, detail=detail)
         value = await tool.handler(ctx, **args)
         ctx.effects.append(effect)
-        if tool.untrusted and ctx.run is not None:
+        if effect != "read" and not name.startswith(ANNOUNCED):
+            ctx.changed = True
+        if tool.untrusted and ctx.run is not None and ctx.origin != "voice":   # a panel shows it; the model has not read it
             ctx.run.mark_untrusted(name, tool.text(args))
         return value
 
@@ -209,24 +228,25 @@ class Core:
             raise ToolError(f"Bad {path}: {e.message}"[:300])
 
     async def call_app_tool(self, app_id: str, tool_name: str, args: dict, *, run=None, project: str | None = None,
-                            origin: str = "agent") -> tuple[Any, CallCtx]:
+                            origin: str = "agent", client: str | None = None) -> tuple[Any, CallCtx]:
         app = self.apps.get(app_id)
         if not app:
             raise ToolError(f"There is no app named {app_id}.")
         tool = app.tool(tool_name)
         if not tool:
             raise ToolError(f"The {app.name} app has no tool named {tool_name}.")
-        ctx = self.ctx(app, run, project, origin, f"{app_id}_{tool_name}")
-        if origin != "owner" and not tool.model:
+        ctx = self.ctx(app, run, project, origin, f"{app_id}_{tool_name}", client)
+        if origin not in ("owner", "voice") and not tool.model:
             raise ToolError(f"{tool_name} can only be used from the {app.name} panel.")
-        self.projects.check_app(ctx.project, app_id)
-        self.projects.check_tool(ctx.project, f"{app_id}_{tool_name}")
         args = {k: v for k, v in (args or {}).items() if v is not None}
         self.validate(tool.schema(), args)
         try:
             value = await tool.handler(Handle(ctx), **args)
         finally:
             ctx.commit_undo()
+            if ctx.changed:
+                self.app_changed(app_id)
+                self.bus.publish("app_changed", app=app_id, origin=origin)
         return value, ctx
 
 

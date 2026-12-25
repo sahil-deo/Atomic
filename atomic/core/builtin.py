@@ -44,21 +44,23 @@ async def fs_read(ctx, path: str, max_chars: int = MAX_READ, encoding: str = "ut
         return {"path": str(p), "binary": True, "size": size,
                 "base64": base64.b64encode(p.read_bytes()).decode("ascii"),
                 "mime_type": mimetypes.guess_type(p.name)[0] or "application/octet-stream"}
+    modified = p.stat().st_mtime
     data = p.read_bytes()[: max_chars * 4]
     if b"\x00" in data[:4096]:
         return {"path": str(p), "binary": True, "size": size, "text": ""}
     text = data.decode("utf-8", errors="replace")[:max_chars]
-    return {"path": str(p), "binary": False, "size": size, "text": text}
+    # exact: the text is the whole file, so writing it back loses nothing
+    return {"path": str(p), "binary": False, "size": size, "text": text, "modified": modified, "exact": text.encode("utf-8", "replace") == data and len(data) == size}
 
 
-async def fs_list(ctx, path: str = "", pattern: str = "*", recursive: bool = False, limit: int = 500) -> dict:
+async def fs_list(ctx, path: str = "", pattern: str = "*", recursive: bool = False, limit: int = 500, hidden: bool = False) -> dict:
     p = _path(ctx, path or ".")   # empty means the first allowed folder
     if not p.is_dir():
         raise ToolError(f"{p} is not a folder.")
     it = p.rglob(pattern) if recursive else p.glob(pattern)
     items = []
     for c in it:
-        if c.name.startswith("."):
+        if c.name.startswith(".") if not hidden else c.name in (".git", ".DS_Store"):
             continue
         try:
             st = c.stat()
@@ -114,6 +116,11 @@ async def fs_search(ctx, query: str, path: str = "", content: bool = False, limi
     return {"path": str(root), "hits": hits}
 
 
+def _changed(ctx, *paths: Path) -> None:
+    """Tell open panels, so an editor shows what the assistant just wrote."""
+    ctx.core.bus.publish("files_changed", paths=[str(p) for p in paths])
+
+
 async def fs_write_detail(args: dict) -> dict:
     p = Path(args.get("path", "")).expanduser()
     if args.get("base64_data") is not None or args.get("encoding") == "base64":
@@ -125,15 +132,24 @@ async def fs_write_detail(args: dict) -> dict:
     return {"diff": diff[:20000] or "(no change)", "new": not p.exists()}
 
 
-async def fs_write(ctx, path: str, text: str = "", encoding: str = "utf-8", base64_data: str | None = None) -> dict:
+async def fs_write(ctx, path: str, text: str = "", encoding: str = "utf-8", base64_data: str | None = None,
+                   expect_modified: float | None = None) -> dict:
+    """expect_modified: refuse if the file was changed since it was read (its time then), or exists at all (0)."""
     p = _path(ctx, path)
+    if expect_modified is not None:
+        now = p.stat().st_mtime if p.exists() else 0
+        if now and not expect_modified:
+            raise ToolError(f"{p} already exists.")
+        if now != expect_modified:
+            raise ToolError(f"{p.name} was changed or removed by something else since it was read. Nothing was saved.")
     p.parent.mkdir(parents=True, exist_ok=True)
     if base64_data is not None or encoding == "base64":
         raw = base64.b64decode(base64_data if base64_data is not None else text)
         p.write_bytes(raw)
     else:
-        p.write_text(text, "utf-8")
-    return {"path": str(p), "size": p.stat().st_size}
+        p.write_bytes(text.encode("utf-8"))   # line endings as they are, on every system
+    _changed(ctx, p)
+    return {"path": str(p), "size": p.stat().st_size, "modified": p.stat().st_mtime}
 
 
 async def fs_move(ctx, path: str, to: str) -> dict:
@@ -145,6 +161,7 @@ async def fs_move(ctx, path: str, to: str) -> dict:
     if dst.exists():
         raise ToolError(f"{dst} already exists.")
     shutil.move(str(src), str(dst))
+    _changed(ctx, src, dst)
     return {"from": str(src), "to": str(dst)}
 
 
@@ -156,6 +173,7 @@ async def fs_delete(ctx, path: str) -> dict:
     if p in [f.resolve() for f in ctx.folders()]:
         raise ToolError("A shared folder itself cannot be deleted.")
     send2trash(str(p))
+    _changed(ctx, p)
     return {"trashed": str(p)}
 
 
@@ -287,6 +305,54 @@ async def net_fetch(ctx, url: str, method: str = "GET", headers: dict | None = N
             "text": r.text[:max_chars]}
 
 
+HTTP_READS = ("GET", "HEAD", "OPTIONS")
+HTTP_METHODS = HTTP_READS + ("POST", "PUT", "PATCH", "DELETE")
+MAX_RESPONSE = 2_000_000
+_SECRET_HEADER = ("auth", "cookie", "key", "token", "secret", "password")
+
+
+async def net_request(ctx, method: str, url: str, headers: dict | None = None, body: str = "", timeout: float = 30) -> dict:
+    """Any HTTP request, answered as it came: an error status is a result, not a failure."""
+    if method not in HTTP_METHODS:
+        raise ToolError(f"The method must be one of {', '.join(HTTP_METHODS)}.")
+    if not url.lower().startswith(("http://", "https://")):
+        raise ToolError("Only http and https addresses can be requested.")
+    start = time.monotonic()
+    data = bytearray()
+    try:
+        # A client per request, so no cookies carry over. Only reads follow redirects: a card names one address.
+        async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, follow_redirects=method in HTTP_READS,
+                                                               headers={"User-Agent": "Atomic/0.1"}) as client:
+            async with client.stream(method, url, headers=headers or {}, content=body.encode() if body else None) as r:
+                async for chunk in r.aiter_bytes():
+                    data += chunk
+                    if len(data) > MAX_RESPONSE:
+                        break
+    except (TimeoutError, httpx.TimeoutException):
+        raise ToolError(f"No full response within {timeout:g} seconds.")
+    except httpx.ConnectError as e:
+        raise ToolError(f"Could not connect: {e}. Check the address and that the server is running.")
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:   # ValueError: a header that is not plain text
+        raise ToolError(f"The request could not be sent: {e or type(e).__name__}")
+    kept = bytes(data[:MAX_RESPONSE])
+    binary = b"\0" in kept[:1000]
+    return {"status": r.status_code, "reason": r.reason_phrase, "ms": round((time.monotonic() - start) * 1000), "size": len(kept),
+            "truncated": len(data) > MAX_RESPONSE, "url": str(r.url), "type": r.headers.get("content-type", ""), "binary": binary,
+            "body": "" if binary else kept.decode(r.encoding or "utf-8", "replace"), "headers": dict(r.headers)}
+
+
+def _request_class(args: dict, ctx) -> dict:
+    # A read runs at once, unless the run has read outside content: that could be steering data out through the address.
+    if args.get("method") in HTTP_READS and not (ctx.run and ctx.run.untrusted):
+        return {"class": "read"}
+    return {"class": "approve"}
+
+
+async def _request_detail(args: dict) -> dict:
+    shown = {k: "(hidden)" if any(s in k.lower() for s in _SECRET_HEADER) else v for k, v in (args.get("headers") or {}).items()}
+    return {"fields": shown, "body": args.get("body") or "", "once": True}   # once: every request is its own decision
+
+
 # notify
 
 async def notify(ctx, title: str, text: str = "") -> dict:
@@ -355,7 +421,7 @@ def _model_events(events: list[dict], model: str) -> list[dict]:
     mine = []
     for ev in reversed(events):
         run = ev["run_id"]
-        if ev["kind"] == "model":
+        if ev["kind"] in ("model", "voice"):
             answering[run] = ev["name"]
             name = ev["name"]
         else:
@@ -432,12 +498,16 @@ async def telemetry_snapshot(ctx, model: str = "") -> dict:
         "SELECT id,ts,kind,name,target,run_id,conversation,ok,duration_ms,tokens,tok_per_sec,detail FROM telemetry_events ORDER BY id DESC LIMIT 500"
     ) if _table_exists(db, "telemetry_events") else []
 
+    for ev in events:   # older versions saved a voice session, which lasts as long as the talk, as one model call
+        if ev["target"] == "gemini-live":
+            ev["kind"] = "voice"
+
     # Every model seen, for the picker, whichever one is selected.
     models = sorted({ev["name"] for ev in events if ev["kind"] == "model"})
     if model:
         events = _model_events(events, model)
 
-    by_kind: dict[str, list[dict]] = {"model": [], "tool": [], "mcp": []}
+    by_kind: dict[str, list[dict]] = {"model": [], "voice": [], "tool": [], "mcp": []}
     tool_groups: dict[str, list[dict]] = {}
     mcp_server_groups: dict[str, list[dict]] = {}
     mcp_tool_groups: dict[tuple[str, str], list[dict]] = {}
@@ -515,7 +585,12 @@ async def telemetry_snapshot(ctx, model: str = "") -> dict:
             "daily_7d": daily,
             "jobs": jobs,
         },
-        "latency": {k: _latency_summary(v) for k, v in by_kind.items()},
+        "latency": {k: _latency_summary(v) for k, v in by_kind.items() if k != "voice"},
+        "voice": {   # how long the owner talked, which is no measure of how fast the model is
+            "sessions": len(by_kind["voice"]),
+            "errors": sum(1 for r in by_kind["voice"] if not r["ok"]),
+            "total_seconds": round(sum(float(r["duration_ms"] or 0.0) for r in by_kind["voice"]) / 1000),
+        },
         "by_tool": by_tool,
         "by_mcp": {"servers": mcp_servers, "tools": mcp_tools},
         "by_model": by_model,
@@ -527,7 +602,10 @@ async def telemetry_snapshot(ctx, model: str = "") -> dict:
 
 
 async def ui_open(ctx, panel: str, params: dict) -> dict:
-    ctx.core.ui.show(panel, params)
+    if ctx.surface == "tui":      # shown in the terminal that asked; the browser's layout is left alone
+        ctx.core.bus.publish("show", surface="tui", conversation=ctx.conversation, app=panel, params=params)
+    else:
+        ctx.core.ui.show(panel, params)
     return {"opened": panel}
 
 
@@ -551,5 +629,7 @@ def register(reg) -> None:
     reg.add(CoreTool("cache.get", "read", cache_get))
     reg.add(CoreTool("cache.put", "read", cache_put))   # read: it changes nothing the owner sees
     reg.add(CoreTool("net.fetch", "read", net_fetch, describe="Fetch {url}", limits=("url",), untrusted=True))
+    reg.add(CoreTool("net.request", "send", net_request, describe="{method} {url}", limits=("url",), untrusted=True,
+                     classify=_request_class, detail=_request_detail))
     reg.add(CoreTool("notify", "write", notify, reversible=True, describe="Notify: {title}"))
     reg.add(CoreTool("telemetry.snapshot", "read", telemetry_snapshot))

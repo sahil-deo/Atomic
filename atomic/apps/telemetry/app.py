@@ -56,6 +56,7 @@ def render_stats(result: dict, args: dict) -> str:
 APP = App(
     id="telemetry",
     name="Telemetry",
+    category="Developer",
     icon="activity",
     description="System, storage, and activity stats for Atomic.",
     keywords=("telemetry", "stats", "metrics", "usage", "uptime", "memory", "disk", "health"),

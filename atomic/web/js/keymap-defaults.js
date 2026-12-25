@@ -13,11 +13,13 @@ export const KEYS = {
   "mod+shift+o": "chat.new",
   "mod+\\": "panel.maximize",
   "mod+b": "sidebar.toggle",
+  "mod+j": "voice.toggle",
 };
 
 export const LEADER_KEYS = {
   "n": "chat.new",
   "c": "chat.focus",
+  "v": "voice.toggle",
   "p": "project.switch",
   "l s": "layout.save",
   "l o": "layout.open",

@@ -1,0 +1,5 @@
+[
+  {"text": "anything I should look at?", "tool": "suggestions_list_suggestions"},
+  {"text": "what did you notice that needs my attention?", "tool": "suggestions_list_suggestions"},
+  {"text": "show my suggestions", "tool": "suggestions_list_suggestions"}
+]

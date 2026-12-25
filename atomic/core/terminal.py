@@ -49,7 +49,7 @@ async def shell_run(ctx, command: str, cwd: str | None = None, timeout: int = 60
         out, _ = await proc.communicate()
         code, timed_out = None, True
     text = (out or b"")[:MAX_OUTPUT].decode("utf-8", errors="replace")
-    ctx.core.bus.publish("terminal_run", command=command, cwd=str(where), output=text, exit_code=code, project=ctx.project)
+    ctx.core.bus.publish("terminal_run", command=command, cwd=str(where), output=text, exit_code=code)
     res = {"command": command, "cwd": str(where), "exit_code": code, "output": text}
     if timed_out:
         res["note"] = f"Stopped after {timeout} seconds."
@@ -79,7 +79,7 @@ def _classify(args: dict, ctx) -> dict:
 
 
 async def _detail(args: dict) -> dict:
-    return {"command": args.get("command", ""), "fields": {"in": args.get("cwd") or "the project's first folder"}}
+    return {"command": args.get("command", ""), "fields": {"in": args.get("cwd") or "your first shared folder"}}
 
 
 def register(reg) -> None:
@@ -126,17 +126,16 @@ class _Pty:
 def routes(srv) -> list:
     async def ws_terminal(ws: WebSocket):
         app_id = ws.query_params.get("app", "")
-        project = ws.query_params.get("project") or None
         app = srv.core.apps.get(app_id)
         await ws.accept()
-        if not app or "shell.pty" not in app.uses or not srv.core.projects.app_on(project, app_id):
+        if not app or "shell.pty" not in app.uses:
             await ws.send_text("\r\nThis panel may not open a terminal.\r\n")
             await ws.close()
             return
         try:
-            folders = srv.core.projects.folders(project)
+            folders = srv.core.projects.folders(None)
             cwd = Path(ws.query_params.get("cwd") or (folders[0] if folders else Path.home())).expanduser()
-            cwd = srv.core.projects.check_path(project, str(cwd))
+            cwd = srv.core.projects.check_path(None, str(cwd))
             pty = _Pty(cwd, int(ws.query_params.get("rows", 24)), int(ws.query_params.get("cols", 80)))
         except Exception as e:
             await ws.send_text(f"\r\nCould not start a terminal: {e}\r\n")

@@ -57,9 +57,9 @@ async def test_a_tool_turned_off_is_not_offered_and_is_refused(srv, notes):
         await srv.mcp.call(make_run(srv), "mynotes", "add_note", {"text": "x"})
 
 
-async def test_a_project_can_leave_out_a_global_server(srv, notes):
-    srv.core.projects.save("p", {"name": "P", "mcp_global": []})
-    assert not [g for g in srv.groups("p", True) if g.id == "mynotes"]
+async def test_a_server_can_be_kept_to_some_projects(srv, notes):
+    srv.mcp.servers["mynotes"].cfg["projects"] = ["q"]
+    assert not [g for g in srv.groups("p", True) if g.id == "mynotes"] and [g for g in srv.groups("q", True) if g.id == "mynotes"]
     with pytest.raises(Denied, match="not available in this project"):
         await srv.mcp.call(make_run(srv, project="p"), "mynotes", "list_notes", {})
 

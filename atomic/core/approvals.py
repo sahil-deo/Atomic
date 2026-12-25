@@ -22,7 +22,7 @@ class Approvals:
     async def ask(self, run, *, tool: str, app: str | None, text: str, effect: str, detail: dict | None = None) -> None:
         """Show a card and wait. Raises Denied if the owner says no or the run is stopped."""
         card = {"id": new_id(), "conversation": run.conversation if run else None, "run": run.id if run else None,
-                "tool": tool, "app": app, "text": text, "effect": effect, "detail": detail or {},
+                "surface": getattr(run, "surface", None), "tool": tool, "app": app, "text": text, "effect": effect, "detail": detail or {},
                 "untrusted": list(run.untrusted) if run else [], "status": "waiting", "created": time.time()}
         if self.auto(run):
             # Shown in the chat as an approved card, so the owner still sees what ran. Nothing waits or notifies.

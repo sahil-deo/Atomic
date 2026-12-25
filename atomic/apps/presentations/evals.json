@@ -1,0 +1,9 @@
+[
+  {"text": "make a presentation about solar power with 3 slides", "tool": "presentations_create_presentation", "args": {"title": "solar", "text": "---"}},
+  {"text": "show my presentations", "tool": "presentations_list_presentations"},
+  {"text": "open the Q3 review presentation", "tool": "presentations_open_presentation", "args": {"presentation": "q3 review"}},
+  {"text": "go to slide 4 of the roadmap deck", "tool": "presentations_open_presentation", "args": {"presentation": "roadmap", "slide": 4}},
+  {"text": "what does my onboarding presentation say?", "tool": "presentations_read_presentation", "args": {"presentation": "onboarding"}},
+  {"text": "add a slide saying Thank you to the roadmap presentation", "tool": "presentations_add_slide", "args": {"presentation": "roadmap", "text": "thank you"}},
+  {"text": "remove slide 2 from the pitch deck", "tool": "presentations_remove_slide", "args": {"presentation": "pitch", "slide": 2}}
+]

@@ -5,6 +5,9 @@ import asyncio
 import base64
 import json
 
+from email import message_from_bytes, policy
+from email.message import EmailMessage
+
 import httpx
 import pytest
 
@@ -34,7 +37,15 @@ class FakeGoogle:
         if "gmail" in url:
             path = url.split("?")[0]
             if req.method == "GET" and path.endswith("/drafts"):
-                return httpx.Response(200, json={"drafts": [{"id": "d7"}]})
+                return httpx.Response(200, json={"drafts": [{"id": "d6", "message": {"id": "m6"}}, {"id": "d7", "message": {"id": "m7"}}]})
+            if req.method == "GET" and path.endswith("/drafts/d7") and "format=raw" in url:
+                return httpx.Response(200, json={"id": "d7", "message": {"id": "m7", "threadId": "t7", "raw": self.draft_raw}})
+            if req.method == "DELETE" and path.endswith("/drafts/d7"):
+                return httpx.Response(204)
+            if req.method == "PUT" and path.endswith("/drafts/d7"):
+                return httpx.Response(200, json={"id": "d7", "message": {"id": "m8", "threadId": "t7"}})
+            if req.method == "GET" and path.endswith("/drafts/d6"):
+                return httpx.Response(200, json={"id": "d6", "message": {"payload": {"headers": [{"name": "Subject", "value": "Unfinished"}]}}})
             if req.method == "GET" and path.endswith("/drafts/d7"):
                 return httpx.Response(200, json={"id": "d7", "message": {"snippet": "See you at 5", "payload": {"headers": [
                     {"name": "To", "value": "Sam <sam@example.com>"}, {"name": "Subject", "value": "Plans"}]}}})
@@ -58,7 +69,8 @@ class FakeGoogle:
                     "id": "m1", "threadId": "t1", "snippet": "Are we still on?", "labelIds": ["INBOX", "UNREAD"],
                     "payload": {
                         "mimeType": "multipart/mixed",
-                        "headers": [{"name": "From", "value": "Sam <sam@example.com>"}, {"name": "Subject", "value": "Friday"},
+                        "headers": [{"name": "From", "value": "Sam <sam@example.com>"}, {"name": "To", "value": "Me <me@example.com>"},
+                                    {"name": "Subject", "value": "Friday"},
                                     {"name": "Date", "value": "Tue, 1 Dec 2026 08:00"}, {"name": "Message-ID", "value": "<abc@x>"}],
                         "parts": [
                             {"mimeType": "text/plain", "body": {"data": B64("Are we still on for Friday?")}},
@@ -412,6 +424,87 @@ async def test_a_saved_draft_is_sent_after_a_card_showing_it(srv, google):
     assert card["detail"]["body"] == "See you at 5"
     r, _ = await task
     assert r["sent"] and any(u.endswith("/drafts/send") and b == {"id": "d7"} for m, u, b in google.requests)
+
+
+async def test_the_panel_sends_a_draft_by_its_message_id(srv, google):
+    r, _ = await srv.core.call_app_tool("gmail", "send_draft", {"draft": "m7"}, origin="owner")
+    assert r["sent"] and any(u.endswith("/drafts/send") and b == {"id": "d7"} for m, u, b in google.requests)
+
+
+def _saved_draft(google):
+    puts = [b["message"] for m, u, b in google.requests if m == "PUT" and u.endswith("/drafts/d7")]
+    return puts, message_from_bytes(base64.urlsafe_b64decode(puts[-1]["raw"] + "=="), policy=policy.default)
+
+
+async def test_editing_a_draft_changes_only_what_was_edited(srv, google):
+    m = EmailMessage()
+    m["To"], m["Bcc"], m["Subject"], m["In-Reply-To"] = "sam@example.com", "boss@example.com", "Plans", "<abc@x>"
+    m.set_content("See you at 5")
+    m.add_alternative("<p>See <b>you</b> at 5</p>", subtype="html")
+    m.add_attachment(b"one", maintype="application", subtype="pdf", filename="map.pdf")
+    m.add_attachment(b"other", maintype="application", subtype="pdf", filename="map.pdf")
+    google.draft_raw = base64.urlsafe_b64encode(m.as_bytes()).decode()
+
+    async def save(**args):
+        r, ctx = await srv.core.call_app_tool("gmail", "save_draft", {"id": "m7", "to": "priya@example.com", "subject": "Plané", **args}, origin="owner")
+        return r, ctx, *_saved_draft(google)
+
+    r, ctx, puts, d = await save(remove=[{"filename": "map.pdf", "size": 5}], attachments=[{"filename": "new.txt", "mime_type": "text/plain", "data_b64": "aGk="}])
+    assert r["id"] == "m8" and puts[-1]["threadId"] == "t7"
+    assert (d["To"], d["Bcc"], d["Subject"], d["In-Reply-To"]) == ("priya@example.com", "boss@example.com", "Plané", "<abc@x>")
+    assert "<b>you</b>" in d.get_body(("html",)).get_content() and "See you at 5" in d.get_body(("plain",)).get_content()
+    assert [(a.get_filename(), a.get_payload(decode=True)) for a in d.iter_attachments()] == [("map.pdf", b"one"), ("new.txt", b"hi")]
+
+    await srv.core.undo.undo(ctx.undo[-1])
+    assert _saved_draft(google)[0][-1]["raw"] == google.draft_raw
+
+    _, _, _, d = await save(html="<p>See <i>all</i> at 6</p>")
+    assert "<i>all</i>" in d.get_body(("html",)).get_content() and "See all at 6" in d.get_body(("plain",)).get_content()
+    assert len(list(d.iter_attachments())) == 2
+
+    plain = EmailMessage()
+    plain["To"] = "sam@example.com"
+    plain.set_content("Hi")
+    google.draft_raw = base64.urlsafe_b64encode(plain.as_bytes()).decode()
+    _, _, _, d = await save(body="Hello")
+    assert d.get_content_type() == "text/plain" and d.get_content().strip() == "Hello"
+    _, _, _, d = await save(html="<b>Hello</b>")
+    assert d.get_body(("html",)).get_content().strip() == "<b>Hello</b>"
+
+    with pytest.raises(ToolError, match="somewhere else"):
+        await srv.core.call_app_tool("gmail", "save_draft", {"id": "old", "to": "", "subject": ""}, origin="owner")
+
+
+async def test_an_unfinished_message_or_reply_is_saved_as_a_draft(srv, google):
+    def made():
+        b = [b["message"] for m, u, b in google.requests if m == "POST" and u.endswith("/drafts")][-1]
+        return b, message_from_bytes(base64.urlsafe_b64decode(b["raw"] + "=="), policy=policy.default)
+
+    await srv.core.call_app_tool("gmail", "save_draft", {"body": "Half a thought"}, origin="owner")
+    msg, d = made()
+    assert d["To"] is None and d.get_content().strip() == "Half a thought" and "threadId" not in msg
+    await srv.core.call_app_tool("gmail", "save_draft", {"subject": "Only a subject"}, origin="owner")
+    assert made()[1]["Subject"] == "Only a subject"
+    await srv.core.call_app_tool("gmail", "save_draft", {"reply_to": "m1", "to": "sam@example.com", "subject": "Re: Friday", "body": "Yes"}, origin="owner")
+    msg, d = made()
+    assert msg["threadId"] == "t1" and d["In-Reply-To"] == "<abc@x>"
+    with pytest.raises(ToolError, match="who to send"):   # sending still needs a recipient
+        await srv.core.call_app_tool("gmail", "send_mail", {"body": "x"}, origin="owner")
+
+
+async def test_deleting_a_draft_can_be_undone(srv, google):
+    google.draft_raw = B64("Subject: Plans\n\nHi")
+    _, ctx = await srv.core.call_app_tool("gmail", "delete_draft", {"id": "m7", "subject": "Plans"}, origin="owner")
+    assert google.requests[-1][0] == "DELETE" and google.requests[-1][1].endswith("/drafts/d7")
+    await srv.core.undo.undo(ctx.undo[-1])
+    assert google.requests[-1][0] == "POST" and google.requests[-1][2] == {"message": {"raw": google.draft_raw, "threadId": "t7"}}
+
+
+async def test_listed_mail_says_who_it_is_to(srv, google):
+    """The Drafts view lists drafts by recipient."""
+    r, _ = await srv.core.call_app_tool("gmail", "inbox", {"query": "in:drafts"}, origin="owner")
+    assert r["messages"][0]["to"] == "Me <me@example.com>"
+    assert any("in%3Adrafts" in u for _, u, _ in google.requests)
 
 
 async def test_trash_and_mark_read(srv, google):

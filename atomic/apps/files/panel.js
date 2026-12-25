@@ -329,6 +329,9 @@ export function render(el, ctx) {
     },
   });
   ctx.on("server:terminal_run", () => load());
+  ctx.on("server:files_changed", ({ paths }) => {
+    if (paths.some((p) => p === selected || p === folder || join(folder, p.split(/[\\/]/).pop()) === p)) load();
+  });
   ctx.onClose(revokeBlob);
   load();
 }

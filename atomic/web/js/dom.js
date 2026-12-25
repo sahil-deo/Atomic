@@ -40,6 +40,11 @@ export function clear(el) {
 
 /** Small icon set as inline SVG paths (24x24, stroke). */
 const ICONS = {
+  chevron_up: "M6 15l6-6 6 6",
+  format: "M4 6h16M4 10h10M4 14h16M4 18h10",
+  folder_plus: "M3 6h6l2 2h10v11H3zM12 11v5M9.5 13.5h5",
+  file: "M6 3h8l4 4v14H6zM14 3v5h4",
+  code: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
   chat: "M4 5h16v11H8l-4 4z", bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0", folder: "M3 6h6l2 2h10v11H3z",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4",
   terminal: "M4 5h16v14H4zM7 9l3 3-3 3M12 15h5", mail: "M3 6h18v12H3zM3 6l9 7 9-7", calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
@@ -49,7 +54,7 @@ const ICONS = {
   box: "M4 7l8-4 8 4v10l-8 4-8-4zM4 7l8 4 8-4M12 11v10", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6L6 18",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5", undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", stop: "M7 7h10v10H7z",
   max: "M4 4h6M4 4v6M20 4h-6M20 4v6M4 20h6M4 20v-6M20 20h-6M20 20v-6", plug: "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4",
-  menu: "M4 6h16M4 12h16M4 18h16", send: "M4 12l16-8-6 16-2-7z", zap: "M13 3L4 14h7l-1 7 9-11h-7z", lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", cloud: "M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z",
+  menu: "M4 6h16M4 12h16M4 18h16", send: "M4 12l16-8-6 16-2-7z", voice: "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4", mic: "M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3", mic_off: "M15 9.3V6a3 3 0 0 0-5.9-.7M9 9v2a3 3 0 0 0 5 2.2M5 11a7 7 0 0 0 11.5 5.3M19 11a7 7 0 0 1-.5 2.6M12 18v3M4 4l16 16", zap: "M13 3L4 14h7l-1 7 9-11h-7z", lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3", cloud: "M7 18a4 4 0 0 1-.5-8 6 6 0 0 1 11.5 1.5A3.5 3.5 0 0 1 17.5 18z",
   dock: "M4 5h16v14H4zM14 5v14",
   split_right: "M4 5h16v14H4zM12 5v14",
   split_down: "M4 5h16v14H4zM4 12h16",
@@ -71,8 +76,61 @@ const ICONS = {
   slack: "M10 3L8 21M16 3l-2 18M4 9h17M3 15h17",
   telegram: "M21 4L3 11l6 2.5L11 20l3-4 5 3.5zM9 13.5L21 4",
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v8",
+  spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  slash: "M16 4L8 20",
+  arrow_up: "M12 19V5M6 11l6-6 6 6",
+  slides: "M3 4h18M5 4v11h14V4M12 15v3M8 21l4-3 4 3",
+  sidebar: "M4 5h16v14H4zM9 5v14",
 };
+
+/** Clean geometric Atomic mark (24x24, monochrome currentColor). */
+export function brandMark(size = 16) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", size);
+  svg.setAttribute("height", size);
+  svg.setAttribute("class", "brand-mark");
+  svg.setAttribute("aria-hidden", "true");
+  const core = document.createElementNS(ns, "circle");
+  core.setAttribute("cx", "12");
+  core.setAttribute("cy", "12");
+  core.setAttribute("r", "2.4");
+  core.setAttribute("fill", "currentColor");
+  const g = document.createElementNS(ns, "g");
+  g.setAttribute("fill", "none");
+  g.setAttribute("stroke", "currentColor");
+  g.setAttribute("stroke-width", "1.75");
+  for (const rot of ["45 12 12", "-45 12 12"]) {
+    const el = document.createElementNS(ns, "ellipse");
+    el.setAttribute("cx", "12");
+    el.setAttribute("cy", "12");
+    el.setAttribute("rx", "9.5");
+    el.setAttribute("ry", "3.8");
+    el.setAttribute("transform", `rotate(${rot})`);
+    g.append(el);
+  }
+  svg.append(g, core);
+  return svg;
+}
+
+/** Keeps Tab / Shift+Tab cycling inside a modal container. */
+export function trapFocus(container, e) {
+  if (e.key !== "Tab") return;
+  const sel = "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex='-1'])";
+  const stops = [...container.querySelectorAll(sel)].filter((x) => x.offsetWidth > 0 || x.offsetHeight > 0 || x.getClientRects().length > 0);
+  if (!stops.length) { e.preventDefault(); return; }
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+    e.preventDefault();
+    first.focus();
+  }
+}
 
 export function icon(name, size = 16) {
   const d = ICONS[name] || ICONS.box;
@@ -321,6 +379,7 @@ function showGlassDialog({ title, body, submitLabel = "OK", cancelLabel = "Cance
     }, form);
     form.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(cancelValue); }
+      else trapFocus(form, e);
     });
     document.body.append(overlay);
     requestAnimationFrame(() => (focusEl || form.querySelector("button[type='submit']"))?.focus());

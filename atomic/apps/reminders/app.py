@@ -196,6 +196,7 @@ async def on_timer(h, payload: dict) -> None:
 APP = App(
     id="reminders",
     name="To-dos",
+    category="Productivity",
     icon="check",
     description="A to-do list, with optional reminders once or repeating.",
     keywords=("todo", "todos", "to-do", "to-dos", "to do list", "task list", "remind", "reminder", "reminders", "nudge", "alert me"),

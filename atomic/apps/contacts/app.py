@@ -83,6 +83,7 @@ WHICH = {"type": "string", "description": "words from the contact's name or emai
 APP = App(
     id="contacts",
     name="Contacts",
+    category="Communication",
     icon="at",
     description="Your contacts: names, email addresses and phone numbers.",
     keywords=("contact", "contacts", "address book", "email address", "email id", "mail id", "phone number", "phone"),

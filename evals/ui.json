@@ -10,7 +10,7 @@
   {"text": "hide the sidebar", "tool": "ui_visibility", "args": {"part": "sidebar", "show": false}},
   {"text": "save this layout as Morning", "tool": "ui_save_layout", "args": {"name": "Morning"}},
   {"text": "open my Morning layout", "tool": "ui_open_layout", "args": {"name": "Morning"}},
-  {"text": "close the settings panel", "tool": "ui_close_panel", "args": {"panel": "settings"}},
+  {"text": "close the settings", "tool": "ui_close_panel", "args": {"panel": "settings"}},
   {"text": "close all other panels except calendar", "tool": "ui_close_other_panels", "args": {"keep": "calendar"}},
   {"text": "maximise the chat", "tool": "ui_maximize_panel", "args": {"panel": "chat"}},
   {"text": "unmaximize and restore layout", "tool": "ui_maximize_panel", "args": {"restore": true}},

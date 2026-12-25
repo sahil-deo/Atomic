@@ -6,8 +6,8 @@ import pytest
 from atomic.core import layout as L
 from atomic.core.errors import ToolError
 
-APPS = {"chat", "reminders", "files", "settings", "terminal"}
-NAMES = {"chat": "Chat", "reminders": "Reminders", "files": "Files", "terminal": "Terminal", "settings": "Settings"}
+APPS = {"chat", "reminders", "files", "notes", "terminal"}
+NAMES = {"chat": "Chat", "reminders": "Reminders", "files": "Files", "terminal": "Terminal", "notes": "Notes"}
 
 
 def apps_in(lay):
@@ -42,11 +42,16 @@ def test_moving_a_panel_keeps_its_identity_and_cleans_up():
     assert apps_in(lay) == ["chat", "reminders"]
 
 
-def test_the_chat_closes_like_any_panel_and_an_empty_screen_gets_it_back():
+def test_the_chat_closes_like_any_panel_and_an_empty_screen_stays_empty():
     lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
     assert apps_in(L.close_panel(lay, "chat", NAMES)) == ["files"]
     assert apps_in(L.close_panel(lay, "files", NAMES)) == ["chat"]
-    assert apps_in(L.close_panel(L.default_layout(), "chat", NAMES)) == ["chat"]
+    empty = L.close_panel(L.default_layout(), "chat", NAMES)
+    assert apps_in(empty) == []
+    assert empty["root"] == {"type": "split", "dir": "row", "sizes": [], "children": []}
+    assert apps_in(L.validate(empty, APPS)) == []
+    assert apps_in(L.open_panel(empty, "files", "right", names=NAMES)[0]) == ["files"]
+    assert apps_in(L.open_panel(empty, "reminders", "tab", names=NAMES)[0]) == ["reminders"]
 
 
 def test_resize_swap_and_maximize():
@@ -82,20 +87,45 @@ async def test_agent_layout_changes_can_be_undone(srv):
     from conftest import make_run
     tools = {t.name: t for t in ui_group(srv).tools}
     before = srv.ui.layout
-    res = await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "settings", "where": "left"})
+    res = await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "notes", "where": "left"})
     assert res.ok and res.undo
-    assert apps_in(srv.ui.layout) == ["settings", "chat"]
+    assert apps_in(srv.ui.layout) == ["notes", "chat"]
+    rev = srv.ui.layout_rev
     await srv.core.undo.undo(res.undo)
     assert srv.ui.layout == before
+    assert srv.ui.layout_rev > rev   # an undone layout is newer, so pages take it
+
+
+async def test_settings_is_a_pop_up_and_never_a_panel(srv):
+    import json
+    from atomic.agent.core_tools import ui_group
+    from conftest import make_run
+    tools = {t.name: t for t in ui_group(srv).tools}
+    assert "settings" not in srv.ui.names()
+    before, q = srv.ui.layout, srv.bus.subscribe()
+    try:
+        for tool, args in (("ui_open_panel", {"panel": "Preferences", "where": "left", "params": {"section": "models"}}), ("ui_close_panel", {"panel": "settings"})):
+            assert (await tools[tool].invoke(make_run(srv), args)).ok
+        said = [e for e in (json.loads(q.get_nowait()) for _ in range(q.qsize())) if e["kind"] == "settings_dialog"]
+    finally:
+        srv.bus.unsubscribe(q)
+    assert [(e["open"], e["section"]) for e in said] == [(True, "models"), (False, None)]
+    assert srv.ui.layout == before
+    assert not (await tools["ui_maximize_panel"].invoke(make_run(srv), {"panel": "settings"})).ok
+    # A layout from when it was a panel opens without it.
+    old, _ = L.open_panel(L.default_layout(), "settings", "right", names={**NAMES, "settings": "Settings"})
+    srv.core.db.kv_set("layout", old)
+    srv.core.db.kv_set("layouts", {"Old": {"name": "Old", "layout": old}})
+    assert apps_in(srv.ui.layout) == apps_in(srv.ui.find_saved("old")["layout"]) == ["chat"]
 
 
 async def test_saved_layouts_record_what_panels_show(srv):
-    lay, leaf = L.open_panel(srv.ui.layout, "settings", "right", params={"section": "models"}, names=srv.ui.names())
+    lay, leaf = L.open_panel(srv.ui.layout, "notes", "right", params={"note": "n1"}, names=srv.ui.names())
     srv.ui.set_layout(lay)
     srv.ui.save_layout("Morning")
     srv.ui.set_layout(L.default_layout())
     saved = srv.ui.find_saved("morning")
-    assert L.find(saved["layout"], "settings")["params"] == {"section": "models"}
+    assert L.find(saved["layout"], "notes")["params"] == {"note": "n1"}
 
 
 async def test_saved_layouts_do_not_keep_calendar_day(srv):
@@ -153,18 +183,18 @@ async def test_last_docked_panel_cannot_float_and_prefs_support_leader_keys(srv)
 def test_open_panel_clears_maximized_state():
     lay = L.maximize_panel(L.default_layout(), "chat", NAMES)
     assert lay["maximized"] is not None
-    lay, _ = L.open_panel(lay, "settings", "right", names=NAMES)
-    assert lay["maximized"] is None and apps_in(lay) == ["chat", "settings"]
+    lay, _ = L.open_panel(lay, "notes", "right", names=NAMES)
+    assert lay["maximized"] is None and apps_in(lay) == ["chat", "notes"]
 
 
 def test_close_group_closes_all_tabs_including_the_chats():
     lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
     lay, _ = L.open_panel(lay, "reminders", "tab", "files", names=NAMES)
-    lay, _ = L.open_panel(lay, "settings", "tab", "files", names=NAMES)
-    assert apps_in(lay) == ["chat", "files", "reminders", "settings"]
+    lay, _ = L.open_panel(lay, "notes", "tab", "files", names=NAMES)
+    assert apps_in(lay) == ["chat", "files", "reminders", "notes"]
     # Closing one tab keeps the rest.
     one = L.close_panel(lay, "reminders", NAMES)
-    assert apps_in(one) == ["chat", "files", "settings"]
+    assert apps_in(one) == ["chat", "files", "notes"]
     # Closing the panel group closes all tabs on it.
     closed = L.close_group(lay, "files", NAMES)
     assert apps_in(closed) == ["chat"]
@@ -177,8 +207,8 @@ def test_close_group_closes_all_tabs_including_the_chats():
 def test_maximizing_and_closing_tabs_keeps_tab_group_consistent():
     lay, _ = L.open_panel(L.default_layout(), "files", "right", names=NAMES)
     lay, _ = L.open_panel(lay, "reminders", "tab", "files", names=NAMES)
-    lay, _ = L.open_panel(lay, "settings", "tab", "files", names=NAMES)
-    # Settings is active (index 2); maximizing files should also focus files (index 0).
+    lay, _ = L.open_panel(lay, "notes", "tab", "files", names=NAMES)
+    # Notes is active (index 2); maximizing files should also focus files (index 0).
     lay = L.maximize_panel(lay, "files", NAMES)
     tabs = next(c for c in lay["root"]["children"] if c["type"] == "tabs")
     assert lay["maximized"] == L.find(lay, "files")["id"]
@@ -233,11 +263,11 @@ async def test_agent_full_ui_control_focus_tabs_maximize_and_close_others(srv):
         assert srv.ui.check_app("email") == "gmail"
         assert srv.ui.check_app("Google Calendar") == "gcal"
 
-        # Open reminders next to chat, then add files and settings as tabs inside reminders.
+        # Open reminders next to chat, then add files and notes as tabs inside reminders.
         await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "reminders", "where": "right"})
         await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "files", "where": "tab", "of": "reminders"})
-        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "settings", "where": "tab", "of": "reminders"})
-        # Settings is active tab (index 2); focusing "reminders" activates tab 0 and publishes focus.
+        await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "notes", "where": "tab", "of": "reminders"})
+        # Notes is active tab (index 2); focusing "reminders" activates tab 0 and publishes focus.
         res = await tools["ui_focus_panel"].invoke(make_run(srv), {"panel": "reminders"})
         tabs = next(c for c in srv.ui.layout["root"]["children"] if c["type"] == "tabs")
         evs = []
@@ -249,7 +279,7 @@ async def test_agent_full_ui_control_focus_tabs_maximize_and_close_others(srv):
         # Even if a model calls ui_open_panel(where="tab") without "of" on an already-open tab, it switches tabs in place!
         await tools["ui_open_panel"].invoke(make_run(srv), {"panel": "files", "where": "tab"})
         tabs = next(c for c in srv.ui.layout["root"]["children"] if c["type"] == "tabs")
-        assert tabs["active"] == 1 and apps_in(srv.ui.layout) == ["chat", "reminders", "files", "settings"]
+        assert tabs["active"] == 1 and apps_in(srv.ui.layout) == ["chat", "reminders", "files", "notes"]
 
         # Maximizing an app that isn't open yet ("gmail" via "email") opens & maximizes it.
         res = await tools["ui_maximize_panel"].invoke(make_run(srv), {"panel": "email"})

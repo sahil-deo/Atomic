@@ -1,51 +1,14 @@
-// Small, playful effects that CSS alone cannot do. Each one is decoration: the UI works the same without it,
-// and none runs when the system asks for reduced motion.
+// Purposeful, subtle motion that CSS alone cannot trigger. Every effect is purely decorative
+// and skipped automatically when prefers-reduced-motion is enabled.
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-// Briefly adds a class, restarting its animation if it is already on.
 function flash(el, cls, ms) {
+  if (!el) return;
   el.classList.remove(cls);
   void el.offsetWidth;
   el.classList.add(cls);
   setTimeout(() => el.classList.remove(cls), ms);
-}
-
-// A soft ring grows from where a button was pressed.
-function ripple(e) {
-  const b = e.target.closest?.("button.primary, .send-btn, .new-chat, .starter, .prompt-add, .model-suggest");
-  if (!b || b.disabled || calm.matches) return;
-  const r = b.getBoundingClientRect();
-  const size = Math.max(r.width, r.height) * 2;
-  const dot = document.createElement("span");
-  dot.className = "fx-ripple";
-  dot.style.cssText = `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px`;
-  b.append(dot);
-  dot.addEventListener("animationend", () => dot.remove());
-}
-
-// Ticking a to-do throws a few sparks.
-const SPARKS = 9;
-function burst(box) {
-  if (calm.matches) return;
-  const r = box.getBoundingClientRect();
-  const layer = document.createElement("div");
-  layer.className = "fx-burst";
-  layer.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px`;
-  for (let i = 0; i < SPARKS; i++) {
-    const a = (i / SPARKS) * Math.PI * 2 + Math.random() * 0.5;
-    const d = 14 + Math.random() * 12;
-    const s = document.createElement("i");
-    s.style.cssText = `--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;--hue:${i % 3}`;
-    layer.append(s);
-  }
-  document.body.append(layer);
-  setTimeout(() => layer.remove(), 650);
-}
-
-function onChange(e) {
-  const t = e.target;
-  if (t.matches?.(".round-check, .notes-check") && t.checked) burst(t);
 }
 
 // The paper plane takes off when a message is sent.
@@ -57,7 +20,7 @@ function onSend(e) {
   if (send && !send.disabled && !calm.matches) flash(send, "fx-sent", 520);
 }
 
-// The bell wiggles when a notification arrives.
+// The bell wiggles gently and its badge pops when a notification arrives.
 function watchBell() {
   const count = document.querySelector(".bell-count");
   if (!count) return false;
@@ -71,16 +34,15 @@ function watchBell() {
   return true;
 }
 
-// Switching light and dark fades colours instead of snapping.
+// Switching light and dark fades colours smoothly instead of snapping.
 export function themeFade() {
   if (calm.matches) return;
   const root = document.documentElement;
   root.classList.add("theme-fade");
-  setTimeout(() => root.classList.remove("theme-fade"), 450);
+  setTimeout(() => root.classList.remove("theme-fade"), 360);
 }
 
-// Lists and card grids animate in once, when they first appear. Redrawing their rows later stays still,
-// so a refresh or an optimistic update never makes them flash.
+// Lists and card grids settle in once when they first appear; subsequent data refreshes stay calm.
 const ENTER = ".app-list, .today-cards, .bar-list";
 function watchLists() {
   if (calm.matches) return;
@@ -89,14 +51,13 @@ function watchLists() {
       if (n.nodeType !== 1) continue;
       for (const t of n.matches(ENTER) ? [n] : n.querySelectorAll(ENTER)) {
         t.classList.add("fx-enter");
-        setTimeout(() => t.classList.remove("fx-enter"), 700);
+        setTimeout(() => t.classList.remove("fx-enter"), 550);
       }
     }
   }).observe(document.body, { childList: true, subtree: true });
 }
 
-// Once an entrance animation has played, it never plays again on that element, even if a redraw
-// detaches and re-attaches it (some browsers restart animations when that happens).
+// Prevent entrance animations from replaying if a node is detached and re-attached during layout moves.
 const ENTRANCES = new Set(["riseIn", "rowIn", "sendIn", "replyIn", "chipIn", "panelIn", "viewFade", "msgIn", "popIn", "toastIn"]);
 function markDone(e) {
   if (ENTRANCES.has(e.animationName)) e.target.setAttribute("data-fx-done", "");
@@ -105,11 +66,8 @@ function markDone(e) {
 export function install() {
   document.addEventListener("animationend", markDone, true);
   watchLists();
-  document.addEventListener("pointerdown", ripple, { passive: true });
-  document.addEventListener("change", onChange);
   document.addEventListener("click", onSend);
   document.addEventListener("keydown", onSend);
-  // The bell is drawn after boot; look for it until it is there.
   let tries = 0;
   const timer = setInterval(() => { if (watchBell() || ++tries > 40) clearInterval(timer); }, 250);
 }

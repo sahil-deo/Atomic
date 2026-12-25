@@ -1,11 +1,15 @@
 """Claude Code backend: a stand-in for the CLI, no network and no login."""
 from __future__ import annotations
 
+import asyncio
 import sys
 
 import httpx
 import pytest
+from conftest import make_run
 
+from atomic.agent.claude_code import ClaudeCode, call_tool
+from atomic.agent.loop import ToolResult
 from atomic.agent.providers import ProviderError, make_provider
 from atomic.agent.providers import claude_code as cli
 from atomic.server import create_app
@@ -53,6 +57,26 @@ async def test_a_request_uses_atomics_tools_over_mcp(srv, monkeypatch):
     assert [e["kind"] for e in run.events if e["kind"].startswith("tool_")] == ["tool_start", "tool_end"]
     # The token is only good while its request runs.
     assert (await web.post("/mcp/claude", json={"id": 1, "method": "tools/list"}, headers=seen["auth"])).status_code == 403
+
+
+async def test_waiting_for_a_tool_is_not_model_time(srv, monkeypatch):
+    claude = ClaudeCode(srv)
+
+    class Slow:
+        async def call(self, run, name, args):
+            await asyncio.sleep(0.4)
+            return ToolResult(True, "ok", "read")
+
+    async def fake(model, system, prompt, args=(), env=None, check=None):
+        s = claude.sessions[env["ATOMIC_MCP_TOKEN"]]
+        await asyncio.gather(call_tool(s, "a_b", {}), call_tool(s, "a_c", {}))   # side by side, so counted once
+        yield {"type": "result", "is_error": False, "usage": {"output_tokens": 5}}
+        await asyncio.sleep(0.1)
+
+    monkeypatch.setattr(cli, "events", fake)
+    await claude.ask(make_run(srv), {"model": "sonnet"}, [{"role": "user", "content": "hi"}], Slow(), srv.db)
+    ms = srv.db.q("SELECT duration_ms FROM telemetry_events WHERE kind='model'")[0]["duration_ms"]
+    assert 90 <= ms < 390
 
 
 def _fake_cli(tmp_path, monkeypatch, body):

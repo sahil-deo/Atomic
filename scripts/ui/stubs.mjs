@@ -63,6 +63,23 @@ export async function stubAccounts(page) {
       if (u.startsWith('/api/apps/gmail/call/')) {
         const tool = u.split('/').pop();
         const body = JSON.parse(opts?.body || '{}').args || {};
+        const draftMail = { id: 'dm1', thread_id: 'td1', account: 'me@example.com', cc: '', from: 'Me <me@example.com>', to: 'Sam <sam@example.com>', subject: 'Unsent plans', date: 'Tue, 1 Dec 2026', ts: 1, snippet: 'See you', labels: ['DRAFT'] };
+        if (tool === 'inbox' && body.query === 'in:drafts') return new Response(JSON.stringify({ result: { messages: window.__sentDraft || window.__deletedDraft ? [] : [draftMail], next_page: null } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (tool === 'thread' && body.id === 'td1') return new Response(JSON.stringify({ result: { id: 'td1', messages: [{ ...draftMail, body: 'See you at 5', body_html: window.__richDraft || '', attachments: [{ id: 'a1', filename: 'map.pdf', size: 9 }], ...window.__savedDraft }] } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        if (tool === 'save_draft') {
+          window.__saveArgs = body;
+          if (!body.id) return new Response(JSON.stringify({ result: { saved: true, id: 'dm9', thread_id: 'td9', to: body.to, cc: body.cc } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          window.__savedDraft = { id: 'dm2', to: body.to, subject: body.subject, ...(body.body != null ? { body: body.body } : {}) };
+          return new Response(JSON.stringify({ result: { saved: true, id: 'dm2', thread_id: 'td1', to: body.to, cc: body.cc } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (tool === 'delete_draft') {
+          window.__deletedDraft = body.id;
+          return new Response(JSON.stringify({ result: { deleted: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        if (tool === 'send_draft') {
+          window.__sentDraft = body.draft;
+          return new Response(JSON.stringify({ result: { sent: true } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
         if (tool === 'inbox') {
           const accts = body.accounts?.length ? body.accounts : [body.account || 'me@example.com'];
           const merged = accts.flatMap((a) => mailByAcct[a] || []).sort((a, b) => (b.ts || 0) - (a.ts || 0));

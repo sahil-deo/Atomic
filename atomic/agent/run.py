@@ -38,6 +38,8 @@ class Run:
         self._wait_started: float | None = None
         self._waited = 0.0          # time spent waiting for the owner does not count against wall_seconds
         self.granted = False        # set by an automation while a step the owner pre-approved is running
+        self.surface: str | None = None     # the interface it was asked from, "gui" or "tui"; None for background work
+        self.read_only = False      # a background pass: any effect other than reading is refused
 
     @property
     def waiting(self) -> bool:
@@ -54,7 +56,7 @@ class Run:
     def emit(self, kind: str, **data) -> None:
         ev = {"kind": kind, **data}
         self.events.append(ev)
-        self.bus.publish("run", conversation=self.conversation, run=self.id, event=ev)
+        self.bus.publish("run", conversation=self.conversation, run=self.id, event=ev, n=len(self.events))
 
     def check(self) -> None:
         if self.cancelled.is_set():

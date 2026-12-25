@@ -97,6 +97,7 @@ TEXT = {"type": "string"}
 APP = App(
     id="automations",
     name="Automations",
+    category="Assistant",
     icon="layers",
     description="When a new issue, email, Slack or Telegram message arrives, tell the owner or post it.",
     keywords=("automation", "automations", "automate", "workflow", "workflows", "whenever", "when i get", "each time", "every time",

@@ -5,7 +5,7 @@ import difflib
 
 from ..core import layout as L
 from ..core.errors import ToolError
-from ..core.ui import ACCENTS, DENSITY, FONTS, MODES, PARTS
+from ..core.ui import ACCENTS, DENSITY, FONTS, is_settings, MODES, PARTS
 from . import skills as S
 from .loop import ToolResult
 from .tools import Group, ModelTool
@@ -44,7 +44,13 @@ def ui_group(srv) -> Group:
             except ToolError:
                 return ref
 
+    def settings_dialog(show: bool, section: str | None = None) -> ToolResult:
+        srv.core.bus.publish("settings_dialog", open=show, section=section)
+        return _ok("Opened Settings." if show else "Closed Settings.", None, None, "read")
+
     async def open_panel(run, args):
+        if is_settings(args["panel"]):
+            return settings_dialog(True, (args.get("params") or {}).get("section"))
         try:
             app = ui.check_app(args["panel"])
             lay = ui.layout
@@ -107,6 +113,8 @@ def ui_group(srv) -> Group:
             return ToolResult(False, str(e))
 
     async def close_panel(run, args):
+        if is_settings(args["panel"]):
+            return settings_dialog(False)
         try:
             ref = resolve_ref(args["panel"])
             if args.get("all_tabs"):
@@ -170,7 +178,7 @@ def ui_group(srv) -> Group:
 
     async def save_layout(run, args):
         try:
-            v = ui.save_layout(args["name"], run.project if run else None)
+            v = ui.save_layout(args["name"])
         except ToolError as e:
             return ToolResult(False, str(e))
         return _ok(f"Saved the layout as {v['name']}.", None)
@@ -223,21 +231,9 @@ def ui_group(srv) -> Group:
             prefs["keys"][k] = cmd
         return _ok(f"Bound {k} to {cmd}.", ui.set_prefs(prefs, f"Bound {k} to {cmd}", conv(run)))
 
-    async def pins(run, args):
-        cmd = args["command"]
-        if cmd not in srv.commands:
-            return ToolResult(False, f"There is no command {cmd!r}. Some commands: {', '.join(sorted(srv.commands)[:30])}.")
-        prefs = ui.prefs
-        pins = [p for p in prefs["pins"] if p != cmd]
-        if args.get("add", True):
-            pins.append(cmd)
-        prefs["pins"] = pins
-        verb = "Pinned" if args.get("add", True) else "Unpinned"
-        return _ok(f"{verb} {cmd}.", ui.set_prefs(prefs, f"{verb} {cmd}", conv(run)))
-
     panel = {"type": "string", "description": "app or panel name, like settings, chat, gcal, gmail, files"}
     t = [
-        ModelTool("ui_open_panel", "Open an app or panel (settings, chat, files, gcal, etc.) in a split, tab, or float; not one email, note or file.",
+        ModelTool("ui_open_panel", "Open an app or panel (chat, files, gcal, etc.) in a split, tab, or float, or the settings pop-up; not one email, note or file.",
                   {"properties": {"panel": panel, "where": WHERE, "of": {"type": "string", "description": "panel to place it next to or tab with"},
                                   "size": {"type": "number", "description": "share of space, 0.1 to 0.9"},
                                   "params": {"type": "object", "description": "optional view params like url, folder, day, mode"}},
@@ -272,12 +268,10 @@ def ui_group(srv) -> Group:
                   {"properties": {"mode": {"type": "string", "enum": list(MODES)}, "accent": {"type": "string", "enum": list(ACCENTS)},
                                   "font": {"type": "string", "enum": list(FONTS)}, "font_size": {"type": "integer"},
                                   "density": {"type": "string", "enum": list(DENSITY)}, "radius": {"type": "integer"}}}, "ui", theme),
-        ModelTool("ui_visibility", "Show or hide the sidebar, status bar or top bar.",
+        ModelTool("ui_visibility", "Show or hide the sidebar or status bar.",
                   {"properties": {"part": {"type": "string", "enum": list(PARTS)}, "show": {"type": "boolean"}}, "required": ["part", "show"]}, "ui", visibility),
         ModelTool("ui_keys", "Bind a key to a command.",
                   {"properties": {"key": {"type": "string", "description": "like ctrl+shift+m"}, "command": {"type": "string"}}, "required": ["key", "command"]}, "ui", keys),
-        ModelTool("ui_pins", "Add or remove a top-bar button for a command.",
-                  {"properties": {"command": {"type": "string"}, "add": {"type": "boolean"}}, "required": ["command"]}, "ui", pins),
     ]
     for i, x in enumerate(t):
         x.order = i
@@ -285,9 +279,34 @@ def ui_group(srv) -> Group:
           "layout", "layouts", "open", "close", "put", "place", "focus", "switch", "activate", "bring", "move", "left", "right", "top", "bottom",
           "side", "split", "tab", "tabs", "except", "others", "float", "floating", "dock", "undock", "maximize", "maximise", "unmaximize",
           "unmaximise", "minimize", "minimise", "fullscreen", "full screen", "theme", "dark", "light", "mode", "colour", "color", "accent",
-          "font", "bigger", "smaller", "sidebar", "status", "bar", "hide", "show", "pin", "key", "shortcut", "bind", "swap", "resize",
+          "font", "bigger", "smaller", "sidebar", "status", "bar", "hide", "show", "key", "shortcut", "bind", "swap", "resize",
           "wider", "narrower", "half", "screen", "save", "restore", "arrange", "tile", "workspace", "window", "windows")
     return Group("ui", "Interface", "Open, close, focus, move, and resize apps and panels (settings, chat, files, etc.), layouts, and theme.", kw, t)
+
+
+def terminal_group(srv) -> Group:
+    """What the interface can do in the terminal, in place of ui_group: show or close the one app beside the chat. Nothing here touches the browser."""
+    async def open_app(run, args):
+        if is_settings(args["app"]):
+            return ToolResult(False, "Settings are only in the web interface; the owner can type /web to open it.")
+        try:
+            app = srv.ui.check_app(args["app"])
+        except ToolError as e:
+            return ToolResult(False, str(e).replace("panel", "app").replace("Panel", "App"))
+        app = {"agents": "automations", "scheduler": "automations"}.get(app, app)
+        if app not in run.apps_shown:
+            return ToolResult(False, f"{srv.ui.names()[app]} is only in the web interface; the owner can type /web to open it.")
+        srv.core.bus.publish("show", surface="tui", conversation=run.conversation, app=app, params={})
+        return _ok(f"Opened {srv.ui.names()[app]}.", None, None, "read")
+
+    async def close_app(run, args):
+        srv.core.bus.publish("show", surface="tui", conversation=run.conversation, app=None, params={})
+        return _ok("Closed the app.", None, None, "read")
+
+    t = [ModelTool("ui_open_app", "Show an app beside the chat, like mail, calendar, files or notes; not one email, note or file.",
+                   {"properties": {"app": {"type": "string", "description": "app name, like gmail, gcal, files, notes"}}, "required": ["app"]}, "ui", open_app, 0),
+         ModelTool("ui_close_app", "Close the app beside the chat.", {"properties": {}, "required": []}, "ui", close_app, 1)]
+    return Group("ui", "Interface", "Show or close an app beside the chat.", ("app", "apps", "open", "show", "close", "launch", "switch"), t)
 
 
 def memory_group(srv) -> Group:
@@ -297,7 +316,7 @@ def memory_group(srv) -> Group:
         text = (args.get("fact") or "").strip()
         if not text:
             return ToolResult(False, "Say what to remember.")
-        mid = mem.add(text, source=f"conversation {run.conversation}" if run else "owner", project=run.project if run else None)
+        mid = mem.add(text, source=f"conversation {run.conversation}" if run else "owner")
 
         async def undo():
             mem.delete(mid)
@@ -306,7 +325,7 @@ def memory_group(srv) -> Group:
 
     async def forget(run, args):
         q = (args.get("fact") or "").lower().strip()
-        facts = mem.all(run.project if run else None)
+        facts = mem.all()
         hits = [f for f in facts if q and q in f["text"].lower()]
         if not hits:
             return ToolResult(False, "No remembered fact matches that. Remembered: " + "; ".join(f["text"] for f in facts[:20]))

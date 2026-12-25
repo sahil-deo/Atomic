@@ -52,6 +52,9 @@ await suite("Approval keys, delete undo, panel sizes, narrow screen", async (pag
   await page.ev("[...document.querySelectorAll('.toast button')].find((b) => b.textContent === 'Undo').click(); true");
   assert(await until(() => page.ev("document.querySelectorAll('.conv-list li').length === 1"), 3000), "Undo did not restore it");
   await page.ev("document.querySelector('.conv-del').click(); true");
+  assert(await until(() => page.ev("!!document.querySelector('.toast:not(.leaving) .toast-text')"), 2000), "Undo toast did not appear");
+  await page.ev("document.querySelector('.toast:not(.leaving) .toast-text').click(); true");
+  assert(await until(() => page.ev("!document.querySelector('.toast')"), 1000), "clicking the Undo toast body did not dismiss it early");
   assert(await until(() => fetch(`http://127.0.0.1:${PORT}/api/conversations`).then((r) => r.json()).then((c) => c.length === 0), 12000), "it was never deleted");
   console.log("ok   Conversation delete can be undone, then happens");
 
@@ -72,7 +75,7 @@ await suite("Approval keys, delete undo, panel sizes, narrow screen", async (pag
   const saved = await page.ev("JSON.stringify(window.atomic.state.layout)");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
   assert(await until(() => page.ev("!!document.querySelector('.tabs.compact') && document.querySelectorAll('.panel:not(.tab-hidden)').length === 1"), 4000), "narrow screen did not show one panel");
-  assert(await page.ev("getComputedStyle(document.querySelector('.panel-chat .chat-header')).display === 'none' && !!document.querySelector('.chat-options .chat-model') && !!document.querySelector('.compact .tabbar .chat-new-tab-btn')"), "narrow chat did not move its header controls");
+  assert(await page.ev("getComputedStyle(document.querySelector('.panel-chat .chat-header')).display === 'none' && !!document.querySelector('.composer .chat-model') && !!document.querySelector('.compact .tabbar .chat-new-tab-btn')"), "narrow chat did not keep its composer model picker or new-tab button");
   assert(await until(() => page.ev("getComputedStyle(document.querySelector('.compact .tabbar .panel-more')).opacity === '1'"), 2000), "the panel menu is hidden on a narrow screen");
   await page.ev("[...document.querySelectorAll('.compact .tab')].find((t) => t.textContent === 'Files').click(); true");
   assert(await until(() => page.ev("document.querySelector('.panel-files').getBoundingClientRect().width > 340"), 3000), "tab did not switch");
@@ -82,6 +85,6 @@ await suite("Approval keys, delete undo, panel sizes, narrow screen", async (pag
   assert(await page.ev("JSON.stringify(window.atomic.state.layout)") === saved, "narrow view changed the saved layout");
   await page.send("Emulation.clearDeviceMetricsOverride");
   assert(await until(() => page.ev("!document.querySelector('.tabs.compact') && !!document.querySelector('.split-row')"), 4000), "wide layout did not come back");
-  assert(await page.ev("!!document.querySelector('.chat-header .chat-model')"), "the model picker did not return to the header");
+  assert(await page.ev("!!document.querySelector('.composer .chat-model')"), "the model picker did not stay in the composer");
   console.log("ok   Narrow screen shows one panel at a time without changing the layout");
 });

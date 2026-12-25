@@ -274,6 +274,7 @@ TS = {"type": "string", "description": "the ts of the thread's first message"}
 APP = App(
     id="slack",
     name="Slack",
+    category="Communication",
     icon="slack",
     description="Slack channels, direct messages, threads, search, catch-up and posting.",
     keywords=("slack", "channel", "channels", "dm", "dms", "workspace", "thread", "mention", "mentions", "catch up"),

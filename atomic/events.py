@@ -8,7 +8,7 @@ import uuid
 
 
 class Bus:
-    KEEP = 50   # notifications kept for the top bar's list
+    KEEP = 50   # notifications kept for the bell's list
 
     def __init__(self, db=None):
         self.db = db

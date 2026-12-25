@@ -1,21 +1,16 @@
-// The settings panel: models, folders, skills, memory, approvals, projects, MCP servers, accounts and app settings.
+// The settings pop-up: models, folders, skills, memory, approvals, projects, MCP servers, accounts and app settings.
 
 import { api } from "./api.js";
 import * as commands from "./commands.js";
-import { h, clear, icon, uiSelect } from "./dom.js";
+import { h, clear, icon, trapFocus, uiSelect } from "./dom.js";
 import { SOUNDS, play } from "./sounds.js";
 import { googleSetup } from "./google-setup.js";
 import { LEADER, KEYS, LEADER_KEYS } from "./keymap-defaults.js";
 import { keyName, currentLeader, effectiveKeys, effectiveLeaderKeys } from "./keys.js";
 import { modelForm } from "./model-form.js";
+import { projectChooser } from "./projects.js";
 import { state, on, emit, load, save as store } from "./store.js";
-import { applyPrefs, accentColor } from "./theme.js";
-
-const ACCENTS = [
-  ["atomic", "#5a5cf0"], ["blue", "#3b6fe0"], ["teal", "#11867f"], ["green", "#2f8a3e"],
-  ["amber", "#b7791f"], ["orange", "#d0602a"], ["red", "#c93c3c"],
-  ["pink", "#c2417f"], ["purple", "#7a4fd0"], ["graphite", "#5b6270"],
-];
+import { ACCENTS, applyPrefs, accentColor } from "./theme.js";
 
 const SECTIONS = [
   ["general", "General"], ["models", "Models"], ["personalize", "Personalize"], ["projects", "Projects"], ["mcp", "MCP servers"], ["accounts", "Accounts"],
@@ -37,11 +32,12 @@ window.addEventListener("pagehide", () => {
   forgetting.clear();
 });
 
-export function render(el, ctx) {
+function render(el, ctx) {
   const nav = h("nav", { class: "set-nav" });
   const body = h("div", { class: "set-body" });
   el.append(h("div", { class: "settings" }, nav, body));
-  let current = ctx.state.section || "general";
+  const sectionFor = (name) => { const want = String(name || "").toLowerCase(); return SECTIONS.find(([id, label]) => id === want || label.toLowerCase() === want)?.[0]; };
+  let current = sectionFor(ctx.params?.section) || ctx.state.section || "general";
   let settings = null;
 
   const toast = (t, error) => emit("toast", { text: t, error });
@@ -182,6 +178,7 @@ export function render(el, ctx) {
     return tab;
   };
 
+  let redrawProjects = () => {};
   const DRAW = {
     async personalize() {
       await DRAW[tabs("personalize", [["skills", "Skills"], ["memory", "Memory"], ["approvals", "Approvals"]])]();
@@ -210,11 +207,17 @@ export function render(el, ctx) {
         ariaLabel: "Accent level",
         onchange: ({ value }) => { swatches.dataset.off = String(value === "none"); saveTheme({ accent_level: value }); },
       });
+      const backdropSel = uiSelect({
+        options: [{ value: "flat", label: "Flat" }, { value: "gradient", label: "Gradients" }],
+        value: t.backdrop === "gradient" ? "gradient" : "flat",
+        ariaLabel: "Background",
+        onchange: ({ value }) => saveTheme({ backdrop: value }),
+      });
       const gapSel = uiSelect({
         options: [
           { value: "flush", label: "Flush (0px)" },
-          { value: "tight", label: "Tight (6px)" },
-          { value: "airy", label: "Airy (10px)" },
+          { value: "tight", label: "Tight (8px)" },
+          { value: "airy", label: "Airy (12px)" },
         ],
         value: t.panel_gap || "tight",
         ariaLabel: "Panel gap",
@@ -267,7 +270,7 @@ export function render(el, ctx) {
       });
       const hiddenSet = new Set((state.prefs && state.prefs.hidden) || []);
       const barChecks = h("div", { class: "checks" },
-        ...[["sidebar", "Sidebar"], ["topbar", "Top bar"], ["statusbar", "Status bar"]].map(([part, lbl]) =>
+        ...[["sidebar", "Sidebar"], ["statusbar", "Status bar"]].map(([part, lbl]) =>
           h("label", { class: "check" },
             h("input", {
               type: "checkbox",
@@ -285,7 +288,7 @@ export function render(el, ctx) {
             }),
             lbl)));
       const swatches = h("div", { class: "theme-swatches", "data-off": String(t.accent_level === "none") });
-      const accentHex = (v) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : (Object.fromEntries(ACCENTS)[v] || "#5a5cf0"));
+      const accentHex = (v) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : (ACCENTS[v] || ACCENTS.atomic));
       const drawSwatches = () => {
         const isCustom = /^#[0-9a-f]{6}$/i.test(curAccent);
         const picker = h("input", {
@@ -305,7 +308,8 @@ export function render(el, ctx) {
           },
         });
         swatches.replaceChildren(
-          ...ACCENTS.map(([name, hex]) =>
+          // "orange" paints the same as Atomic's own colour, so it is shown only to someone who has it.
+          ...Object.entries(ACCENTS).filter(([name]) => name !== "orange" || curAccent === name).map(([name, hex]) =>
             h("button", {
               type: "button",
               class: `theme-swatch${curAccent === name ? " active" : ""}`,
@@ -330,7 +334,7 @@ export function render(el, ctx) {
             field("Density", densSel),
             field("Font size (px)", fontSize),
             field("Font", fontSel)),
-          group("Accent", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Level", accentLevelSel)), swatches)),
+          group("Colour", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Accent level", accentLevelSel), field("Background", backdropSel)), swatches)),
           h("details", { class: "proj set-advanced" },
             h("summary", {}, "Advanced appearance"),
             h("div", { class: "grid2" },
@@ -341,7 +345,7 @@ export function render(el, ctx) {
             field("Interface bars", barChecks))],
         folders: () => [
           h("h3", {}, "Shared folders"),
-          field("Folders Files, the terminal and the agent can reach outside projects (one per line)", folders),
+          field("Folders Files, Code, the terminal and the agent can reach, besides your projects (one per line)", folders),
           h("button", { onclick: () => save({ folders: folders.value.split("\n").map((s) => s.trim()).filter(Boolean) }) }, "Save folders")],
         server: () => [
           h("h3", {}, "Server"),
@@ -433,47 +437,11 @@ export function render(el, ctx) {
     },
 
     async projects() {
-      const list = await api.get("/api/projects");
-      const apps = state.apps.map((a) => a.id);
-      const models = Object.keys(settings.models.saved);
-      const layouts = state.layouts.map((l) => l.name);
-      const editor = (p) => {
-        const name = h("input", { value: p.name || "" });
-        const instr = h("textarea", { rows: 3 }, p.instructions || "");
-        const folders = h("textarea", { rows: 2 }, (p.folders || []).join("\n"));
-        const appBoxes = apps.map((a) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: p.apps == null || p.apps.includes(a), "data-app": a }), a));
-        const toolsOff = h("input", { value: (p.tools_off || []).join(", "), placeholder: "tool names, like files_delete_file" });
-        const model = uiSelect({ options: [{ value: "", label: "default" }, ...models.map((m) => ({ value: m, label: m }))], value: p.model || "", ariaLabel: "Model" });
-        const lay = uiSelect({ options: [{ value: "", label: "none" }, ...layouts.map((m) => ({ value: m, label: m }))], value: p.layout || "", ariaLabel: "Default layout" });
-        const localOnly = h("input", { type: "checkbox", checked: !!p.local_only });
-        const atomicMd = h("div");
-        if (p.id) api.get(`/api/projects/${p.id}`).then((d) => {
-          if (!d.atomic_md) return;
-          atomicMd.append(h("h4", {}, "ATOMIC.md in the project folder"), h("pre", { class: "md-file" }, d.atomic_md),
-            d.atomic_md_accepted ? h("p", { class: "ok" }, "Accepted; used in every request.")
-              : h("button", { onclick: async () => { await api.post(`/api/projects/${p.id}`); toast("Accepted ATOMIC.md."); draw(); } }, "Accept ATOMIC.md"));
-        });
-        return h("div", { class: "proj-edit" },
-          field("Name", name), field("Instructions added to every request", instr), field("Folders (one per line; the terminal opens in the first)", folders),
-          h("div", { class: "field" }, h("span", { class: "field-label" }, "Apps on"), h("div", { class: "checks" }, ...appBoxes)),
-          field("Tools turned off", toolsOff), h("div", { class: "grid2" }, field("Model", model), field("Default layout", lay)),
-          h("label", { class: "check" }, localOnly, "Local models only"), atomicMd,
-          h("div", { class: "row" },
-            h("button", { class: "primary", onclick: async () => {
-              const on = appBoxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.dataset.app);
-              try {
-                await api.post("/api/projects", { id: p.id, name: name.value, instructions: instr.value,
-                  folders: folders.value.split("\n").map((s) => s.trim()).filter(Boolean), apps: on.length === apps.length ? null : on,
-                  tools_off: toolsOff.value.split(",").map((s) => s.trim()).filter(Boolean), model: model.value || null, layout: lay.value || null,
-                  local_only: localOnly.checked });
-                toast("Saved the project."); draw();
-              } catch (e) { toast(e.message, true); }
-            } }, p.id ? "Save project" : "Create project"),
-            p.id ? h("button", { class: "danger", onclick: async () => { await api.del(`/api/projects/${p.id}`); draw(); } }, "Delete") : null));
-      };
-      body.append(h("h3", {}, "Projects"), h("p", { class: "help" }, "A project narrows what is available: folders, apps, tools, MCP servers and model. The core enforces it on every call."));
-      for (const p of list) body.append(h("details", { class: "proj" }, h("summary", {}, p.name), editor(p)));
-      body.append(h("details", { class: "proj", open: !list.length }, h("summary", {}, "New project"), editor({})));
+      const list = h("div", { class: "proj-settings" });
+      body.append(h("h3", {}, "Projects"), h("p", { class: "help" }, "A project is a folder. Opening one makes it where Code starts, and shares its folder with Atomic. Removing one leaves its files alone."), list);
+      const chooser = projectChooser();
+      list.append(chooser);
+      redrawProjects = chooser.draw;
     },
 
     async mcp() {
@@ -648,11 +616,11 @@ export function render(el, ctx) {
       body.append(h("h3", {}, "Remembered facts"),
         h("ul", { class: "mem-list" }, ...facts.map((f) => {
           const inp = h("input", { value: f.text });
-          return h("li", {}, inp, h("span", { class: "help" }, `${f.project ? `project ${f.project} · ` : ""}${f.source}`),
+          return h("li", {}, inp, h("span", { class: "help" }, f.source),
             h("button", { onclick: () => api.put(`/api/memory/${f.id}`, { text: inp.value }).then(() => toast("Saved.")) }, "Save"),
             h("button", { class: "danger", onclick: () => { forget(f.id, draw); draw(); } }, "Delete"));
         })),
-        h("div", { class: "row" }, add, h("button", { onclick: () => api.post("/api/memory", { text: add.value, project: state.project }).then(draw) }, "Add")));
+        h("div", { class: "row" }, add, h("button", { onclick: () => api.post("/api/memory", { text: add.value }).then(draw) }, "Add")));
     },
 
     async keys() {
@@ -821,16 +789,19 @@ export function render(el, ctx) {
   };
 
   draw();
+  ctx.on("projects-changed", () => { if (current === "projects") redrawProjects(); });
   ctx.on("server:mcp", () => { if (current === "mcp") draw(); });
   ctx.on("server:accounts", () => { if (current === "accounts" || current === "apps") draw(); });
 }
 
-export function current(ctx) {
-  return `the ${ctx.state.section || "general"} settings`;
-}
-
 let activeModal = null;
 
+/** Close it. `asked` only closes one the assistant opened, so showing a panel does not take the owner's away. */
+export function close({ asked = false } = {}) {
+  if (activeModal && (!asked || activeModal.asked)) activeModal.close();
+}
+
+/** `section` is an id or name; `asked` is true when the assistant opens it. */
 export function open(opts = {}) {
   if (activeModal) {
     if (opts.section) activeModal.setSection(opts.section);
@@ -868,13 +839,16 @@ export function open(opts = {}) {
   }
 
   function onKey(e) {
-    if (e.key !== "Escape") return;
     if (document.querySelector(".ui-menu")) return;
     const overlays = document.querySelectorAll(".bar-overlay");
     if (overlays[overlays.length - 1] !== overlay) return;
-    e.preventDefault();
-    e.stopPropagation();
-    close();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === "Tab") {
+      trapFocus(modal, e);
+    }
   }
 
   document.addEventListener("keydown", onKey, true);
@@ -885,13 +859,14 @@ export function open(opts = {}) {
     params: opts,
     on: (name, fn) => { const off = on(name, fn); closers.push(off); return off; },
     onClose: (fn) => closers.push(fn),
-    setParams: () => {},
   };
   render(modalBody, ctx);
   activeModal = {
     close,
+    asked: !!opts.asked,
     setSection: (sec) => {
       localState.section = sec;
+      ctx.params = { section: sec };
       const btn = modalBody.querySelector(`.set-nav button`);
       if (btn) {
         modalBody.replaceChildren();

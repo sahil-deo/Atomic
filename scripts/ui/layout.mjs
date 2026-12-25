@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { PORT, assert, drag, until, wait, suite } from "./harness.mjs";
 
 await suite("Panel layout and status bar", async (page) => {
@@ -34,7 +35,15 @@ await suite("Panel layout and status bar", async (page) => {
   assert(await page.ev("String(getSelection()) === ''"), "right-click on a tab selected its text");
   await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   assert(await until(() => page.ev("!document.querySelector('.ui-menu')"), 2000), "Escape did not close the context menu");
+  // Middle button: no autoscroll from a tab, the space beside it, or a file tab in Code.
+  await page.ev(`(() => { window.__mid = []; window.addEventListener('mousedown', (e) => { if (e.button === 1) window.__mid.push(e.defaultPrevented); });
+    const strip = document.createElement('div'); strip.className = 'code-tabs'; strip.id = 'mid-probe'; strip.style.cssText = 'position:fixed;left:400px;top:400px;width:80px;height:30px;z-index:9999';
+    document.querySelector('.workspace').append(strip); return true; })()`);
+  await press({ x: 440, y: 415 }, "middle");
+  await page.ev("document.getElementById('mid-probe').remove(); true");
+  await press(await page.ev("(() => { const r = document.querySelector('.tabbar .grow').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()"), "middle");
   await press(await tabPoint("Files"), "middle");
+  assert(await page.ev("JSON.stringify(window.__mid) === '[true,true,true]'"), `middle button can autoscroll: ${await page.ev("JSON.stringify(window.__mid)")}`);
   assert(await until(() => page.ev("!document.querySelector('.panel-files') && !!document.querySelector('.panel-reminders')"), 4000), "middle-click did not close the tab");
   await page.ev("window.atomic.commands.run('panel.reopen'); true");
   assert(await until(() => page.ev("document.querySelectorAll('.tabbar .tab').length === 2"), 5000), "could not reopen Files as a tab");
@@ -98,6 +107,17 @@ await suite("Panel layout and status bar", async (page) => {
   // Click + icon on Chat to open Calendar as a tab in the same panel, then click + in tabbar to add Web as a 3rd tab.
   await page.ev("document.querySelector('.panel-chat .split-tab-btn').click(); true");
   assert(await until(() => page.ev("!!document.querySelector('.bar-list')"), 4000), "Tab + button did not open app popup");
+  // Apps are under category headings, which arrow keys skip and typing removes.
+  if (process.env.SHOTS) { await wait(400); writeFileSync(`${process.env.SHOTS}/picker.png`, Buffer.from((await page.send("Page.captureScreenshot", {})).result.data, "base64")); }
+  const heads = () => page.ev("[...document.querySelectorAll('.bar-group')].map((e) => e.textContent).join()");
+  assert(await heads() === "Assistant,Productivity,Communication,Developer", `wrong app categories: ${await heads()}`);
+  const selected = () => page.ev("document.querySelector('.bar-list .sel').textContent");
+  assert(await selected() === "Automations", "the first app is not selected");
+  for (let i = 0; i < 3; i++) await page.key("ArrowDown");
+  assert(await selected() === "Calendar", `arrow keys did not step over the heading: ${await selected()}`);
+  await page.ev("(() => { const e = document.querySelector('.bar-input'); e.value = 'term'; e.dispatchEvent(new Event('input')); return true; })()");
+  assert(await heads() === "" && await selected() === "Terminal", "typing did not lead with the best match");
+  await page.ev("(() => { const e = document.querySelector('.bar-input'); e.value = ''; e.dispatchEvent(new Event('input')); return true; })()");
   await page.ev("[...document.querySelectorAll('.bar-list li')].find((li) => li.textContent === 'Calendar').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); true");
   assert(await until(() => page.ev("document.querySelectorAll('.tabbar .tab').length === 2 && !document.querySelector('.panel-gcal')?.classList.contains('tab-hidden')"), 4000), "Tab + did not open Calendar as a tab");
   await page.ev("document.querySelector('.tabbar .tab-add').click(); true");
@@ -154,6 +174,9 @@ await suite("Panel layout and status bar", async (page) => {
   const filesTab = ".tabbar .tab:not(.active)";
   await dblclick(filesTab);
   assert(await until(() => page.ev("!!document.querySelector('.maximized .panel-files:not(.tab-hidden)')"), 4000), "double-click on an inactive tab did not show and maximise it");
+  // A reply that comes in after a newer change must not put the old layout back.
+  await page.ev("import('/static/js/layout.js').then((m) => { const s = window.atomic.state; m.applyLayout({ layout: { ...s.layout, maximized: null }, layout_rev: s.layout_rev - 1 }); return true; })");
+  assert(await page.ev("!!document.querySelector('.maximized')"), "a late reply undid a newer layout");
   await dblclick(".maximized .tabbar .grow");
   assert(await until(() => page.ev("!document.querySelector('.maximized')"), 4000), "double-click on the tab bar did not restore");
   await page.ev("window.atomic.commands.run('layout.reset'); true");
@@ -167,6 +190,11 @@ await suite("Panel layout and status bar", async (page) => {
   assert(await until(() => page.ev("!!document.querySelector('.panel-chat .chat-input') && document.activeElement?.classList.contains('chat-input')"), 5000), "New conversation did not reopen and focus the chat");
   await page.ev("window.atomic.commands.run('layout.reset'); true");
   assert(await until(() => page.ev("!document.querySelector('.panel-files')"), 4000), "reset after chat close failed");
+  // Closing the sole remaining panel leaves the workspace empty instead of reopening chat.
+  await page.ev("document.querySelector('.panel-chat .panel-close-btn').click(); true");
+  assert(await until(() => page.ev("!document.querySelector('.panel') && !!document.querySelector('.workspace-empty')"), 4000), "Closing the last panel did not leave the workspace empty");
+  await page.ev("document.querySelector('.workspace-empty .primary').click(); true");
+  assert(await until(() => page.ev("!!document.querySelector('.panel-chat .chat-input')"), 4000), "Open Chat from empty workspace did not reopen chat");
   // Drag entire tabbed panel via .panel-grip to move all tabs together and merge them into another panel.
   await page.ev("window.atomic.commands.run('layout.reset'); true");
   assert(await until(() => page.ev("!document.querySelector('.panel-reminders') && !document.querySelector('.panel-files')"), 4000), "layout.reset did not clean workspace before whole-panel drag test");
@@ -182,10 +210,24 @@ await suite("Panel layout and status bar", async (page) => {
   await page.ev("window.atomic.commands.run('layout.edit'); true");
   console.log("ok   Panel header split icons (horizontal, vertical, + tab, tab x vs panel x, whole-panel drag merge)");
 
-  // 2c. Bottom status bar: logo-only buttons (Open panel + unified Layouts popup for save/load/delete).
+  // 2c. Bottom status bar: centered Talk to Atomic + unboxed icon buttons on the right.
   assert(await page.ev("document.querySelectorAll('select').length === 0"), "Native browser <select> elements still present");
-  assert(await page.ev("getComputedStyle(document.querySelector('.topbar')).backdropFilter === 'none'"), "Top bar should be flat: no backdrop blur");
-  assert(await page.ev("document.querySelectorAll('.statusbar .status-btn').length === 3 && [...document.querySelectorAll('.statusbar .status-btn')].every((el) => el.textContent.trim() === '' && !!el.querySelector('svg.icon'))"), "Status bar should have 3 icon-only logo buttons without text labels");
+  // The bell's list opens above it, on screen. The left button is only there to bring a hidden sidebar back.
+  await page.ev("document.querySelector('.status-right .bell-btn').click(); true");
+  assert(await page.ev("(() => { const r = document.querySelector('.notif-pop').getBoundingClientRect(); return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= document.querySelector('.statusbar').getBoundingClientRect().top + 10; })()"), "the notification list is not above the bar, on screen");
+  await page.ev("document.querySelector('.status-right .bell-btn').click(); true");
+  const sideBtn = () => page.ev("document.querySelector('.status-left .status-side-btn').offsetWidth > 0");
+  assert(!await sideBtn(), "the button that shows the sidebar is there while the sidebar is open");
+  await page.ev("window.atomic.commands.run('sidebar.toggle'); true");
+  assert(await until(sideBtn, 3000), "no button to bring the sidebar back");
+  await page.ev("document.querySelector('.status-side-btn').click(); true");
+  assert(await until(async () => !await sideBtn(), 3000), "the button did not show the sidebar");
+  await page.ev("document.querySelector('.status-search-btn').click(); true");
+  assert(await until(() => page.ev("!!document.querySelector('.bar-input')"), 3000), "the search button did not open the command bar");
+  await page.key("Escape");
+  assert(await until(() => page.ev("!document.querySelector('.bar-input')"), 3000), "the command bar did not close");
+  assert(await page.ev("document.querySelectorAll('.status-right .status-btn').length === 6 && [...document.querySelectorAll('.status-right .status-btn')].every((el) => !!el.querySelector('svg.icon') && getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)')"), "Right status bar buttons should be 6 unboxed icons");
+  assert(await page.ev("(() => { const sb = document.querySelector('.statusbar').getBoundingClientRect(); const vb = document.querySelector('.statusbar .voice-btn').getBoundingClientRect(); return Math.abs((vb.left + vb.width / 2) - (sb.left + sb.width / 2)) < 16; })()"), "Talk to Atomic button should be centered in the status bar");
   await page.ev("document.querySelector('.statusbar .status-panel-sel').click(); true");
   assert(await until(() => page.ev("(() => { const m = document.querySelector('.ui-menu.up'); const sb = document.querySelector('.statusbar'); return !!m && m.getBoundingClientRect().bottom <= sb.getBoundingClientRect().top + 2; })()"), 4000), "Status bar custom Open panel glass menu did not open above status bar");
   await page.ev("document.querySelector('.ui-menu .ui-menu-item[data-value=\"notes\"]').click(); true");

@@ -4,6 +4,8 @@ Entries (core tools), each limited to one API and access level:
   google.gmail.read      GET on the Gmail API                         read  (untrusted: mail from others)
   google.gmail.modify    labels, archive, trash on messages/threads   write (card)
   google.gmail.draft     create a draft                               write (undoable: the draft is deleted)
+  google.gmail.update_draft change a saved draft                      write (undoable: the earlier draft is put back)
+  google.gmail.delete_draft delete a saved draft                      delete (the owner's undo puts it back)
   google.gmail.send      send one message, built from its real fields send  (card shows to, subject, body)
   google.gmail.send_draft send a saved draft                          send  (card shows the draft as Google has it)
   google.calendar.read   GET on the Calendar API                      read  (untrusted: invites from others)
@@ -25,6 +27,7 @@ import json
 import secrets
 import time
 import urllib.parse
+from email import message_from_bytes, policy
 from email.message import EmailMessage
 
 import httpx
@@ -45,6 +48,8 @@ SCOPES = {
     "google.gmail.read": "https://www.googleapis.com/auth/gmail.readonly",
     "google.gmail.modify": "https://www.googleapis.com/auth/gmail.modify",
     "google.gmail.draft": "https://www.googleapis.com/auth/gmail.compose",
+    "google.gmail.update_draft": "https://www.googleapis.com/auth/gmail.compose",
+    "google.gmail.delete_draft": "https://www.googleapis.com/auth/gmail.compose",
     "google.gmail.send": "https://www.googleapis.com/auth/gmail.send",
     "google.gmail.send_draft": "https://www.googleapis.com/auth/gmail.compose",
     "google.calendar.read": "https://www.googleapis.com/auth/calendar.events.readonly",
@@ -235,7 +240,7 @@ def setup(srv) -> None:
     async def gmail_draft(ctx, to: str, subject: str, body: str = "", account: str | None = None, cc: str = "",
                           thread_id: str | None = None, in_reply_to: str | None = None,
                           html: str = "", attachments: list[dict] | None = None):
-        raw = _mime(to, subject, body, cc, "", in_reply_to, html=html, attachments=attachments)
+        raw = _mime(to, subject, body, cc, "", in_reply_to, html=html, attachments=attachments, unfinished=True)
         msg = {"raw": raw, **({"threadId": thread_id} if thread_id else {})}
         d = await g.request("google.gmail.draft", account, "POST", GMAIL + "drafts", None, {"message": msg})
 
@@ -243,7 +248,35 @@ def setup(srv) -> None:
             await g.request("google.gmail.draft", account, "DELETE", GMAIL + f"drafts/{d['id']}")
 
         ctx.add_undo(f"Drafted {subject[:50]}", undo)
-        return {"draft_id": d["id"], "thread_id": d.get("message", {}).get("threadId")}
+        m = d.get("message") or {}
+        return {"draft_id": d["id"], "id": m.get("id"), "thread_id": m.get("threadId")}
+
+    async def gmail_update_draft(ctx, draft_id: str, to: str = "", subject: str = "", cc: str = "", body: str | None = None,
+                                 html: str | None = None, remove: list[dict] | None = None, attachments: list[dict] | None = None,
+                                 account: str | None = None):
+        url = GMAIL + f"drafts/{draft_id}"
+        old = (await g.request("google.gmail.update_draft", account, "GET", url, {"format": "raw"}))["message"]
+        thread = {"threadId": old["threadId"]} if old.get("threadId") else {}
+
+        async def put(raw: str) -> dict:
+            return await g.request("google.gmail.update_draft", account, "PUT", url, None, {"message": {"raw": raw, **thread}})
+
+        d = await put(_edit_mime(old["raw"], to, subject, cc, body, html, remove, attachments))
+        ctx.add_undo(f"Edited the draft {subject[:50]}", lambda: put(old["raw"]))
+        m = d.get("message") or {}
+        return {"draft_id": draft_id, "id": m.get("id"), "thread_id": m.get("threadId")}
+
+    async def gmail_delete_draft(ctx, draft_id: str, what: str = "", account: str | None = None):
+        url = GMAIL + f"drafts/{draft_id}"
+        old = (await g.request("google.gmail.delete_draft", account, "GET", url, {"format": "raw"}))["message"]
+        await g.request("google.gmail.delete_draft", account, "DELETE", url)
+
+        async def undo():
+            msg = {k: old[k] for k in ("raw", "threadId") if old.get(k)}
+            await g.request("google.gmail.delete_draft", account, "POST", GMAIL + "drafts", None, {"message": msg})
+
+        ctx.add_undo(f"Deleted the draft {what[:50]}".rstrip(), undo)
+        return {"deleted": True}
 
     async def gmail_send(ctx, to: str, subject: str, body: str = "", account: str | None = None, cc: str = "", bcc: str = "",
                          thread_id: str | None = None, in_reply_to: str | None = None,
@@ -286,7 +319,7 @@ def setup(srv) -> None:
             fields["Format"] = "HTML"
         if args.get("attachments"):
             fields["Attachments"] = ", ".join(a.get("filename", "file") for a in args["attachments"])
-        body_text = args.get("body") or (extract_text(args["html"])[1] if args.get("html") else "")
+        body_text = args.get("body") or (extract_text(args["html"], short_lines=True)[1] if args.get("html") else "")
         return {"fields": fields, "body": body_text}
 
     async def modify_detail(args: dict) -> dict:
@@ -330,6 +363,9 @@ def setup(srv) -> None:
     reg.add(CoreTool("google.gmail.read", "read", gmail_read, describe="Read mail", limits=("account",), untrusted=True))
     reg.add(CoreTool("google.gmail.modify", "write", gmail_modify, describe="{what}", limits=("account",), detail=modify_detail))
     reg.add(CoreTool("google.gmail.draft", "write", gmail_draft, reversible=True, describe="Draft an email to {to}: {subject}", limits=("account", "to")))
+    reg.add(CoreTool("google.gmail.update_draft", "write", gmail_update_draft, reversible=True, describe="Change the draft to {to}: {subject}",
+                     limits=("account", "to")))
+    reg.add(CoreTool("google.gmail.delete_draft", "delete", gmail_delete_draft, describe="Delete the draft {what}", limits=("account",)))
     reg.add(CoreTool("google.gmail.send", "send", gmail_send, describe="Send an email to {to}: {subject}", limits=("account", "to"), detail=send_detail))
     reg.add(CoreTool("google.gmail.send_draft", "send", gmail_send_draft, describe="Send the draft to {to}", limits=("account", "to"),
                      detail=send_draft_detail))
@@ -394,13 +430,15 @@ def _callback(g: Google):
 
 
 def _mime(to: str, subject: str, body: str = "", cc: str = "", bcc: str = "", in_reply_to: str | None = None,
-          html: str = "", attachments: list[dict] | None = None) -> str:
-    if not to.strip():
+          html: str = "", attachments: list[dict] | None = None, unfinished: bool = False) -> str:
+    """`unfinished` is a draft: it may still lack a recipient or text."""
+    if not unfinished and not to.strip():
         raise ToolError("Say who to send it to.")
-    if not body and not html:
+    if not unfinished and not body and not html:
         raise ToolError("Say what to write in the message.")
     m = EmailMessage()
-    m["To"] = to
+    if to.strip():
+        m["To"] = to
     if cc:
         m["Cc"] = cc
     if bcc:
@@ -409,10 +447,51 @@ def _mime(to: str, subject: str, body: str = "", cc: str = "", bcc: str = "", in
     if in_reply_to:
         m["In-Reply-To"] = in_reply_to
         m["References"] = in_reply_to
-    plain = body or extract_text(html)[1]
+    plain = body or (extract_text(html, short_lines=True)[1] if html else "")
     m.set_content(plain)
     if html:
         m.add_alternative(html, subtype="html")
+    _attach(m, attachments)
+    return base64.urlsafe_b64encode(m.as_bytes()).decode()
+
+
+def _edit_mime(raw: str, to: str, subject: str, cc: str = "", body: str | None = None, html_body: str | None = None,
+               remove: list[dict] | None = None, attachments: list[dict] | None = None) -> str:
+    """Change a message in place, so what is not edited (Bcc, reply headers, inline images, attachments) stays.
+
+    With neither body nor html_body the text stays as it is. `remove` lists attachments as {filename, size}."""
+    m = message_from_bytes(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), policy=policy.default)
+    for name, value in (("To", to), ("Cc", cc), ("Subject", subject)):
+        del m[name]
+        if value:
+            m[name] = value
+    for gone in remove or []:
+        found = [(box, p) for box in m.walk() if box.is_multipart() for p in box.get_payload()
+                 if (p.get_filename() or "attachment") == gone.get("filename")]
+        same = [x for x in found if len(x[1].get_payload(decode=True) or b"") == gone.get("size")] or found
+        if not same:
+            raise ToolError(f"The draft has no attachment {gone.get('filename')!r}. Open it again.")
+        box, part = same[0]
+        box.set_payload([p for p in box.get_payload() if p is not part])
+    if body is not None or html_body is not None:
+        text = body if html_body is None else extract_text(html_body, short_lines=True)[1]
+        plain, rich = m.get_body(("plain",)), m.get_body(("html",))
+        if not plain and not rich:
+            if not m.is_multipart():
+                m.make_mixed()
+            plain = EmailMessage()
+            m.set_payload([plain, *m.get_payload()])
+        if plain:
+            plain.set_content(text)
+        if rich:
+            rich.set_content(html.escape(text).replace("\n", "<br>\n") if html_body is None else html_body, subtype="html")
+        elif html_body is not None:
+            plain.add_alternative(html_body, subtype="html")
+    _attach(m, attachments)
+    return base64.urlsafe_b64encode(m.as_bytes()).decode()
+
+
+def _attach(m: EmailMessage, attachments: list[dict] | None) -> None:
     for att in attachments or []:
         raw_b64 = att.get("data_b64", "")
         if not raw_b64:
@@ -424,4 +503,3 @@ def _mime(to: str, subject: str, body: str = "", cc: str = "", bcc: str = "", in
         mt = att.get("mime_type") or "application/octet-stream"
         maintype, _, subtype = mt.partition("/")
         m.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream", filename=att.get("filename") or "attachment")
-    return base64.urlsafe_b64encode(m.as_bytes()).decode()

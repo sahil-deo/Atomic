@@ -309,10 +309,15 @@ class MCP:
         out = resolve(schema)
         return out if isinstance(out, dict) else {"type": "object", "properties": {}}
 
+    @staticmethod
+    def on_in(project: str | None, cfg: dict) -> bool:
+        """A server may be kept to some projects: then it is there only while one of them is open."""
+        return not cfg.get("projects") or project in cfg["projects"]
+
     def groups(self, project: str | None) -> list[Group]:
         out = []
         for s in self.servers.values():
-            if s.state not in ("running", "failed", "auth_needed") or not self.srv.core.projects.mcp_on(project, s.cfg):
+            if s.state not in ("running", "failed", "auth_needed") or not self.on_in(project, s.cfg):
                 continue
             off = set(s.cfg.get("tools_off") or [])
             g = Group(s.id, s.cfg.get("name") or s.id, s.cfg.get("description") or "", tuple(s.cfg.get("keywords") or ()))
@@ -357,10 +362,9 @@ class MCP:
         if not s or s.state != "running" or not s.client:
             raise ToolError(f"The MCP server {sid} is not running.")
         project = run.project if run else None
-        if not core.projects.mcp_on(project, s.cfg):
+        if not self.on_in(project, s.cfg):
             raise Denied(f"The MCP server {s.cfg.get('name', sid)} is not available in this project.")
         full = re.sub(r"[^A-Za-z0-9_-]", "_", f"{sid}_{tool_name}")[:64]
-        core.projects.check_tool(project, full)
         if tool_name in (s.cfg.get("tools_off") or []):
             raise Denied(f"{full} is turned off.")
         tool = next((t for t in s.tools if t.name == tool_name), None)

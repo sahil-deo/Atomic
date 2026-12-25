@@ -50,6 +50,18 @@ async def test_telemetry_get_stats_and_render(srv):
     assert "MCP Access" in md
 
 
+async def test_a_voice_session_is_not_model_latency(srv):
+    rec = srv.db.record_telemetry
+    rec("model", "gemini-flash", target="gemini", run_id="r1", duration_ms=800)
+    rec("voice", "gemini-live-model", target="gemini-live", run_id="v1", duration_ms=300_000)
+    rec("model", "gemini-live-model", target="gemini-live", run_id="v2", duration_ms=60_000)   # as older versions saved it
+    stats = (await srv.core.call_app_tool("telemetry", "get_stats", {}, run=make_run(srv)))[0]
+    assert stats["latency"]["model"]["count"] == 1 and stats["latency"]["model"]["max_ms"] == 800
+    assert [m["name"] for m in stats["by_model"]] == stats["models"] == ["gemini-flash"]
+    assert stats["voice"] == {"sessions": 2, "errors": 0, "total_seconds": 360}
+    assert [t["kind"] for t in stats["traces"]] == ["voice", "voice", "model"]
+
+
 async def test_telemetry_for_one_model(srv):
     rec = srv.db.record_telemetry
     rec("model", "small", run_id="r1", duration_ms=100, tokens=10)

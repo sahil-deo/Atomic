@@ -1,4 +1,4 @@
-"""The interface state the core owns: the layout tree, saved layouts, theme, visibility, keys and pins.
+"""The interface state the core owns: the layout tree, saved layouts, theme, visibility and keys.
 
 The agent changes it through declarative ui_* tools; values come from fixed lists and ranges, never CSS or code.
 """
@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import re
+import time
 import uuid
 
 from . import layout as L
@@ -17,16 +18,16 @@ FONTS = {"inter": "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-ser
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
 DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
-BACKDROPS = ("flat", "vignette", "dots")
+BACKDROPS = ("flat", "gradient")
 GLASS = ("subtle", "normal", "frosted")
 SURFACES = ("clean", "glass", "tinted")
 PANEL_GAPS = ("flush", "tight", "airy")
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")
 CHROME = ("full", "minimal")
 ACCENT_LEVELS = ("none", "normal")
-PARTS = ("sidebar", "statusbar", "topbar")
+PARTS = ("sidebar", "statusbar")
 DEFAULT_THEME = {"mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
-                 "backdrop": "vignette", "glass": "normal", "surface": "glass", "panel_gap": "tight",
+                 "backdrop": "flat", "glass": "normal", "surface": "glass", "panel_gap": "tight",
                  "sidebar_width": "normal", "chrome": "full"}
 
 
@@ -42,9 +43,19 @@ def _strip_volatile_params(tree: dict) -> dict:
 MOVED = {"agents": "automations", "scheduler": "automations"}   # panels that are now part of another
 
 
+SETTINGS = {"settings", "prefs", "preferences", "config"}   # a pop-up over the page, never a panel
+
+
+def is_settings(name: str) -> bool:
+    return (name or "").strip().lower() in SETTINGS
+
+
 def _moved(tree: dict) -> dict:
-    """A layout saved with a panel that has since moved, pointed at where it is now."""
+    """A layout saved with a panel that has since moved, pointed at where it is now, or without one that is gone."""
     out = copy.deepcopy(tree)
+    for p in L.panels(out):
+        if p.get("app") == "settings" and p.get("id"):
+            out = L.close_panel(out, p["id"], {"settings": "Settings"})
     for p in L.panels(out):
         if p.get("app") in MOVED:
             p["app"], p["params"] = MOVED[p["app"]], {}
@@ -55,11 +66,13 @@ class UI:
     def __init__(self, core):
         self.core = core
         core.ui = self
+        # Rises with every layout change, across restarts too, so a page can tell a late reply from a newer layout.
+        self.layout_rev = int(time.time() * 1000)
 
     # layout
 
     def names(self) -> dict[str, str]:
-        n = {"chat": "Chat", "settings": "Settings"}
+        n = {"chat": "Chat"}
         n.update({a.id: a.name for a in self.core.apps.values() if a.panel})
         return n
 
@@ -74,22 +87,27 @@ class UI:
             self.core.db.kv_set("layout", lay)
         return _moved(lay)
 
+    def _put_layout(self, lay: dict) -> None:
+        self.core.db.kv_set("layout", lay)
+        self.layout_rev += 1
+        self.core.bus.publish("layout", layout=lay, layout_rev=self.layout_rev)
+
     def set_layout(self, lay: dict, label: str | None = None, conversation: str | None = None, undoable: bool = True) -> str | None:
         before = copy.deepcopy(self.layout)
         lay = L.validate(_moved(lay), self.panel_apps())
-        self.core.db.kv_set("layout", lay)
-        self.core.bus.publish("layout", layout=lay)
+        self._put_layout(lay)
         if not undoable:
             return None
 
         async def undo():
-            self.core.db.kv_set("layout", before)
-            self.core.bus.publish("layout", layout=before)
+            self._put_layout(before)
 
         return self.core.undo.add(label or "Changed the layout", undo, conversation)
 
     def check_app(self, app: str) -> str:
         app = (app or "").strip().lower()
+        if is_settings(app):
+            raise ToolError("Settings is a pop-up, not a panel: it can be opened and closed, not placed.")
         names = self.names()
         if app in names:
             return app
@@ -99,11 +117,12 @@ class UI:
         aliases = {
             "email": "gmail", "mail": "gmail", "inbox": "gmail",
             "cal": "gcal", "calendar": "gcal", "agenda": "gcal",
+            "ide": "code", "editor": "code", "code editor": "code", "vscode": "code", "vs code": "code",
             "shell": "terminal", "bash": "terminal", "zsh": "terminal", "console": "terminal",
             "automation": "automations", "workflows": "automations", "agent": "automations", "agents": "automations",
             "scheduler": "automations", "cron": "automations", "jobs": "automations", "schedule": "automations",
             "repos": "github", "git": "github",
-            "todo": "reminders", "todos": "reminders", "to-do": "reminders", "to-dos": "reminders", "tasks": "reminders", "prefs": "settings", "preferences": "settings", "config": "settings",
+            "todo": "reminders", "todos": "reminders", "to-do": "reminders", "to-dos": "reminders", "tasks": "reminders",
         }
         if aliases.get(app) in names:
             return aliases[app]
@@ -134,12 +153,12 @@ class UI:
     def saved(self) -> dict[str, dict]:
         return self.core.db.kv_get("layouts", {})
 
-    def save_layout(self, name: str, project: str | None = None, conversation: str | None = None) -> dict:
+    def save_layout(self, name: str, conversation: str | None = None) -> dict:
         name = name.strip()
         if not name:
             raise ToolError("Give the layout a name.")
         allv = self.saved()
-        allv[name] = {"name": name, "layout": _strip_volatile_params(self.layout), "project": project}
+        allv[name] = {"name": name, "layout": _strip_volatile_params(self.layout)}
         self.core.db.kv_set("layouts", allv)
         self.core.bus.publish("layouts")
         return allv[name]
@@ -175,8 +194,8 @@ class UI:
     @property
     def prefs(self) -> dict:
         p = self.core.db.kv_get("ui_prefs", {})
-        return {"theme": {**DEFAULT_THEME, **p.get("theme", {})}, "hidden": p.get("hidden", []), "keys": p.get("keys", {}),
-                "leader": p.get("leader"), "leader_keys": p.get("leader_keys", {}), "pins": p.get("pins", []),
+        return {"theme": {**DEFAULT_THEME, **p.get("theme", {})}, "hidden": [x for x in p.get("hidden", []) if x in PARTS], "keys": p.get("keys", {}),
+                "leader": p.get("leader"), "leader_keys": p.get("leader_keys", {}),
                 "prompts": p.get("prompts", []), "app_accounts": p.get("app_accounts", {})}
 
     @staticmethod

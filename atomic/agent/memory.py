@@ -1,4 +1,4 @@
-"""Facts the owner asked the agent to remember. Each records its source and, if relevant, its project or app."""
+"""Facts the owner asked the agent to remember. Each records its source and, if relevant, its app."""
 from __future__ import annotations
 
 import time
@@ -15,15 +15,12 @@ class Memory:
         self.db = db
         db.conn.executescript(SCHEMA)
 
-    def add(self, text: str, source: str = "", project: str | None = None, app: str | None = None) -> int:
-        return self.db.x("INSERT INTO memory (text, source, project, app, created) VALUES (?,?,?,?,?)",
-                         (text.strip(), source, project, app, time.time()))
+    def add(self, text: str, source: str = "", app: str | None = None) -> int:
+        return self.db.x("INSERT INTO memory (text, source, app, created) VALUES (?,?,?,?)",
+                         (text.strip(), source, app, time.time()))
 
-    def all(self, project: str | None = None, everything: bool = False) -> list[dict]:
-        if everything:
-            return self.db.q("SELECT * FROM memory ORDER BY id")
-        # Facts from a project stay in it; global facts apply everywhere.
-        return self.db.q("SELECT * FROM memory WHERE project IS NULL OR project=? ORDER BY id", (project,))
+    def all(self) -> list[dict]:
+        return self.db.q("SELECT * FROM memory ORDER BY id")
 
     def update(self, mid: int, text: str) -> None:
         self.db.x("UPDATE memory SET text=? WHERE id=?", (text.strip(), mid))
@@ -37,8 +34,8 @@ class Memory:
         self.db.x("INSERT INTO memory (id, text, source, project, app, created) VALUES (?,?,?,?,?,?)",
                   (row["id"], row["text"], row["source"], row["project"], row["app"], row["created"]))
 
-    def block(self, project: str | None) -> str:
-        facts = self.all(project)
+    def block(self) -> str:
+        facts = self.all()
         if not facts:
             return ""
         return "Things the owner asked you to remember:\n" + "\n".join(f"- {f['text']}" for f in facts[-40:])

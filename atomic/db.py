@@ -126,7 +126,7 @@ class DB:
         rows = self.q("SELECT key, value FROM app_data WHERE app=? AND tbl=? ORDER BY key", (app, tbl))
         return [(r["key"], json.loads(r["value"])) for r in rows]
 
-    # small key-value store for core state (layouts, keys, pins)
+    # small key-value store for core state (layouts, keys)
 
     def kv_get(self, key: str, default=None):
         rows = self.q("SELECT value FROM kv WHERE key=?", (key,))

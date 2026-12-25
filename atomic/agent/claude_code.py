@@ -24,19 +24,64 @@ log = logging.getLogger("atomic.agent")
 PREFIX = "mcp__atomic__"
 
 
-class _Session:
+class ToolSession:
+    """One backend's tool calls for one run: what it may call, and the messages to keep."""
+
     def __init__(self, run: Run, toolbox, db):
         self.run, self.toolbox, self.db = run, toolbox, db
         self.turn = Turn()
         self.text = ""                    # the reply since the last tool call
         self.calls = 0
+        self.busy, self.since, self.tool_time = 0, 0.0, 0.0    # seconds with a tool running or an approval card up
         self.stop: Exception | None = None
+
+
+async def call_tool(s: ToolSession, name: str, args: dict) -> ToolResult:
+    """Run one tool for a backend with its own loop (Claude Code, live voice), with the usual events, log and telemetry."""
+    run = s.run
+    try:
+        run.check()
+        run.count_tool_call()
+    except (Cancelled, BudgetExceeded) as e:
+        s.stop = e
+        return ToolResult(False, "Stopped.")
+    s.calls += 1
+    cid, before, s.text = f"call_{s.calls}", s.text, ""
+    run.emit("tool_start", id=cid, name=name, args=args)
+    started = time.monotonic()
+    if not s.busy:
+        s.since = started
+    s.busy += 1
+    try:
+        res = await s.toolbox.call(run, name, args)
+    except (Cancelled, BudgetExceeded) as e:
+        s.stop = e
+        res = ToolResult(False, "Stopped.")
+    except Exception as e:   # a bug in a tool must not kill the run
+        res = ToolResult(False, f"The tool failed: {type(e).__name__}: {e}"[:300])
+    finally:
+        s.busy -= 1
+        if not s.busy:
+            s.tool_time += time.monotonic() - s.since
+    ms = round((time.monotonic() - started) * 1000, 1)
+    (log.info if res.ok else log.warning)("tool %s run=%s ok=%s %.0f ms%s", name, run.id, res.ok, ms,
+                                          "" if res.ok else ": " + res.content[:200])
+    if s.db is not None:
+        s.db.record_telemetry("tool", name, target=name.split("_", 1)[0], run_id=run.id, conversation=run.conversation,
+                              ok=res.ok, duration_ms=ms, detail="" if res.ok else res.content[:200])
+    run.calls.append({"name": name, "args": args, "ok": res.ok, "effect": res.effect, "content": res.content})
+    run.emit("tool_end", id=cid, name=name, ok=res.ok, effect=res.effect, content=res.content[:2000], data=res.data,
+             undo=res.undo)
+    s.turn.messages += [
+        {"role": "assistant", "content": before, "tool_calls": [{"id": cid, "name": name, "arguments": args}]},
+        {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo}]
+    return res
 
 
 class ClaudeCode:
     def __init__(self, srv):
         self.srv = srv
-        self.sessions: dict[str, _Session] = {}     # bearer token -> the request it serves
+        self.sessions: dict[str, ToolSession] = {}     # bearer token -> the request it serves
 
     def address(self) -> str:
         host = self.srv.settings.get("server", "host")
@@ -47,7 +92,7 @@ class ClaudeCode:
     async def ask(self, run: Run, cfg: dict, messages: list[dict], toolbox, db=None) -> Turn:
         """One request, like run_agent: returns the answer and the tool messages to keep."""
         token = secrets.token_urlsafe(24)
-        s = self.sessions[token] = _Session(run, toolbox, db)
+        s = self.sessions[token] = ToolSession(run, toolbox, db)
         server = {"type": "http", "url": f"{self.address()}/mcp/claude", "timeout": cli.TOOL_TIMEOUT_MS,
                   "headers": {"Authorization": "Bearer ${ATOMIC_MCP_TOKEN}"}}   # not in the command line
         args = ["--mcp-config", json.dumps({"mcpServers": {"atomic": server}}), "--allowedTools", "mcp__atomic"]
@@ -90,7 +135,9 @@ class ClaudeCode:
         finally:
             del self.sessions[token]
         if db is not None:
-            ms, out = (time.monotonic() - started) * 1000, int(usage.get("output_tokens") or 0)
+            ended = time.monotonic()     # the wait for tools and approvals is not the model's
+            waited = s.tool_time + (ended - s.since if s.busy else 0)
+            ms, out = max(ended - started - waited, 0.001) * 1000, int(usage.get("output_tokens") or 0)
             db.record_telemetry("model", model or "claude-code", target="claude-code", run_id=run.id,
                                 conversation=run.conversation, ok=not failed, duration_ms=ms, tokens=out,
                                 tok_per_sec=round(out / (ms / 1000), 1) if out else 0.0, detail=failed)
@@ -98,39 +145,6 @@ class ClaudeCode:
         if s.turn.notice:
             run.emit("notice", text=s.turn.notice)
         return s.turn
-
-    async def _call(self, s: _Session, name: str, args: dict) -> ToolResult:
-        run = s.run
-        try:
-            run.check()
-            run.count_tool_call()
-        except (Cancelled, BudgetExceeded) as e:
-            s.stop = e
-            return ToolResult(False, "Stopped.")
-        s.calls += 1
-        cid, before, s.text = f"call_{s.calls}", s.text, ""
-        run.emit("tool_start", id=cid, name=name, args=args)
-        started = time.monotonic()
-        try:
-            res = await s.toolbox.call(run, name, args)
-        except (Cancelled, BudgetExceeded) as e:
-            s.stop = e
-            res = ToolResult(False, "Stopped.")
-        except Exception as e:   # a bug in a tool must not kill the run
-            res = ToolResult(False, f"The tool failed: {type(e).__name__}: {e}"[:300])
-        ms = round((time.monotonic() - started) * 1000, 1)
-        (log.info if res.ok else log.warning)("tool %s run=%s ok=%s %.0f ms%s", name, run.id, res.ok, ms,
-                                              "" if res.ok else ": " + res.content[:200])
-        if s.db is not None:
-            s.db.record_telemetry("tool", name, target=name.split("_", 1)[0], run_id=run.id, conversation=run.conversation,
-                                  ok=res.ok, duration_ms=ms, detail="" if res.ok else res.content[:200])
-        run.calls.append({"name": name, "args": args, "ok": res.ok, "effect": res.effect, "content": res.content})
-        run.emit("tool_end", id=cid, name=name, ok=res.ok, effect=res.effect, content=res.content[:2000], data=res.data,
-                 undo=res.undo)
-        s.turn.messages += [
-            {"role": "assistant", "content": before, "tool_calls": [{"id": cid, "name": name, "arguments": args}]},
-            {"role": "tool", "tool_call_id": cid, "name": name, "content": res.content, "ok": res.ok, "undo": res.undo}]
-        return res
 
     async def mcp(self, req: Request) -> Response:
         """The few MCP methods Claude Code needs, answered as plain JSON."""
@@ -153,7 +167,7 @@ class ClaudeCode:
                                          for t in s.toolbox.schemas()]}
         elif method == "tools/call":
             name = str(params.get("name", "")).removeprefix(PREFIX)
-            res = await self._call(s, name, params.get("arguments") or {})
+            res = await call_tool(s, name, params.get("arguments") or {})
             reply["result"] = {"content": [{"type": "text", "text": res.content}], "isError": not res.ok}
         elif method == "ping":
             reply["result"] = {}

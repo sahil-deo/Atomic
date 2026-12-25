@@ -1,0 +1,7 @@
+[
+  {"text": "send a GET request to https://api.example.com/users", "tool": "postman_send_request", "args": {"url": "https://api.example.com/users"}},
+  {"text": "POST {\"name\": \"Sam\"} to http://localhost:3000/users", "tool": "postman_send_request", "args": {"url": "localhost:3000/users", "method": "POST", "body": "Sam"}},
+  {"text": "check if the endpoint localhost:8000/health is up", "tool": "postman_send_request", "args": {"url": "localhost:8000/health"}},
+  {"text": "run my saved Login request in postman", "tool": "postman_run_request", "args": {"name": "login"}},
+  {"text": "list my saved api requests", "tool": "postman_list_requests"}
+]

@@ -20,6 +20,7 @@ class Tool:
     required: tuple[str, ...] = ()
     render: Callable[[Any, dict], Any] | None = None   # markdown str or View
     model: bool = True                               # False: only the app's panel can call it
+    result_chars: int = 4000                         # how much of the result the model sees
     cache: bool = False                              # a slow read: the panel may show the last answer while a new one is fetched
 
     def schema(self) -> dict:
@@ -42,6 +43,7 @@ class App:
     name: str
     description: str
     icon: str = "box"
+    category: str = "Other"                       # the heading it is listed under when picking an app to open
     keywords: tuple[str, ...] = ()
     private: bool = False                         # its data should stay on local models when the owner asks
     uses: dict[str, dict] = field(default_factory=dict)   # core tool name -> limits; this is the app's grant

@@ -1,4 +1,4 @@
-"""Terminal: a real interactive terminal in the project's folder, and commands the agent runs through the command classes.
+"""Terminal: a real interactive terminal in the first shared folder, and commands the agent runs through the command classes.
 
 Each command is classified: read-only commands run at once, anything that writes, installs, deletes or reaches the
 network shows a card with the exact command, and a short list of destructive commands is refused.
@@ -23,14 +23,15 @@ async def run_command(h, command: str, folder: str = "") -> dict:
 APP = App(
     id="terminal",
     name="Terminal",
+    category="Developer",
     icon="terminal",
-    description="Run shell commands in the project folder.",
+    description="Run shell commands on this computer.",
     keywords=("terminal", "shell", "command", "commands", "run", "git", "npm", "pip", "python", "zsh", "bash", "powershell", "ls"),
     private=True,
     uses={"shell.run": {}, "shell.pty": {}},
     tools=[
         Tool("run_command", "Run a shell command and return its output.", run_command,
-             {"command": {"type": "string"}, "folder": {"type": "string", "description": "where to run it; empty for the project folder"}},
+             {"command": {"type": "string"}, "folder": {"type": "string", "description": "where to run it; empty for the first shared folder"}},
              ("command",)),
     ],
 )

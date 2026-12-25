@@ -91,18 +91,19 @@ export async function drag(page, x1, y1, x2, y2, steps = 10, modifiers = 0) {
 }
 
 // Runs one suite: body(page) throws on the first thing that is wrong.
-export async function suite(name, body) {
+// `server` runs a Python file from this folder in place of Atomic itself; it gets the port.
+export async function suite(name, body, { server: script } = {}) {
   const home = mkdtempSync(join(tmpdir(), "atomic-ui-"));
   const profile = mkdtempSync(join(tmpdir(), "atomic-ui-chrome-"));
   const py = process.platform === "win32" ? join(ROOT, ".venv", "Scripts", "python.exe") : join(ROOT, ".venv", "bin", "python");
   const mock = await startMockLLM();
-  const server = spawn(py, ["-m", "atomic", "--port", String(PORT), "--no-browser"], {
+  const server = spawn(py, script ? [join(ROOT, "scripts", "ui", script), String(PORT)] : ["-m", "atomic", "--port", String(PORT), "--no-browser"], {
     env: { ...process.env, ATOMIC_HOME: home, ATOMIC_SECRETS: "file" }, cwd: ROOT, stdio: ["ignore", "pipe", "pipe"],
   });
   let serverLog = "";
   server.stdout.on("data", (d) => (serverLog += d));
   server.stderr.on("data", (d) => (serverLog += d));
-  const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--use-mock-keychain", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
+  const browser = spawn(chrome, ["--headless=new", `--remote-debugging-port=${DEVTOOLS}`, `--user-data-dir=${profile}`, "--no-first-run", "--use-mock-keychain", "--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--window-size=1400,900", "about:blank"], { stdio: "ignore" });
   let failed = false;
   try {
     assert(await until(() => fetch(`http://127.0.0.1:${PORT}/api/state`).then((r) => r.ok)), `server did not start:\n${serverLog}`);

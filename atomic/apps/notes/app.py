@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-from atomic.core.api import App, Tool, ToolError
+from atomic.core.api import Action, App, Item, Tool, ToolError, View
 
 TABLE = "notes"
 OLD_TABLE = "pages"   # the previous Notion-style pages; converted into notes the first time they are seen
@@ -121,7 +121,7 @@ async def list_notes(h, archived: bool = False) -> list[dict]:
     return notes
 
 
-def render_notes(result: list[dict], args: dict) -> str:
+def _notes_text(result: list[dict], args: dict) -> str:
     if not result:
         return "No notes."
     rows = []
@@ -129,6 +129,16 @@ def render_notes(result: list[dict], args: dict) -> str:
         kind = f"{len(n['items'])} items" if n["checklist"] else "note"
         rows.append(f"- {'📌 ' if n['pinned'] else ''}**{_label(n)}** ({kind})")
     return "\n".join(rows)
+
+
+def render_notes(result: list[dict], args: dict) -> View | str:
+    text = _notes_text(result, args)
+    if not result:
+        return text
+    def about(n: dict) -> str:
+        words = ", ".join(x["text"] for x in n["items"]) if n["checklist"] else " ".join(n["text"].split())
+        return words[:140] + ("…" if len(words) > 140 else "") if words != _label(n) else ""
+    return View("Notes", [Item(_label(n), detail=about(n), actions=[Action("Open", "open_note", note=n["id"])]) for n in result], text=text)
 
 
 async def read_note(h, note: str) -> dict:
@@ -247,6 +257,7 @@ NOTE = {"type": "string", "description": "words from the note's title or text"}
 APP = App(
     id="notes",
     name="Notes",
+    category="Productivity",
     icon="edit",
     description="Quick notes and checklists as colored cards, with pinning and archive, like Google Keep.",
     keywords=("note", "notes", "memo", "jot", "checklist", "tick", "pin"),

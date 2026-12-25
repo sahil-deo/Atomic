@@ -1,4 +1,4 @@
-// Everything the interface can do is a command with a group.verb id. Keys, the command bar, pins and the agent run them by id.
+// Everything the interface can do is a command with a group.verb id. Keys, the command bar and the agent run them by id.
 
 const COMMANDS = new Map();
 

@@ -10,7 +10,7 @@ from email.utils import parsedate_to_datetime
 import re
 from pathlib import Path
 
-from atomic.core.api import App, Denied, Tool, ToolError, extract_text
+from atomic.core.api import Action, App, Denied, extract_text, Item, Tool, ToolError, View
 
 HEADERS = ["From", "To", "Cc", "Subject", "Date", "Message-ID"]
 
@@ -51,7 +51,7 @@ def _bodies(payload: dict) -> tuple[str, str]:
     if plain:
         return "\n".join(plain), raw_html
     if raw_html:
-        return extract_text(raw_html)[1], raw_html
+        return extract_text(raw_html, short_lines=True)[1], raw_html
     return "", ""
 
 
@@ -98,7 +98,8 @@ def _msg_ts(m: dict) -> int:
 
 
 def _summary(m: dict, account: str | None = None) -> dict:
-    out = {"id": m["id"], "thread_id": m.get("threadId"), "from": _hdr(m, "From"), "subject": _hdr(m, "Subject") or "(no subject)",
+    out = {"id": m["id"], "thread_id": m.get("threadId"), "from": _hdr(m, "From"), "to": _hdr(m, "To"),
+           "subject": _hdr(m, "Subject") or "(no subject)",
            "date": _hdr(m, "Date"), "ts": _msg_ts(m), "snippet": m.get("snippet", ""),
            "unread": "UNREAD" in (m.get("labelIds") or []), "labels": m.get("labelIds") or []}
     if account:
@@ -117,7 +118,7 @@ async def _list(h, query: str, account: str | None, limit: int = 10, page: str |
     if not refs:
         return {"messages": [], "next_page": r.get("nextPageToken")}
     sem = asyncio.Semaphore(8)
-    meta_params = {"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"],
+    meta_params = {"format": "metadata", "metadataHeaders": ["From", "To", "Subject", "Date"],
                    "fields": "id,threadId,internalDate,snippet,labelIds,payload/headers"}
 
     async def fetch_one(ref: dict) -> dict:
@@ -170,11 +171,14 @@ async def search_mail(h, query: str = "", when: str = "", unread: bool = False, 
     return (await _list(h, _gmail_query(query, when, unread, sender), account, limit))["messages"]
 
 
-def render_search(result: list[dict], args: dict) -> str | None:
+def render_search(result: list[dict], args: dict) -> View | None:
     if not result:
         return None
-    return "\n".join(f"- {'**' if m['unread'] else ''}{m['subject']}{'**' if m['unread'] else ''} from {re.sub(r' <.*>', '', m['from'])}"
-                     f" ({m['date'][:16]}) [id {m['id']}]" for m in result)
+    who = [re.sub(r" <.*>", "", m["from"]) for m in result]
+    text = "\n".join(f"- {'**' if m['unread'] else ''}{m['subject']}{'**' if m['unread'] else ''} from {w} ({m['date'][:16]}) [id {m['id']}]"
+                     for m, w in zip(result, who))
+    return View("Mail", [Item(m["subject"], detail=m["date"][:16], meta=w, actions=[Action("Open", "open_mail", id=m["id"], account=args.get("account"))])
+                         for m, w in zip(result, who)], text=text)
 
 
 async def open_mail(h, id: str = "", query: str = "", sender: str = "", account: str | None = None) -> dict:
@@ -320,17 +324,21 @@ async def forward_mail(h, id: str, to: str, note: str = "", account: str | None 
     return _with_new({"forwarded": True, "to": to, "subject": subject, "attachments": len(atts), "id": r.get("id")}, await _remember(h, to))
 
 
+async def _list_drafts(h, account: str | None) -> list[dict]:
+    return (await h.call("google.gmail.read", path="drafts", params={"maxResults": 500}, account=account)).get("drafts") or []
+
+
 async def _find_draft(h, draft: str, account: str | None) -> dict:
-    """A draft by id, or by words from its subject or recipient; the newest first."""
-    listed = (await h.call("google.gmail.read", path="drafts", params={"maxResults": 20}, account=account)).get("drafts") or []
+    """A draft by its id or its message's id, or by words from its subject or recipient; the newest first."""
+    listed = await _list_drafts(h, account)
+    exact = [d for d in listed if draft in (d["id"], (d.get("message") or {}).get("id"))]
     out = []
-    for d in listed:
+    for d in exact or listed[:20]:
         full = await h.call("google.gmail.read", path=f"drafts/{d['id']}", params={"format": "metadata"}, account=account)
         msg = full.get("message") or {}
         out.append({"id": d["id"], "to": _hdr(msg, "To"), "subject": _hdr(msg, "Subject")})
     q = draft.strip().lower()
-    hit = next((d for d in out if d["id"] == draft), None) \
-        or next((d for d in out if q and (q in d["subject"].lower() or q in d["to"].lower())), None)
+    hit = out[0] if exact else next((d for d in out if q and (q in d["subject"].lower() or q in d["to"].lower())), None)
     if not hit:
         names = "; ".join(f"{d['subject']} (to {d['to']})" for d in out[:8]) or "none"
         raise ToolError(f"No draft matches {draft!r}. Drafts: {names}.")
@@ -340,7 +348,7 @@ async def _find_draft(h, draft: str, account: str | None) -> dict:
 async def send_draft(h, draft: str, account: str | None = None) -> dict:
     d = await _find_draft(h, draft, account)
     if not d["to"]:
-        raise ToolError(f"The draft “{d['subject']}” has no recipient yet. Add one in Gmail first.")
+        raise ToolError(f"The draft “{d['subject']}” has no recipient yet. Open it in Mail and add one.")
     r = await h.call("google.gmail.send_draft", draft_id=d["id"], to=d["to"], account=account)
     return _with_new({"sent": True, "to": d["to"], "subject": d["subject"], "id": r.get("id")}, await _remember(h, d["to"]))
 
@@ -439,8 +447,10 @@ async def thread(h, id: str, account: str | None = None) -> dict:
     for m in t.get("messages") or []:
         payload = m.get("payload") or {}
         plain, html = _bodies(payload)
-        msgs.append({**_summary(m), "to": _hdr(m, "To"), "cc": _hdr(m, "Cc"), "body": plain[:50000],
-                     "body_html": html[:200000] if html else "", "attachments": _public_attachments(payload)})
+        if "DRAFT" not in (m.get("labelIds") or []):   # a draft can be edited, so it must be whole
+            plain, html = plain[:50000], html[:200000]
+        msgs.append({**_summary(m), "to": _hdr(m, "To"), "cc": _hdr(m, "Cc"), "body": plain, "body_html": html,
+                     "attachments": _public_attachments(payload)})
     return {"id": id, "messages": msgs}
 
 
@@ -463,6 +473,34 @@ async def send_panel_mail(h, to: str = "", subject: str = "", body: str = "", re
     return _with_new({"sent": True, "to": to, "subject": subject, "id": r.get("id")}, await _remember(h, to, cc))
 
 
+async def _draft_of(h, id: str, account: str | None) -> dict:
+    """The saved draft whose message has this id. The id changes with every edit, so an old one means it changed elsewhere."""
+    hit = next((d for d in await _list_drafts(h, account) if (d.get("message") or {}).get("id") == id), None)
+    if not hit:
+        raise ToolError("This draft was changed, sent or deleted somewhere else. Copy any text you need and open the draft again.")
+    return hit
+
+
+async def save_draft(h, id: str = "", reply_to: str | None = None, to: str = "", cc: str = "", subject: str = "", body: str | None = None, html: str | None = None,
+                     remove: list[dict] | None = None, attachments: list[dict] | None = None, account: str | None = None) -> dict:
+    """Save an edited draft, or a new one when there is no id: possibly a reply, and possibly unfinished."""
+    hit = await _draft_of(h, id, account) if id else None
+    to, cc = await _addresses(h, to, f"draft: {subject}"), await _addresses(h, cc, f"draft: {subject}")
+    if hit:
+        r = await h.call("google.gmail.update_draft", draft_id=hit["id"], to=to, cc=cc, subject=subject, body=body, html=html,
+                         remove=remove or None, attachments=attachments or None, account=account)
+    else:
+        o = await _original(h, reply_to, account) if reply_to else {}
+        r = await h.call("google.gmail.draft", to=to, cc=cc, subject=subject, body=body or "", html=html or "", attachments=attachments or None,
+                         thread_id=o.get("thread_id"), in_reply_to=o.get("in_reply_to"), account=account)
+    return {"saved": True, "id": r["id"], "thread_id": r["thread_id"], "to": to, "cc": cc}
+
+
+async def delete_draft(h, id: str, subject: str = "", account: str | None = None) -> dict:
+    d = await _draft_of(h, id, account)
+    return await h.call("google.gmail.delete_draft", draft_id=d["id"], what=subject, account=account)
+
+
 async def mark_read(h, id: str, account: str | None = None) -> dict:
     await h.call("google.gmail.modify", path=f"messages/{id}/modify", body={"removeLabelIds": ["UNREAD"]}, account=account, what="Mark as read")
     return {"read": id}
@@ -475,12 +513,13 @@ PATHS = {"type": "array", "items": {"type": "string"}, "description": "file path
 APP = App(
     id="gmail",
     name="Gmail",
+    category="Communication",
     icon="mail",
     description="Your Gmail: search, read, reply, send, forward, send drafts, save attachments, archive, label and trash mail.",
     keywords=("mail", "email", "emails", "gmail", "inbox", "message", "messages", "unread", "reply", "send", "attachment", "attachments", "html", "forward", "draft", "drafts", "trash"),
     private=True,
     uses={"ui.open": {"panel": ["gmail"]}, "google.gmail.read": {}, "google.gmail.modify": {}, "google.gmail.draft": {}, "google.gmail.send": {},
-          "google.gmail.send_draft": {}, "contacts.resolve": {}, "contacts.remember": {}, "fs.read": {}, "fs.write": {}},
+          "google.gmail.update_draft": {}, "google.gmail.delete_draft": {}, "google.gmail.send_draft": {}, "contacts.resolve": {}, "contacts.remember": {}, "fs.read": {}, "fs.write": {}},
     tools=[
         Tool("search_mail", "Find or search mail (recent, today, unread, or words).", search_mail,
              {"when": {"type": "string", "description": "time range: today, yesterday, week, recent"},
@@ -527,6 +566,13 @@ APP = App(
              {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}, "reply_to": {"type": "string"},
               "cc": {"type": "string"}, "html": {"type": "string"},
               "attachments": {"type": "array", "items": {"type": "object"}}, "account": ACCOUNT}, model=False),
+        Tool("save_draft", "Save a new or changed draft from the panel.", save_draft,
+             {"id": {"type": "string", "description": "the saved draft's message id, if there is one"}, "reply_to": {"type": ["string", "null"]}, "to": {"type": "string"}, "cc": {"type": "string"},
+              "subject": {"type": "string"}, "body": {"type": ["string", "null"]}, "html": {"type": ["string", "null"]},
+              "remove": {"type": "array", "items": {"type": "object"}}, "attachments": {"type": "array", "items": {"type": "object"}},
+              "account": ACCOUNT}, model=False),
+        Tool("delete_draft", "Delete a saved draft from the panel.", delete_draft,
+             {"id": {"type": "string", "description": "the draft's message id"}, "subject": {"type": "string"}, "account": ACCOUNT}, ("id",), model=False),
         Tool("mark_read", "Mark an email as read.", mark_read, {"id": {"type": "string", "description": "the message id"}, "account": ACCOUNT}, ("id",)),
     ],
 )

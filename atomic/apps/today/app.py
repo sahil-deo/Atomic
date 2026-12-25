@@ -3,4 +3,4 @@ from __future__ import annotations
 
 from atomic.core.api import App
 
-APP = App(id="today", name="Today", icon="sun", description="Your events, to-dos, unread mail and approvals on one screen.")
+APP = App(id="today", name="Today", category="Productivity", icon="sun", description="Your events, to-dos, unread mail and approvals on one screen.")

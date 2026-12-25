@@ -25,6 +25,9 @@ dependencies = [
   "pypdfium2>=4.30",     # PDF text, and page images for OCR
   "rapidocr>=3",         # OCR for pictures and scanned PDFs
   "onnxruntime>=1.20",   # runs the OCR models
+  "textual>=8",          # the terminal interface (atomic --mode tui)
+  "markdown-it-py[linkify]>=3",   # markdown for Presentations (textual needs it too)
+  "ruff>=0.9",           # finds mistakes in Python for the Code app
   "ptyprocess>=0.7; sys_platform != 'win32'",
   "pywinpty>=2; sys_platform == 'win32'",
 ]

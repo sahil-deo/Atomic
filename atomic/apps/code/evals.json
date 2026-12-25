@@ -1,0 +1,8 @@
+[
+  {"text": "open server.py in the code editor", "tool": "code_open_code", "args": {"path": "server.py"}},
+  {"text": "show me line 40 of main.js in the editor", "tool": "code_open_code", "args": {"path": "main.js", "line": 40}},
+  {"text": "read the code in utils.py", "tool": "code_read_code", "args": {"path": "utils.py"}},
+  {"text": "where in the code is parse_when called?", "tool": "code_search_code", "args": {"query": "parse_when"}},
+  {"text": "are there any lint errors in app.py?", "tool": "code_check_code", "args": {"path": "app.py"}},
+  {"text": "create a python script hello.py that prints hello", "tool": "code_new_code", "args": {"path": "hello.py", "code": "print"}}
+]

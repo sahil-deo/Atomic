@@ -9,7 +9,7 @@ from pathlib import Path
 from platformdirs import user_data_dir
 
 DEFAULTS: dict = {
-    "server": {"host": "127.0.0.1", "port": 5080},
+    "server": {"host": "127.0.0.1", "port": 5080, "names": []},   # names: other host names Atomic may be opened at
     "models": {"default": "", "saved": {}},
     "skills": {},   # name: {description, instructions}, run as /name
     "budgets": {"model_calls": 8, "tool_calls": 12, "wall_seconds": 300, "reply_chars": 12000,
@@ -19,6 +19,11 @@ DEFAULTS: dict = {
     # per app: "all" (pop-up and the bell list, the default), "bell" (list only) or "off"
     "notifications": {"desktop": True, "sound": "default", "apps": {}},
     "theme": {},
+    # live voice chat (atomic/agent/voice.py); voice "" is the model's own default, or a Gemini voice name such as "Kore"
+    "voice": {"model": "gemini-4-live", "voice": ""},
+    # proactive suggestions (atomic/proactive.py): off until the owner turns them on; model "" means the default model
+    "proactive": {"enabled": False, "model": "", "triage_model": "", "morning": "08:00", "daily_model_calls": 60,
+                  "quiet_from": "22:00", "quiet_to": "08:00", "max_alerts_per_hour": 3},
 }
 
 

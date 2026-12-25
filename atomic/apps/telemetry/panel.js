@@ -58,6 +58,8 @@ export function render(el, ctx) {
     return `${Math.round(v)}ms`;
   }
 
+  const fmtSpan = (tr) => (tr.kind === "voice" ? fmtUptime(tr.duration_ms / 1000) : fmtMs(tr.duration_ms));
+
   function fmtTime(ts) {
     if (!ts) return "";
     return new Date(ts * 1000).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -73,11 +75,12 @@ export function render(el, ctx) {
         : null);
   }
 
+  const isNum = (hd, idx) => idx > 0 && !["Kind", "Span", "Run", "Status"].includes(hd);   // as in the cells below them
   function statsTable(headers, rows, emptyText) {
     if (!rows.length) return h("div", { class: "meta", style: { fontSize: "12px", padding: "6px 0" } }, emptyText);
     return h("div", { class: "telem-table-wrap" },
       h("table", { class: "telem-table" },
-        h("thead", {}, h("tr", {}, ...headers.map((hd, idx) => h("th", { class: idx > 0 ? "num" : "" }, hd)))),
+        h("thead", {}, h("tr", {}, ...headers.map((hd, idx) => h("th", { class: isNum(hd, idx) ? "num" : "" }, hd)))),
         h("tbody", {}, ...rows)));
   }
 
@@ -98,6 +101,7 @@ export function render(el, ctx) {
     const mLat = lat.model || {};
     const tLat = lat.tool || {};
     const mcpLat = lat.mcp || {};
+    const voice = data.voice || {};
     const byTool = data.by_tool || [];
     const byMcp = data.by_mcp || {};
     const mcpServers = byMcp.servers || [];
@@ -192,12 +196,14 @@ export function render(el, ctx) {
       h("div", { style: { marginTop: "6px" } },
         h("div", { class: "telem-kv" }, h("span", {}, "CPU / Load"), h("span", {}, `${sys.cpu_count || 1} cores · ${(sys.load_avg || []).join(" / ") || "n/a"}`)),
         h("div", { class: "telem-kv" }, h("span", {}, "Messages"), h("span", {}, `user ${byRole.user || 0} · asst ${byRole.assistant || 0} · tool ${byRole.tool || 0}`)),
+        h("div", { class: "telem-kv" }, h("span", {}, "Voice"), h("span", {}, `${voice.sessions || 0} sessions · ${fmtUptime(voice.total_seconds)} talking`)),
         h("div", { class: "telem-kv" }, h("span", {}, "Jobs / Timers"), h("span", {}, `${jobs.total || 0} runs (${jobs.ok || 0} ok, ${jobs.error || 0} err) · ${storage.timers || 0} timers`))));
 
     // 5. Recent Traces / Span Log
     const filters = [
       ["all", "All"],
       ["model", "Model"],
+      ["voice", "Voice"],
       ["tool", "Tool"],
       ["mcp", "MCP"],
       ["err", "Errors"],
@@ -214,7 +220,7 @@ export function render(el, ctx) {
           ...filters.map(([k, lbl]) =>
             h("button", {
               type: "button",
-              class: traceFilter === k ? "primary" : "",
+              class: traceFilter === k ? "active" : "",
               onclick: () => {
                 traceFilter = k;
                 ctx.state.traceFilter = k;
@@ -222,7 +228,7 @@ export function render(el, ctx) {
               },
             }, lbl)))),
       statsTable(
-        ["Time", "Kind", "Span", "Run", "Status", "Latency"],
+        ["Time", "Kind", "Span", "Run", "Status", "Took"],
         filteredTraces.map((tr) =>
           h("tr", {},
             h("td", { class: "telem-mono meta" }, fmtTime(tr.ts)),
@@ -232,7 +238,7 @@ export function render(el, ctx) {
               tr.detail ? h("div", { class: `telem-trace-detail${tr.ok ? " ok" : ""}`, title: tr.detail }, tr.detail) : null),
             h("td", { class: "telem-mono meta" }, tr.run_id ? tr.run_id.slice(0, 6) : "—"),
             h("td", {}, h("span", { class: `telem-pill${tr.ok ? "" : " err"}` }, tr.ok ? "OK" : "ERR")),
-            h("td", { class: "num telem-mono" }, fmtMs(tr.duration_ms)))),
+            h("td", { class: "num telem-mono" }, fmtSpan(tr)))),
         "No matching traces yet."));
 
     const toolKpi = kpi("Tool Latency", fmtMs(tLat.avg_ms), `p95 ${fmtMs(tLat.p95_ms)} · ${tLat.count || 0} calls (${tLat.errors || 0} err)`);

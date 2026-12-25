@@ -102,11 +102,13 @@ async def test_refused_commands_never_run(srv):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="posix shell commands")
-async def test_the_terminal_opens_in_the_projects_first_folder(srv, tmp_path):
+async def test_the_open_project_does_not_move_the_terminal(srv, tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
-    srv.core.projects.save("p", {"name": "P", "folders": [str(proj)]})
-    r, _ = await srv.core.call_app_tool("terminal", "run_command", {"command": "pwd"}, run=make_run(srv, project="p"))
+    pid = srv.core.projects.add(str(proj))["id"]
+    r, _ = await srv.core.call_app_tool("terminal", "run_command", {"command": "pwd"}, run=make_run(srv, project=pid))
+    assert r["output"].strip() == str((tmp_path / "shared").resolve())
+    r, _ = await srv.core.call_app_tool("terminal", "run_command", {"command": "pwd", "folder": str(proj)}, run=make_run(srv, project=pid))
     assert r["output"].strip() == str(proj.resolve())
 
 

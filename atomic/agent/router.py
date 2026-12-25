@@ -98,7 +98,8 @@ def last_app(rows: list[dict]) -> str | None:
         for call in reversed((r.get("data") or {}).get("tool_calls") or []):
             group = call["name"].split("_", 1)[0]
             if group == "ui":
-                group = str((call.get("arguments") or {}).get("panel") or "").lower()
+                args = call.get("arguments") or {}
+                group = str(args.get("panel") or args.get("app") or "").lower()
             if group and group not in ("tools", "memory", "skills", "chat", "settings"):
                 return {"mail": "gmail", "email": "gmail", "calendar": "gcal"}.get(group, group)
     return None

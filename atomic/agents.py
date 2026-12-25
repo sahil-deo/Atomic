@@ -456,9 +456,8 @@ class Agents:
             mid = a["model"] or srv.runs.model_id({"project": a["project"]})
             cfg = srv.runs.model_cfg(mid)
             local = srv.runs.is_local(mid)
-            proj = srv.core.projects.get(a["project"])
             private = set(event["apps"]) & set(srv.settings.get("local_only_apps") or [])
-            if not local and (private or (proj and proj.get("local_only"))):
+            if not local and private:
                 raise ProviderError("This data is set to stay on local models. Choose a local model.")
             for src, what in [*event["untrusted"], *([u["source"], u["what"]] for u in a["tainted"])]:
                 run.mark_untrusted(src, what)
@@ -466,7 +465,7 @@ class Agents:
             groups = [g for g in srv.groups(a["project"], local) if g.id in a["apps"]]
             tools = [self._guarded(aid, set(a["allow"]), t) for g in groups for t in g.tools]
             own = self._control_tools(aid, run)
-            system = P.system_prompt(srv.core.projects.instructions(a["project"]), srv.memory.block(a["project"]))
+            system = P.system_prompt(srv.core.projects.about(a["project"]), srv.memory.block())
             system = RULES + system[len(P.SYSTEM):]
             user = self._prompt(a, event["text"])
             _, tools = P.fit(system, [], user, [*own, *tools], lambda t: t.schema(profile["desc_chars"]), profile, tools[::-1])

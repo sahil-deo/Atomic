@@ -12,6 +12,12 @@ SYSTEM = """You are Atomic, a personal assistant running on the owner's computer
 - Times are in the owner's time zone, given at the top of their message."""
 
 
+TERMINAL = """The owner is using Atomic's terminal interface, not the web interface.
+- The chat is on the left and at most one app is on the right: ui_open_app shows an app there, ui_close_app closes it.
+- It has no panels, tabs, layouts, themes or settings screen: never offer or mention them.
+- Accounts and settings are only in the web interface, which the owner opens by typing /web. /model changes the model and /connect adds one."""
+
+
 def system_prompt(project_text: str = "", memory_text: str = "", extra: str = "", discovery: bool = True) -> str:
     # Without discovery the model has every tool already, so the line about loading more is left out.
     parts = [SYSTEM if discovery else "\n".join(x for x in SYSTEM.splitlines() if "tools_load_category" not in x)]

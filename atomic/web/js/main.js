@@ -1,11 +1,12 @@
-// Boot: loads state, draws the shell (top bar, sidebar, workspace, status bar), registers the core commands.
+// Boot: loads state, draws the shell (sidebar, workspace, status bar), registers the core commands.
 
-import { api } from "./api.js";
+import { api, setActor } from "./api.js";
 import { cardContent } from "./cards.js";
 import * as bar from "./commandbar.js";
 import * as commands from "./commands.js";
-import { closeMenus, h, clear, fill, icon, timeAgo, uiPrompt, uiSelect } from "./dom.js";
+import { closeMenus, h, clear, fill, icon, brandMark, trapFocus, timeAgo, uiPrompt, uiSelect } from "./dom.js";
 import { install as installFx } from "./fx.js";
+import { install as installGlass } from "./glass.js";
 import * as keys from "./keys.js";
 import * as layout from "./layout.js";
 import * as panels from "./panels.js";
@@ -13,41 +14,55 @@ import * as settingsModal from "./settings.js";
 import { canPlay, play } from "./sounds.js";
 import { state, on, emit, connect, load as loadLocal, save as saveLocal } from "./store.js";
 import { applyPrefs, watchSystem } from "./theme.js";
+import { browseForProject, openProject, projects } from "./projects.js";
+import { voice } from "./voice.js";
+import { toggleVoice, voiceButton } from "./voice-ui.js";
 
-const topbar = h("header", { class: "topbar" });
 const sidebar = h("aside", { class: "sidebar" });
+const sidebarScrim = h("div", { class: "sidebar-scrim", "aria-hidden": "true", onclick: () => document.body.classList.remove("show-sidebar") });
 const workspace = h("main", { class: "workspace" });
 const statusbar = h("footer", { class: "statusbar" });
+const stage = h("div", { class: "stage" }, workspace, statusbar);
 const toasts = h("div", { class: "toasts", "aria-live": "polite" });
 let conversations = [];
 const deleting = new Map();   // conversation id -> timer; hidden, and deleted for good when the Undo toast is gone
 
-document.body.append(topbar, h("div", { class: "middle" }, sidebar, workspace), statusbar, toasts);
+document.body.append(h("div", { class: "shell" }, sidebar, sidebarScrim, stage), toasts);
 layout.mountLayout(workspace);
 
 // toasts
 
 function toast({ text, action, error }) {
+  let timer = null;
   const dismiss = () => {
     if (t.classList.contains("leaving")) return;
+    clearTimeout(timer);
     t.classList.add("leaving");
     setTimeout(() => t.remove(), 220);
   };
-  const t = h("div", { class: `toast${error ? " error" : ""}`, role: error ? "alert" : null }, h("span", {}, text),
-    action ? h("button", { onclick: () => { action.run(); dismiss(); } }, action.label) : null,
-    error ? h("button", { class: "toast-close", "aria-label": "Dismiss", onclick: () => dismiss() }, "×") : null);
+  const t = h("div", {
+    class: `toast${error ? " error" : ""}`,
+    role: error ? "alert" : null,
+    title: "Click to dismiss",
+    onclick: (e) => {
+      if (!e.target.closest("button")) dismiss();
+    },
+  },
+  h("span", { class: "toast-text" }, text),
+  action ? h("button", { type: "button", onclick: (e) => { e.stopPropagation(); action.run(); dismiss(); } }, action.label) : null,
+  error ? h("button", { type: "button", class: "toast-close", "aria-label": "Dismiss", onclick: (e) => { e.stopPropagation(); dismiss(); } }, "×") : null);
   // The same error again replaces the one still showing.
   if (error) [...toasts.querySelectorAll(".toast.error")].filter((x) => x.firstChild.textContent === text).forEach((x) => x.remove());
   toasts.append(t);
-  if (!error) setTimeout(dismiss, action ? 8000 : 5000);
+  if (!error) timer = setTimeout(dismiss, action ? 8000 : 5000);
   return t;
 }
 on("toast", toast);
 
-// notifications: the bell in the top bar and its list
+// notifications: the bell and its list
 
 const bellCount = h("span", { class: "bell-count" });
-const bell = h("button", { class: "icon-btn bell-btn", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => toggleNotifications() }, icon("bell", 16), bellCount);
+const bell = h("button", { type: "button", class: "status-btn bell-btn", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => toggleNotifications() }, icon("bell", 14), bellCount);
 let notifPop = null;
 
 const markNotifications = (op) => api.post("/api/notifications", { op }).catch((e) => toast({ text: e.message, error: true }));
@@ -128,7 +143,7 @@ function approvalItem(card) {
     h("div", { class: "card-actions" },
       h("button", { type: "button", class: "primary", onclick: (e) => answer(e, true) }, "Approve"),
       h("button", { type: "button", onclick: (e) => answer(e, false) }, "Deny"),
-      card.conversation ? h("button", { type: "button", class: "ghost", onclick: () => { closeNotifications(); openApprovalPlace(card); } }, "Open") : null));
+      card.conversation && card.conversation !== "voice" ? h("button", { type: "button", class: "ghost", onclick: () => { closeNotifications(); openApprovalPlace(card); } }, "Open") : null));
 }
 
 function closeNotifications() {
@@ -147,19 +162,20 @@ function toggleNotifications() {
   const clearBtn = h("button", { type: "button", onclick: () => markNotifications("clear") }, "Clear");
   const allowBtn = h("button", { type: "button", class: "ghost notif-allow", onclick: allowDesktop }, "Turn on desktop notifications");
   const why = h("div", { class: "notif-why" });
-  const el = h("div", { class: "ui-menu layout-pop notif-pop down", role: "dialog", "aria-label": "Notifications" },
+  const el = h("div", { class: "ui-menu layout-pop notif-pop up", role: "dialog", "aria-label": "Notifications" },
     h("div", { class: "layout-pop-head" }, "Notifications", clearBtn), list, allowBtn, why);
   document.body.append(el);
   const box = bell.getBoundingClientRect();
-  el.style.top = `${box.bottom + 6}px`;
-  el.style.right = `${Math.max(8, window.innerWidth - box.right)}px`;
+  el.style.bottom = `${window.innerHeight - box.top + 6}px`;
+  el.style.right = `${Math.max(8, Math.min(window.innerWidth - box.right, window.innerWidth - el.offsetWidth - 8))}px`;
   const onDown = (e) => { if (!el.contains(e.target) && !bell.contains(e.target)) closeNotifications(); };
   const onKey = (e) => {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    closeNotifications();
-    bell.focus();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeNotifications();
+      bell.focus();
+    } else trapFocus(el, e);
   };
   document.addEventListener("pointerdown", onDown, true);
   document.addEventListener("keydown", onKey, true);
@@ -175,33 +191,18 @@ function toggleNotifications() {
   if (notifPop.fresh.size) markNotifications("read");
 }
 
-// top bar
+const refreshBtn = h("button", {
+  type: "button",
+  class: "status-btn",
+  title: "Refresh data",
+  "aria-label": "Refresh data",
+  onclick: async () => {
+    refreshBtn.disabled = true;
+    try { await refresh(); } catch (err) { toast({ text: err.message, error: true }); } finally { refreshBtn.disabled = false; }
+  },
+}, icon("refresh", 14));
 
-function drawTopbar() {
-  const pins = (state.prefs?.pins || []).map((id) => commands.get(id)).filter(Boolean);
-  const proj = state.projects.find((p) => p.id === state.project);
-  fill(topbar,
-    h("button", { class: "icon-btn", title: "Toggle sidebar", onclick: () => commands.run("sidebar.toggle") }, icon("menu", 16)),
-    h("span", { class: "brand" }, "Atomic"),
-    h("button", { class: "proj-switch", title: "Switch project", onclick: () => commands.run("project.switch") }, proj ? proj.name : "No project"),
-    h("span", { class: "grow" }),
-    ...pins.map((c) => h("button", { class: "pin", onclick: () => commands.run(c.id) }, c.title)),
-    h("button", { class: "bar-btn", "aria-label": "Commands", onclick: () => bar.open() }, icon("search", 14), h("span", { class: "bar-label" }, "Commands"), h("kbd", {}, keys.describe("bar.open"))),
-    h("button", {
-      class: "icon-btn",
-      title: "Refresh data",
-      "aria-label": "Refresh data",
-      onclick: async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        try { await refresh(); } catch (err) { toast({ text: err.message, error: true }); } finally { btn.disabled = false; }
-      },
-    }, icon("refresh", 16)),
-    bell);
-  drawNotifications();
-}
-
-// sidebar: conversations of the current project
+// sidebar: conversations
 
 async function loadConversations() {
   conversations = await api.get("/api/conversations").catch(() => []);
@@ -220,16 +221,49 @@ async function renameConversation(c) {
   } catch (e) { toast({ text: e.message, error: true }); }
 }
 
+const SIDE_APPS = [
+  ["today", "sun", "Today"],
+  ["notes", "edit", "Notes"],
+  ["gmail", "mail", "Mail"],
+  ["gcal", "calendar", "Calendar"],
+  ["reminders", "check", "To-dos"],
+  ["code", "code", "Code"],
+  ["automations", "layers", "Automations"],
+];
+
 function drawSidebar() {
-  const here = conversations.filter((c) => !deleting.has(c.id) && (c.project || null) === (state.project || null));
+  const here = conversations.filter((c) => !deleting.has(c.id));
   const q = convFilter.value.trim().toLowerCase();
   const mine = here.filter((c) => !q || (c.title || "New conversation").toLowerCase().includes(q));
   const typing = document.activeElement === convFilter;
+  const openApps = new Set(layout.leaves(state.layout || { root: { type: "split", children: [] }, floating: [] }).map((l) => l.app));
+  const openSideApp = (app) => {
+    document.body.classList.remove("show-sidebar");
+    openPanel(app).catch((e) => toast({ text: e.message, error: true }));
+  };
+  const navApps = SIDE_APPS.filter(([id]) => id === "automations" || state.panels?.[id]);
   fill(sidebar,
-    h("button", { class: "new-chat primary", onclick: () => commands.run("chat.new") }, icon("plus", 14), "New conversation"),
-    h("button", { type: "button", class: "side-automations", onclick: () => openPanel("automations").catch((e) => toast({ text: e.message, error: true })) },
-      icon("layers", 14), "Automations"),
-    h("div", { class: "side-label" }, "Conversations"),
+    h("div", { class: "side-head" },
+      h("span", { class: "brand-wrap" }, brandMark(16), h("span", { class: "brand" }, "Atomic")),
+      h("span", { class: "grow" }),
+      h("button", { type: "button", class: "icon-btn", title: "Hide sidebar", "aria-label": "Toggle sidebar", onclick: () => commands.run("sidebar.toggle") }, icon("sidebar", 15))),
+    h("button", { type: "button", class: "side-cmd-btn", onclick: () => { document.body.classList.remove("show-sidebar"); bar.open(); } },
+      icon("search", 13),
+      h("span", { class: "side-cmd-label" }, "Search…"),
+      h("kbd", {}, keys.describe("bar.open"))),
+    h("nav", { class: "side-nav", "aria-label": "Workspace" },
+      h("button", { type: "button", class: "side-row new-chat", onclick: () => commands.run("chat.new") },
+        icon("plus", 14), h("span", { class: "side-row-label" }, "New thread")),
+      ...navApps.map(([id, glyph, label]) => h("button", {
+        type: "button",
+        class: `side-row side-${id}${openApps.has(id) ? " active" : ""}`,
+        title: `Open ${label}`,
+        onclick: () => openSideApp(id),
+      },
+      icon(glyph, 14),
+      h("span", { class: "side-row-label" }, label),
+      openApps.has(id) ? h("span", { class: "side-open-dot", "aria-hidden": "true" }) : null))),
+    h("div", { class: "side-label" }, h("span", {}, "Recents"), here.length ? h("span", { class: "side-count" }, String(here.length)) : null),
     here.length || q ? convFilter : null,
     h("ul", { class: "conv-list" }, ...mine.map((c) => {
       const run = state.running[c.id];
@@ -240,7 +274,7 @@ function drawSidebar() {
         h("button", { class: "icon-btn conv-rename", title: "Rename conversation", onclick: (e) => { e.stopPropagation(); renameConversation(c); } }, icon("edit", 12)),
         h("button", { class: "icon-btn conv-del", title: "Delete conversation", onclick: (e) => { e.stopPropagation(); deleteConversation(c.id); } }, icon("x", 12)));
     })),
-    mine.length ? null : h("p", { class: "side-empty" }, q ? "No matches." : "No conversations yet."));
+    mine.length ? null : h("p", { class: "side-empty" }, q ? "No matches." : "No threads yet."));
   if (typing) convFilter.focus();
 }
 
@@ -270,8 +304,6 @@ window.addEventListener("pagehide", () => {
 
 function openConversation(id) {
   document.body.classList.remove("show-sidebar");
-  const c = conversations.find((x) => x.id === id);
-  if (c && (c.project || null) !== (state.project || null)) setProject(c.project || null, { keepConversation: true });
   state.conversation = id;
   saveLocal("conversation", id);
   emit("conversation-changed", id);
@@ -321,7 +353,7 @@ async function openPreset(name) {
   // Panels already on screen keep their id, so what they show carries over.
   const panel = (app) => open.find((l) => l.app === app) || { type: "panel", app };
   const r = await api.put("/api/layout", { layout: { root: PRESETS[name].build(panel), floating: [] }, label: `Opened the ${name} preset` });
-  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  layout.applyLayout(r);
 }
 
 function closeLayoutPop(immediate = false) {
@@ -345,6 +377,7 @@ async function syncLayoutsList() {
 function toggleLayoutPop(btn) {
   if (activeLayoutPop) { closeLayoutPop(); return; }
   closeMenus(true);
+  closeNotifications();
 
   const listEl = h("div", { class: "layout-pop-list" });
   const countBadge = h("span", { class: "badge layout-pop-count" });
@@ -399,7 +432,7 @@ function toggleLayoutPop(btn) {
       if (!name) { input.focus(); return; }
       saveBtn.disabled = true;
       try {
-        await api.post("/api/layouts", { name, project: state.project });
+        await api.post("/api/layouts", { name });
         input.value = "";
         await syncLayoutsList();
         toast({ text: `Saved the layout as ${name}.` });
@@ -452,7 +485,7 @@ function toggleLayoutPop(btn) {
       const trigger = activeLayoutPop?.trigger;
       closeLayoutPop();
       trigger?.focus();
-    }
+    } else trapFocus(pop, e);
   };
   const onResize = () => closeLayoutPop(true);
 
@@ -476,7 +509,7 @@ function toggleLayoutPop(btn) {
 function drawStatus() {
   const running = Object.keys(state.running).length;
   const saved = state.layouts || [];
-  const panelsList = Object.entries(state.panels || {}).filter(([id]) => id !== "settings");
+  const panelsList = Object.entries(state.panels || {});
   const panelSel = uiSelect({
     class: "status-btn status-sel status-panel-sel",
     icon: "apps",
@@ -513,30 +546,33 @@ function drawStatus() {
     onclick: () => commands.run("settings.open").catch((e) => toast({ text: e.message, error: true })),
   }, icon("gear", 14));
 
+  const searchKey = keys.describe("bar.open");
+  const searchBtn = h("button", {
+    type: "button",
+    class: "status-btn status-search-btn",
+    title: searchKey ? `Search (${searchKey})` : "Search",
+    "aria-label": "Search",
+    onclick: () => bar.open(),
+  }, icon("search", 14));
+
   fill(statusbar,
-    h("span", { class: "status-dot" + (state.connected ? " on" : "") }), h("span", {}, state.connected ? "Connected" : "Reconnecting…"),
-    running ? h("span", {}, ` · ${running} running`) : null,
-    h("span", { class: "grow" }),
-    leaderHint ? h("span", { class: "leader-hint" }, leaderHint) : null,
-    panelSel,
-    layoutBtn,
-    settingsBtn);
+    h("div", { class: "status-left" },
+      h("button", { type: "button", class: "status-btn status-side-btn", title: "Show sidebar", "aria-label": "Show sidebar", onclick: () => commands.run("sidebar.toggle") }, icon("sidebar", 14)),
+      h("span", { class: "status-dot" + (state.connected ? " on" : ""), title: state.connected ? "Connected" : "Reconnecting…" }),
+      h("span", { class: "status-conn" }, state.connected ? "Connected" : "Reconnecting…"),
+      running ? h("span", { class: "status-run" }, ` · ${running} running`) : null,
+      leaderHint ? h("span", { class: "leader-hint" }, leaderHint) : null),
+    h("div", { class: "status-center" }, voiceButton()),
+    h("div", { class: "status-right" },
+      searchBtn,
+      panelSel,
+      layoutBtn,
+      refreshBtn,
+      bell,
+      settingsBtn));
 }
+on("voice-changed", () => { const old = statusbar.querySelector(".voice-btn"); if (old && old.classList.contains("on") !== voice.on) old.replaceWith(voiceButton()); });
 on("leader", (seq) => { leaderHint = seq === null ? "" : `Leader ${seq}…`; drawStatus(); });
-
-// projects
-
-async function setProject(pid, { keepConversation = false } = {}) {
-  state.project = pid;
-  saveLocal("project", pid);
-  if (!keepConversation) { state.conversation = null; emit("conversation-changed", null); }
-  drawTopbar();
-  drawSidebar();
-  const proj = state.projects.find((p) => p.id === pid);
-  if (proj?.layout && !keepConversation) {
-    await api.post("/api/layouts", { open: proj.layout }).catch((e) => toast({ text: e.message, error: true }));
-  }
-}
 
 // commands
 
@@ -553,6 +589,7 @@ function registerCore() {
     if (id) await commands.run(id);
   }, { when: (e) => !e || !e.target.closest?.("input, textarea, [contenteditable], .bar-overlay") });
   R("chat.new", "New conversation", () => { document.body.classList.remove("show-sidebar"); state.conversation = null; saveLocal("conversation", null); emit("conversation-changed", null); drawSidebar(); showChat(); });
+  R("voice.toggle", "Start or end live voice", toggleVoice);
   R("chat.focus", "Focus the chat", showChat);
   R("chat.stop", "Stop the running request", () => emit("chat-stop"), { when: () => !!state.running[state.conversation] && !document.querySelector(".bar-overlay") });
   commands.register({ id: "chat.open", title: "Open a conversation", hidden: true, run: (args) => args?.id && openConversation(args.id) });
@@ -578,8 +615,7 @@ function registerCore() {
   });
   R("settings.open", "Open settings", () => settingsModal.open());
   R("panel.open", "Open a panel", async () => {
-    const items = Object.entries(state.panels).map(([id, name]) => ({ label: name, value: id }));
-    const v = await bar.pick("Panel to open", items);
+    const v = await bar.pick("Panel to open", appItems());
     if (v) await openPanel(v);
   });
   R("panel.split_right", "Split panel horizontally (side by side)", (args) => splitPanel("right", args));
@@ -587,11 +623,12 @@ function registerCore() {
   R("panel.split_tab", "Open panel as a tab", (args) => splitPanel("tab", args));
   const closed = [];   // what "Reopen" brings back, newest last
   const closePanel = async (id) => {
+    if (!id) return;
     const leaf = layout.findLeaf(state.layout, id);
     const beside = layout.findTabGroup(state.layout.root, id)?.children.find((c) => c.id !== id)?.id;
     const r = await api.post("/api/layout/op", { op: "close", args: { panel: id } });
     if (leaf) closed.push({ app: leaf.app, params: leaf.params, beside });
-    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+    layout.applyLayout(r);
   };
   R("panel.close", "Close the focused panel", (args) => closePanel(focusedPanel(args)));
   R("panel.close_others", "Close the other tabs", async (args) => {
@@ -604,18 +641,22 @@ function registerCore() {
     if (!last) return toast({ text: "No closed panel to reopen." });
     const place = last.beside && layout.findLeaf(state.layout, last.beside) ? { where: "tab", of: last.beside } : layout.placeForNew(last.app);
     const r = await api.post("/api/layout/op", { op: "open", args: { app: last.app, params: last.params, ...place } });
-    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+    layout.applyLayout(r);
   });
   R("panel.close_group", "Close the panel and all its tabs", async (args) => {
-    const r = await api.post("/api/layout/op", { op: "close_group", args: { panel: focusedPanel(args) } });
-    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+    const id = focusedPanel(args);
+    if (!id) return;
+    const r = await api.post("/api/layout/op", { op: "close_group", args: { panel: id } });
+    layout.applyLayout(r);
   });
   R("panel.maximize", "Maximise or restore the focused panel", async (args) => {
     const id = focusedPanel(args);
+    if (!id && !state.layout.maximized) return;
     const r = await api.post("/api/layout/op", { op: "maximize", args: { panel: state.layout.maximized ? null : id } });
-    if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+    layout.applyLayout(r);
   });
   R("panel.move", "Move the focused panel", async () => {
+    if (!state.focus) return;
     const where = await bar.pick("Move to", ["left", "right", "top", "bottom", "floating"].map((w) => ({ label: w, value: w })));
     if (where) await api.post("/api/layout/op", { op: "move", args: { panel: state.focus, where } });
   });
@@ -623,7 +664,7 @@ function registerCore() {
   R("layout.save", "Save the layout", async () => {
     const existing = (state.layouts || []).map((l) => ({ label: l.name, hint: "overwrite", value: { text: l.name } }));
     const name = await bar.pick("Name for this layout", existing, { allowText: true, textLabel: "Save layout" });
-    if (name?.text) { await api.post("/api/layouts", { name: name.text, project: state.project }); toast({ text: `Saved the layout as ${name.text}.` }); }
+    if (name?.text) { await api.post("/api/layouts", { name: name.text }); toast({ text: `Saved the layout as ${name.text}.` }); }
   });
   R("layout.open", "Open a saved layout", async () => {
     const v = await bar.pick("Layout", state.layouts.map((l) => ({ label: l.name, value: l.name })));
@@ -635,56 +676,73 @@ function registerCore() {
   });
   for (const name of Object.keys(PRESETS)) R(`layout.preset_${name.toLowerCase()}`, `Layout preset: ${name}`, () => openPreset(name));
   R("layout.reset", "Reset the layout", () => api.put("/api/layout", { layout: { root: { type: "split", dir: "row", children: [{ type: "panel", app: "chat" }] }, floating: [] }, label: "Reset the layout" }));
-  R("project.switch", "Switch project", async () => {
-    const items = [{ label: "No project", value: "__none__" }, ...state.projects.map((p) => ({ label: p.name, value: p.id }))];
-    const v = await bar.pick("Project", items);
-    if (v) await setProject(v === "__none__" ? null : v);
+  R("project.switch", "Open or switch project", async () => {
+    const v = await bar.pick("Open a project", [...projects().filter((p) => !p.missing).map((p) => ({ label: p.name, hint: p.path, value: p.id })),
+      { label: "Open folder…", value: "__browse__" }, ...(state.project ? [{ label: "Close project", value: "__none__" }] : [])]);
+    if (v === "__browse__") await browseForProject();
+    else if (v) openProject(v === "__none__" ? null : v);
   });
 }
 
-async function openPanel(app) {
+async function openPanel(app, params = null) {
   const existing = layout.leaves(state.layout).find((l) => l.app === app);
-  if (existing && layout.isCompact()) { emit("panel-focus", existing.id); return; }
+  if (existing && layout.isCompact()) {
+    if (params) await api.post("/api/layout/op", { op: "focus", args: { panel: existing.id, params } }).then((r) => layout.applyLayout(r));
+    emit("panel-focus", existing.id);
+    return;
+  }
   if (existing) {
     if (state.layout.maximized && state.layout.maximized !== existing.id) {
       const maxGroup = layout.findTabGroup(state.layout.root, state.layout.maximized);
       const inSameGroup = !!maxGroup?.children.some((c) => c.id === existing.id);
       if (!inSameGroup) {
         const r = await api.post("/api/layout/op", { op: "maximize", args: { panel: null } });
-        if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+        layout.applyLayout(r);
       }
     }
-    if (panels.all().get(existing.id)?.el.classList.contains("tab-hidden")) {
+    if (params) {
+      const r = await api.post("/api/layout/op", { op: "focus", args: { panel: existing.id, params } });
+      layout.applyLayout(r);
+    } else if (panels.all().get(existing.id)?.el.classList.contains("tab-hidden")) {
       const r = await api.post("/api/layout/op", { op: "tab", args: { panel: existing.id } });
-      if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+      layout.applyLayout(r);
     }
     emit("panel-focus", existing.id);
     return;
   }
-  const r = await api.post("/api/layout/op", { op: "open", args: { app, ...layout.placeForNew(app) } });
-  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  const r = await api.post("/api/layout/op", { op: "open", args: { app, ...(params ? { params } : {}), ...layout.placeForNew(app) } });
+  layout.applyLayout(r);
+}
+
+/** The apps to pick from, by category; a category not named here comes last. */
+const CATEGORIES = ["Assistant", "Productivity", "Communication", "Developer"];
+function appItems() {
+  const rank = (it) => (CATEGORIES.includes(it.group) ? CATEGORIES.indexOf(it.group) : CATEGORIES.length);
+  return Object.entries(state.panels || {})
+    .map(([id, name]) => { const info = panels.appInfo(id); return { label: name, value: id, icon: info.icon, group: info.category || "Other" }; })
+    .sort((a, b) => rank(a) - rank(b) || a.group.localeCompare(b.group) || a.label.localeCompare(b.label));
 }
 
 async function splitPanel(where, args) {
   const target = focusedPanel(args);
-  const items = Object.entries(state.panels || {}).map(([id, name]) => ({ label: name, value: id }));
   const title = where === "tab" ? "Open panel as a tab" : where === "right" ? "Open panel in horizontal split" : "Open panel in vertical split";
-  const app = await bar.pick(title, items);
+  const app = await bar.pick(title, appItems());
   if (!app) return;
   const r = await api.post("/api/layout/op", { op: "open", args: { app, where, of: target } });
-  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  layout.applyLayout(r);
 }
 
 // An automation's or agent's card is answered in its own panel; every other card in its conversation.
 async function openApprovalPlace(card) {
   const [kind, id] = String(card.conversation || "").split(":");
+  if (kind === "voice") return;   // it is on the orb, already in view
   if (kind !== "automation" && kind !== "agent") return openConversation(card.conversation);
   const app = "automations";
   const there = layout.leaves(state.layout).find((l) => l.app === app);
   const r = await api.post("/api/layout/op", there
     ? { op: "focus", args: { panel: there.id, params: { [kind]: id } } }
     : { op: "open", args: { app, where: "right", params: { [kind]: id } } });
-  if (r?.layout) { state.layout = r.layout; layout.render(r.layout); }
+  layout.applyLayout(r);
   if (there) emit("panel-focus", there.id);
 }
 
@@ -692,6 +750,8 @@ on("open-approval", openApprovalPlace);
 
 // A card can only be answered while the owner can see it: in the open conversation, on screen, nothing over it.
 function visibleCard() {
+  const onOrb = state.approvals.find((c) => c.status === "waiting" && document.querySelector(`.voice-cards [data-card="${c.id}"]`));
+  if (onOrb) return onOrb;
   if (document.querySelector(".bar-overlay:not(.closing)")) return null;
   return state.approvals.find((c) => {
     if (c.status !== "waiting" || c.conversation !== state.conversation) return false;
@@ -714,6 +774,7 @@ async function answerCard(approved) {
   const c = visibleCard();
   if (!c) { toast({ text: "Open the conversation and bring its waiting card into view first." }); return; }
   await api.post(`/api/approvals/${c.id}`, { approved });
+  if (c.conversation === "voice") setActor(true);   // what was waiting goes on as voice's
 }
 
 // server events
@@ -721,22 +782,24 @@ async function answerCard(approved) {
 function wireEvents() {
   on("connected", async () => { state.connected = true; drawStatus(); await refresh(); });
   on("disconnected", () => { state.connected = false; drawStatus(); });
-  on("server:layout", (m) => { state.layout = m.layout; layout.render(m.layout); });
+  on("server:layout", layout.applyLayout);
   on("server:navigate", (m) => panels.navigate(m.panel, m.params));
-  on("server:focus", (m) => { if (m?.panel) emit("panel-focus", m.panel); });
+  on("server:focus", (m) => { if (m?.panel) { settingsModal.close({ asked: true }); emit("panel-focus", m.panel); } });
+  on("server:settings_dialog", (m) => (m.open ? settingsModal.open({ section: m.section, asked: true }) : settingsModal.close()));
   let layoutToast = null;
   on("server:layout_undo", (m) => {
     layoutToast?.remove();
     layoutToast = toast({ text: `${m.label}.`, action: { label: "Undo", run: () => api.post("/api/undo", { id: m.id }).catch((e) => toast({ text: e.message, error: true })) } });
   });
   on("server:layouts", async () => { await syncLayoutsList(); });
-  on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); drawTopbar(); emit("prefs-changed"); });
+  on("server:prefs", (m) => { state.prefs = m.prefs; applyPrefs(m.prefs); closeNotifications(); drawStatus(); drawSidebar(); emit("prefs-changed"); });
   on("server:conversations", loadConversations);
-  on("server:projects", async () => { state.projects = await api.get("/api/projects"); drawTopbar(); });
+  on("server:projects", async () => { state.projects = await api.get("/api/projects"); if (state.project && !state.projects.some((p) => p.id === state.project)) openProject(null); emit("projects-changed"); });
+  on("server:open_project", (m) => openProject(m.id));
   on("server:settings", async () => { const s = await api.get("/api/state"); state.models = s.models; state.skills = s.skills; emit("models-changed"); });
   on("server:run_started", (m) => { state.running[m.conversation] = { run: m.run }; emit("running-changed"); drawSidebar(); drawStatus(); });
   on("server:run_done", (m) => { if (document.hidden) { unseenRuns++; drawTitle(); } delete state.running[m.conversation]; emit("running-changed"); loadConversations(); drawStatus(); });
-  on("server:approval", (m) => { state.approvals.push(m.card); drawSidebar(); drawNotifications(); if (m.card.conversation !== state.conversation) toast({ text: `Waiting for approval: ${m.card.text}`, action: { label: "Open", run: () => openApprovalPlace(m.card) } }); });
+  on("server:approval", (m) => { state.approvals.push(m.card); drawSidebar(); drawNotifications(); if (m.card.surface !== "tui" && ![state.conversation, "voice"].includes(m.card.conversation)) toast({ text: `Waiting for approval: ${m.card.text}`, action: { label: "Open", run: () => openApprovalPlace(m.card) } }); });
   on("server:approval_done", (m) => { state.approvals = state.approvals.filter((c) => c.id !== m.id); drawSidebar(); drawNotifications(); });
   on("server:notification", (m) => {
     toast({ text: m.text ? `${m.title}: ${m.text}` : m.title });
@@ -754,8 +817,16 @@ function wireEvents() {
     await showChat();
     chat()?.exposed.sendText(text);
   });
+  on("layout-rendered", drawSidebar);
+  on("conversation-rename", () => {
+    const cur = conversations.find((c) => c.id === state.conversation);
+    if (cur) renameConversation(cur);
+  });
   on("open-conversation", openConversation);
-  on("open-app", (app) => openPanel(app).catch((e) => toast({ text: e.message, error: true })));
+  on("open-app", (arg) => {
+    const [app, params] = typeof arg === "object" && arg ? [arg.app, arg.params] : [arg, null];
+    openPanel(app, params).catch((e) => toast({ text: e.message, error: true }));
+  });
   on("show-chat", showChat);
   on("ask-in-chat", (text) => showChat().then(() => emit("ask", text)));
   on("conversation-changed", () => { drawSidebar(); loadConversations(); });
@@ -763,11 +834,11 @@ function wireEvents() {
 
 async function refresh() {
   const s = await api.get("/api/state");
-  Object.assign(state, { apps: s.apps, panels: s.panels, layout: s.layout, layouts: s.layouts, prefs: s.prefs, projects: s.projects,
+  Object.assign(state, { apps: s.apps, panels: s.panels, layout: s.layout, layout_rev: s.layout_rev, layouts: s.layouts, prefs: s.prefs, projects: s.projects,
     models: s.models, skills: s.skills, approvals: s.approvals, running: s.running, notifications: s.notifications });
   if (state.project && !state.projects.some((p) => p.id === state.project)) state.project = null;
   applyPrefs(state.prefs);
-  drawTopbar();
+  drawNotifications();
   layout.render(state.layout);
   await loadConversations();
   emit("models-changed");
@@ -781,6 +852,7 @@ async function boot() {
   setEditing(!!loadLocal("editLayout", false));
   keys.install();
   installFx();
+  installGlass();
   wireEvents();
   watchSystem(() => state.prefs);
   await refresh().catch((e) => toast({ text: e.message, error: true }));

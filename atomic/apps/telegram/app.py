@@ -169,6 +169,7 @@ CHAT = {"type": "string", "description": "a person's name, group name or @userna
 APP = App(
     id="telegram",
     name="Telegram",
+    category="Communication",
     icon="telegram",
     description="Telegram chats, groups and channels: read, search, catch up and send as you.",
     keywords=("telegram", "tg", "saved messages"),

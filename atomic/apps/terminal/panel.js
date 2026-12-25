@@ -27,10 +27,15 @@ export async function render(el, ctx) {
   await loadScript("/static/vendor/xterm/xterm.js");
   await loadScript("/static/vendor/xterm/addon-fit.js");
   const css = getComputedStyle(document.documentElement);
+  const colours = () => ({ background: "#00000000", foreground: css.getPropertyValue("--text").trim(), cursor: css.getPropertyValue("--accent").trim(), selectionBackground: css.getPropertyValue("--border-2").trim() });
   const term = new window.Terminal({
-    fontFamily: css.getPropertyValue("--mono") || "monospace", fontSize: 13, cursorBlink: true, scrollback: 5000,
-    theme: { background: css.getPropertyValue("--surface").trim(), foreground: css.getPropertyValue("--text").trim(), cursor: css.getPropertyValue("--accent").trim() },
+    fontFamily: css.getPropertyValue("--mono") || "monospace", fontSize: 13, cursorBlink: true, scrollback: 5000, allowTransparency: true,
+    theme: colours(),
   });
+  // Light and dark, or a new accent, while it is open.
+  const themeWatch = new MutationObserver(() => { term.options.theme = colours(); });
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  ctx.onClose(() => themeWatch.disconnect());
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(box);
@@ -39,16 +44,16 @@ export async function render(el, ctx) {
   let ws = null;
   function connect() {
     const q = new URLSearchParams({ app: ctx.app, rows: term.rows, cols: term.cols });
-    if (ctx.project) q.set("project", ctx.project);
     ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws?${q}`);
     ws.onmessage = (e) => term.write(e.data);
     ws.onclose = () => term.write("\r\n[disconnected; press Enter to reconnect]\r\n");
   }
   connect();
-  term.onData((d) => {
+  const type = (d) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) { if (d === "\r") { term.reset(); connect(); } return; }
     ws.send(d);
-  });
+  };
+  term.onData(type);
   const resize = () => {
     try { fit.fit(); } catch { return; }
     if (ws?.readyState === WebSocket.OPEN) ws.send("\x00" + JSON.stringify({ rows: term.rows, cols: term.cols }));
@@ -58,7 +63,6 @@ export async function render(el, ctx) {
 
   // Commands the agent ran show here in full; the model only sees the end of long output.
   ctx.on("server:terminal_run", (m) => {
-    if ((m.project || null) !== (ctx.project || null)) return;
     term.write(`\r\n\x1b[2m── Atomic ran: ${m.command}  (in ${m.cwd}, exit ${m.exit_code ?? "stopped"}) ──\x1b[0m\r\n`);
     term.write(m.output.replace(/\r?\n/g, "\r\n"));
     term.write("\x1b[2m──\x1b[0m\r\n");
@@ -66,6 +70,7 @@ export async function render(el, ctx) {
   ctx.onClose(() => { ro.disconnect(); ws?.close(); term.dispose(); });
   ctx.expose({
     current: () => "the terminal",
+    type,   // live voice, after the owner approved it
     context: () => ({ label: "Terminal", detail: "interactive shell session" }),
   });
 }

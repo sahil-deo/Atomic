@@ -37,6 +37,7 @@ export function render(el, ctx) {
   const MAILBOXES = [
     ["in:inbox", "Inbox"],
     ["in:sent", "Sent"],
+    ["in:drafts", "Drafts"],
     ["is:starred", "Starred"],
     ["in:spam", "Spam"],
   ];
@@ -52,7 +53,7 @@ export function render(el, ctx) {
       title: `Show ${label}`,
       onclick: () => {
         const unread = /\bis:unread\b/i.test(query);
-        query = unread && q !== "in:sent" ? `${q} is:unread` : q;
+        query = unread && !["in:sent", "in:drafts"].includes(q) ? `${q} is:unread` : q;
         search.value = shownQuery(query);
         syncFilters();
         save();
@@ -111,6 +112,8 @@ export function render(el, ctx) {
     return { name: s.replace(/^<|>$/g, ""), email: "" };
   }
 
+  const isDraft = (m) => !!m?.labels?.includes("DRAFT");
+
   function avatarColor(seed) {
     let hsh = 0;
     for (let i = 0; i < seed.length; i++) hsh = (hsh * 31 + seed.charCodeAt(i)) >>> 0;
@@ -130,6 +133,15 @@ export function render(el, ctx) {
     return d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
   }
 
+  // Swap the reading pane's content. A formatted draft is edited in a frame, which loses its text when removed.
+  function setView(...nodes) {
+    if (draft?.form.isConnected) {
+      draft.keep();
+      resumeBtn.hidden = !draft.dirty();
+    }
+    view.replaceChildren(...nodes.filter(Boolean));
+  }
+
   function backToList() {
     open = null;
     threadData = null;
@@ -141,7 +153,7 @@ export function render(el, ctx) {
   function drawViewEmpty() {
     mainBox.classList.remove("has-detail");
     const count = (selectedAccounts || []).length;
-    view.replaceChildren(h("div", { class: "mail-empty-pane" },
+    setView(h("div", { class: "mail-empty-pane" },
       h("div", { class: "mail-empty-title" }, "Select an email to read"),
       count ? h("div", { class: "meta" }, `Showing ${count === 1 ? selectedAccounts[0] : `${count} combined accounts`}`) : null));
   }
@@ -268,7 +280,7 @@ export function render(el, ctx) {
           ctx.icon("mail", 28),
           h("div", {}, "No Google account is signed in. Add one in Settings, Accounts."),
           h("button", { type: "button", class: "primary", onclick: () => ctx.command("settings.open") }, "Open Settings")));
-        view.replaceChildren();
+        setView();
         return false;
       }
       return true;
@@ -309,7 +321,8 @@ export function render(el, ctx) {
   function drawList() {
     const multi = allAccounts.length > 1;
     list.replaceChildren(...messages.map((m) => {
-      const who = parseSender(m.from);
+      const who = parseSender(isDraft(m) ? m.to : m.from);
+      const name = isDraft(m) ? (m.to ? `To: ${who.name || m.to}` : "No recipient") : who.name || m.from;
       return h("li", {
         class: `mail-item${m.thread_id === open && (!multi || !openAccount || m.account === openAccount) ? " sel" : ""}${m.unread ? " unread" : ""}`,
         onclick: () => show(m.thread_id, m),
@@ -317,7 +330,7 @@ export function render(el, ctx) {
       h("span", { class: `mail-unread-dot${m.unread ? " on" : ""}`, "aria-hidden": "true" }),
       h("div", { class: "mail-item-body" },
         h("div", { class: "mail-row" },
-          h("span", { class: "mail-from" }, who.name || m.from),
+          h("span", { class: "mail-from" }, name),
           h("span", { class: "mail-row-end" }, acctPill(m.account), h("span", { class: "meta mail-date" }, fmtDate(m.date, m.ts, { short: true })),
             m.unread ? h("button", {
               type: "button", class: "ghost mail-markread", title: "Mark as read", "aria-label": "Mark as read",
@@ -330,7 +343,7 @@ export function render(el, ctx) {
         h("div", { class: "mail-subj" }, decodeEntities(m.subject)),
         h("div", { class: "meta mail-snip" }, decodeEntities(m.snippet))));
     }));
-    if (!messages.length) list.append(h("li", { class: "app-empty" }, "No mail here."));
+    if (!messages.length) list.append(h("li", { class: "app-empty" }, /\bin:drafts?\b/i.test(query) ? "No drafts." : "No mail here."));
     if (page) list.append(h("li", { class: "mail-more-row" }, h("button", { class: "ghost mail-more-btn", onclick: () => load(true) }, "Load more")));
   }
 
@@ -370,6 +383,21 @@ export function render(el, ctx) {
         renderBody();
       },
     }, "Plain text") : null;
+    const sendBtn = isDraft(m) ? h("button", {
+      type: "button",
+      class: "primary mail-send-draft",
+      onclick: (e) => { e.stopPropagation(); sendSaved(m, msgAccount, sendBtn); },
+    }, "Send") : null;
+    const editBtn = isDraft(m) ? h("button", {
+      type: "button",
+      class: "mail-edit-draft",
+      onclick: (e) => { e.stopPropagation(); compose({ saved: m, account: msgAccount }); },
+    }, "Edit") : null;
+    const deleteBtn = isDraft(m) ? h("button", {
+      type: "button",
+      class: "mail-delete-draft",
+      onclick: (e) => { e.stopPropagation(); deleteSaved(m, msgAccount, deleteBtn); },
+    }, "Delete") : null;
     const atts = m.attachments?.length
       ? h("div", { class: "mail-atts" }, ...m.attachments.map((att) =>
           h("button", { type: "button", class: "mail-att", onclick: () => downloadAtt(m.id, att, msgAccount) },
@@ -387,14 +415,41 @@ export function render(el, ctx) {
       h("span", { class: "mail-avatar", style: { background: avatarColor(who.email || who.name) } }, initial),
       h("div", { class: "mail-msg-meta" },
         h("div", { class: "mail-msg-top" },
-          h("span", { class: "mail-msg-sender" }, h("strong", {}, who.name), who.email ? h("span", { class: "meta mail-addr" }, ` <${who.email}>`) : null),
+          h("span", { class: "mail-msg-sender" }, h("strong", {}, who.name), who.email ? h("span", { class: "meta mail-addr" }, ` <${who.email}>`) : null,
+            isDraft(m) ? h("span", { class: "badge wait" }, "Draft") : null),
           h("span", { class: "mail-msg-right" },
             h("span", { class: "meta mail-date" }, fmtDate(m.date, m.ts)),
-            toggleBtn)),
-        h("div", { class: "meta mail-rcpt" }, `To: ${m.to}${m.cc ? ` · Cc: ${m.cc}` : ""}`))),
+            toggleBtn, deleteBtn, editBtn, sendBtn)),
+        h("div", { class: "meta mail-rcpt" }, `To: ${m.to || "no recipient"}${m.cc ? ` · Cc: ${m.cc}` : ""}`))),
       bodyBox,
       atts);
     return card;
+  }
+
+  // Send a draft saved in Gmail, as it is.
+  async function sendSaved(m, account, btn) {
+    if (!m.to) return ctx.toast("This draft has no recipient yet. Edit it to add one.", true);
+    if (!await ctx.uiConfirm({ title: "Send this draft?", message: `“${m.subject}” goes to ${m.to}${m.cc ? `, ${m.cc}` : ""}.`, confirmLabel: "Send" })) return;
+    btn.disabled = true;
+    try {
+      await ctx.call("send_draft", { draft: m.id, account });
+      ctx.toast("Sent.");
+      backToList();
+      load();
+    } catch (e) { btn.disabled = false; ctx.toast(e.message, true); }
+  }
+
+  async function deleteSaved(m, account, btn) {
+    if (!await ctx.uiConfirm({ title: "Delete this draft?", message: `“${m.subject}” is deleted from Gmail.`, confirmLabel: "Delete", danger: true })) return;
+    btn.disabled = true;
+    try {
+      await ctx.call("delete_draft", { id: m.id, subject: m.subject, account });
+      if (draft?.key === m.id) dropDraft();
+      ctx.toast("Draft deleted.");
+      if (threadData?.messages?.some((x) => !isDraft(x))) show(open, { account });   // the conversation it was a reply in
+      else backToList();
+      load();
+    } catch (e) { btn.disabled = false; ctx.toast(e.message, true); }
   }
 
   async function show(threadId, msg, { redraw = true } = {}) {
@@ -403,38 +458,39 @@ export function render(el, ctx) {
     mainBox.classList.add("has-detail");
     save();
     if (redraw) drawList();
-    view.replaceChildren(ctx.skeleton("div", 4));
+    setView(ctx.skeleton("div", 4));
     try {
       threadData = await ctx.call("thread", { id: threadId, account: openAccount });
-    } catch (e) { view.replaceChildren(h("div", { class: "app-empty" }, e.message)); return; }
+    } catch (e) { setView(h("div", { class: "app-empty" }, e.message)); return; }
     const msgs = threadData.messages || [];
-    const last = msgs[msgs.length - 1];
+    const last = msgs.filter((m) => !isDraft(m)).pop();   // what Reply and Archive act on: never an unsent draft
     const single = msgs.length === 1;
     const replyArgs = last ? { reply_to: last.id, to: last.from, subject: last.subject.startsWith("Re:") ? last.subject : `Re: ${last.subject}`, account: openAccount } : {};
     const head = h("div", { class: "app-toolbar mail-view-head" },
       h("button", { type: "button", class: "pane-back-btn", title: "Back", "aria-label": "Back", onclick: backToList }, "←"),
-      h("strong", { class: "mail-view-subject" }, last?.subject || "(no subject)"),
+      h("strong", { class: "mail-view-subject" }, (last || msgs[0])?.subject || "(no subject)"),
       msgs.length > 1 ? h("span", { class: "badge" }, `${msgs.length} messages`) : null,
       acctPill(openAccount, openAccount),
-      h("button", { type: "button", class: "primary", onclick: () => compose(replyArgs) }, "Reply"),
+      last ? h("button", { type: "button", class: "primary", onclick: () => compose(replyArgs) }, "Reply") : null,
       h("button", { type: "button", title: "Reference this email in chat", onclick: () => ctx.reference?.() }, "Ask AI"),
-      h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; view.replaceChildren(); load(); } catch (e) { ctx.toast(e.message, true); } } }, "Archive"),
+      last && h("button", { type: "button", onclick: async () => { try { await ctx.call("archive_mail", { id: last.id, account: openAccount }); ctx.toast("Archived."); open = null; threadData = null; setView(); load(); } catch (e) { ctx.toast(e.message, true); } } }, "Archive"),
       h("button", { type: "button", class: "icon-btn", title: "Close email", "aria-label": "Close email", onclick: backToList }, icon("x", 14)));
     const bodyWrap = h("div", { class: `mail-thread${single ? " single" : ""}` },
       ...msgs.map((m) => messageEl(m, openAccount, { single, multiThread: msgs.length > 1 })),
       !single && last ? h("div", { class: "mail-thread-foot" },
         h("button", { type: "button", class: "primary", onclick: () => compose(replyArgs) }, "Reply to thread")) : null);
-    view.replaceChildren(head, bodyWrap);
+    setView(head, bodyWrap);
     view.scrollTop = 0;
     if (msg?.unread) ctx.call("mark_read", { id: msg.id, account: openAccount }).then(() => { msg.unread = false; drawList(); }).catch(() => {});
   }
 
   // The unsent message: kept while other mail is read, until it is sent or discarded.
-  let draft = null;     // {form, reply_to, dirty(), focus()}
+  let draft = null;     // {form, key, keep(), dirty(), focus()}; key is the message it replies to or the saved draft it edits
 
   function showDraft() {
     mainBox.classList.add("has-detail");
-    view.replaceChildren(draft.form);
+    if (!draft.form.isConnected) setView(draft.form);
+    resumeBtn.hidden = true;   // it is for coming back
     draft.focus();
   }
 
@@ -443,19 +499,46 @@ export function render(el, ctx) {
     resumeBtn.hidden = true;
   }
 
-  async function compose({ to = "", subject = "", reply_to = null, account: initialAccount = "" }) {
+  // A formatted message as an editable page. The frame runs no scripts; same-origin only lets this panel read the text back.
+  function richEditor(source) {
+    const doc = new DOMParser().parseFromString(source, "text/html");
+    const styles = doc.head.innerHTML;
+    let html = doc.body.innerHTML;
+    let base = html;   // the text as last saved
+    const frame = h("iframe", { class: "mail-html mail-compose-html", title: "Message", sandbox: "allow-same-origin" });
+    const read = () => { const b = frame.contentDocument?.body; if (b?.isContentEditable) html = b.innerHTML; };
+    frame.addEventListener("load", () => {   // also after the frame was moved, which reloads it
+      const d = frame.contentDocument;
+      const same = html === base;
+      d.body.innerHTML = html;
+      html = d.body.innerHTML;
+      if (same) base = html;
+      d.body.contentEditable = "true";
+      d.addEventListener("input", read);
+    });
+    frame.srcdoc = `${HTML_BASE}${styles}<body></body>`;
+    return { el: frame, read, get value() { return styles + html; }, changed: () => html !== base, saved: () => { base = html; }, focus: () => frame.contentDocument?.body?.focus() };
+  }
+
+  // A new message, a reply, or (with `saved`) a draft from Gmail being edited.
+  async function compose({ to = "", subject = "", reply_to = null, saved = null, account: initialAccount = "" }) {
+    if (saved) { to = saved.to; subject = saved.subject === "(no subject)" ? "" : saved.subject; }
+    const key = saved?.id || reply_to;
+    draft?.keep();
     if (draft?.dirty()) {
-      if ((!to && !reply_to) || reply_to === draft.reply_to) return showDraft();
+      if ((!to && !key) || key === draft.key) return showDraft();
       const ok = await ctx.uiConfirm({ title: "Discard the unsent draft?", message: "Starting this message throws away the one you have not sent.", confirmLabel: "Discard", danger: true });
       if (!ok) return showDraft();
     }
     mainBox.classList.add("has-detail");
     let fromAccount = initialAccount || selectedAccounts?.[0] || allAccounts[0] || "";
     const toI = h("input", { value: to, placeholder: "To" });
-    const ccI = h("input", { placeholder: "Cc (optional)" });
+    const ccI = h("input", { value: saved?.cc || "", placeholder: "Cc (optional)" });
     const subjI = h("input", { value: subject, placeholder: "Subject" });
     let isHtml = false;
     const body = h("textarea", { class: "mail-compose-body", rows: 12, placeholder: "Write your message…" });
+    const rich = saved?.body_html ? richEditor(saved.body_html) : null;
+    if (saved && !rich) body.value = saved.body;
     const htmlBtn = h("button", { type: "button", class: "ghost", onclick: () => {
       isHtml = !isHtml;
       htmlBtn.classList.toggle("primary", isHtml);
@@ -463,9 +546,17 @@ export function render(el, ctx) {
       body.placeholder = isHtml ? "<p>HTML message…</p>" : "Write your message…";
     } }, "Plain text");
     const attached = [];
+    let kept = [...(saved?.attachments || [])];   // already in the saved draft
+    let removed = [];
     const attChips = h("div", { class: "mail-atts" });
-    const drawAtts = () => attChips.replaceChildren(...attached.map((a, idx) =>
-      h("span", { class: "badge" }, `${a.filename} `, h("button", { type: "button", class: "icon-btn", onclick: () => { attached.splice(idx, 1); drawAtts(); } }, "×"))));
+    const drawAtts = () => {
+      const chip = (a, remove) => h("span", { class: "badge" }, `${a.filename} `,
+        h("button", { type: "button", class: "icon-btn", title: `Remove ${a.filename}`, "aria-label": `Remove ${a.filename}`, onclick: () => { remove(); drawAtts(); } }, "×"));
+      attChips.replaceChildren(
+        ...kept.map((a) => chip(a, () => { kept = kept.filter((x) => x !== a); removed.push({ filename: a.filename, size: a.size }); })),
+        ...attached.map((a, idx) => chip(a, () => attached.splice(idx, 1))));
+    };
+    drawAtts();
     const fileInput = h("input", { type: "file", multiple: true, onchange: async () => {
       for (const f of fileInput.files) {
         const buf = await f.arrayBuffer();
@@ -478,7 +569,7 @@ export function render(el, ctx) {
       drawAtts();
     } });
     const fromOpts = selectedAccounts?.length ? selectedAccounts : allAccounts;
-    const fromCtrl = !reply_to && allAccounts.length > 1
+    const fromCtrl = !reply_to && !saved && allAccounts.length > 1
       ? ctx.uiSelect({
           ariaLabel: "From account",
           options: fromOpts.map((em) => ({ value: em, label: em })),
@@ -486,8 +577,61 @@ export function render(el, ctx) {
           onchange: ({ value }) => { fromAccount = value; },
         })
       : (acctPill(fromAccount, fromAccount) || h("span", { class: "meta" }, fromAccount));
+    let savedId = saved?.id;   // changes with every save
+    let busy = false;
+    async function saveChanges() {
+      if (!me.dirty()) return;
+      const text = rich ? rich.value : body.value;
+      const same = rich ? !rich.changed() : body.value === savedText && !isHtml;
+      const r = await ctx.call("save_draft", { id: savedId, to: toI.value, cc: ccI.value, subject: subjI.value, account: fromAccount,
+        body: same || rich || isHtml ? null : text, html: same || !(rich || isHtml) ? null : text, remove: removed, attachments: attached });
+      savedId = me.key = r.id;
+      toI.value = r.to;
+      ccI.value = r.cc;
+      savedText = body.value;
+      rich?.saved();
+      kept.push(...attached.splice(0).map((a) => ({ filename: a.filename, size: atob(a.data_b64).length })));
+      removed = [];
+      drawAtts();
+      initial = snapshot();
+    }
+    // A message or reply that is not in Gmail yet, finished or not.
+    async function saveNew() {
+      if (busy) return;
+      if (!me.dirty()) return ctx.toast("There is nothing to save yet.");
+      busy = true;
+      try {
+        const r = await ctx.call("save_draft", { reply_to, to: toI.value, cc: ccI.value, subject: subjI.value, account: fromAccount,
+          body: isHtml ? null : body.value, html: isHtml ? body.value : null, attachments: attached });
+        ctx.toast("Saved to Drafts.");
+        const shown = form.isConnected;
+        if (draft?.form === form) dropDraft();
+        if (shown && reply_to) show(r.thread_id, { account: fromAccount });
+        else if (shown) backToList();
+        load();
+      } catch (err) { ctx.toast(err.message, true); } finally { busy = false; }
+    }
+    async function finishSaved(send) {
+      if (busy) return;
+      if (send && !toI.value.trim()) return ctx.toast("Say who to send it to.", true);
+      busy = true;
+      rich?.read();
+      try {
+        await saveChanges();
+        if (send) await ctx.call("send_draft", { draft: savedId, account: fromAccount });
+        ctx.toast(send ? "Sent." : "Draft saved.");
+        const shown = form.isConnected;
+        if (draft?.form === form) dropDraft();
+        if (shown && send) backToList();
+        else if (shown) show(saved.thread_id, { account: fromAccount });
+        load();
+      } catch (err) { ctx.toast(err.message, true); } finally { busy = false; }
+    }
     const form = h("form", { class: "mail-compose", onsubmit: async (e) => {
       e.preventDefault();
+      if (saved) return finishSaved(true);
+      if (busy) return;
+      busy = true;
       try {
         const payload = { to: toI.value, cc: ccI.value, subject: subjI.value, reply_to, account: fromAccount,
           body: isHtml ? "" : body.value, html: isHtml ? body.value : "" };
@@ -496,27 +640,29 @@ export function render(el, ctx) {
         ctx.toast("Sent.");
         if (draft?.form === form) dropDraft();
         if (form.isConnected) drawViewEmpty();
-      } catch (err) { ctx.toast(err.message, true); }
+      } catch (err) { ctx.toast(err.message, true); } finally { busy = false; }
     } },
     h("div", { class: "mail-compose-head" },
       h("button", { type: "button", class: "pane-back-btn", onclick: () => { if (open && threadData) show(open, { account: openAccount }); else backToList(); } }, "←"),
-      h("strong", {}, reply_to ? "Reply" : "New message"),
+      h("strong", {}, saved ? "Edit draft" : reply_to ? "Reply" : "New message"),
       h("span", { class: "meta" }, "From "), fromCtrl,
       h("span", { class: "grow" }),
-      htmlBtn),
-    toI, ccI, subjI, body,
+      rich ? null : htmlBtn),
+    toI, ccI, subjI, rich ? rich.el : body,
     h("div", { class: "row" }, h("label", { class: "meta" }, "Attach ", fileInput)),
     attChips,
-    h("div", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Send"), h("button", { type: "button", onclick: async () => {
-      if (draft.dirty() && !await ctx.uiConfirm({ title: "Discard this draft?", confirmLabel: "Discard", danger: true })) return;
+    h("div", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Send"),
+      h("button", { type: "button", class: "mail-save-draft", onclick: () => (saved ? finishSaved(false) : saveNew()) }, saved ? "Save" : "Save draft"),
+      h("button", { type: "button", onclick: async () => {
+      draft.keep();
+      if (draft.dirty() && !await ctx.uiConfirm({ title: saved ? "Discard your changes?" : "Discard this message?", confirmLabel: "Discard", danger: true })) return;
       dropDraft();
       if (open && threadData) show(open, { account: openAccount }); else drawViewEmpty();
-    } }, "Discard")));
-    const snapshot = () => JSON.stringify([toI.value, ccI.value, subjI.value, body.value, attached.length]);
-    const initial = snapshot();
-    draft = { form, reply_to, dirty: () => snapshot() !== initial, focus: () => (toI.value ? body : toI).focus() };
-    resumeBtn.hidden = true;
-    form.addEventListener("input", () => { resumeBtn.hidden = false; });
+    } }, saved ? "Cancel" : "Discard")));
+    let savedText = body.value;
+    const snapshot = () => JSON.stringify([toI.value, ccI.value, subjI.value, rich ? rich.changed() : body.value, isHtml && !!saved, attached.length, removed.length]);
+    let initial = snapshot();
+    const me = draft = { form, key, keep: () => rich?.read(), dirty: () => snapshot() !== initial, focus: () => (toI.value ? rich || body : toI).focus() };
     showDraft();
   }
 
@@ -524,7 +670,7 @@ export function render(el, ctx) {
     refresh: () => load(),
     current: () => {
       const m = threadData?.messages?.[threadData.messages.length - 1];
-      return m ? `the email "${m.subject}" from ${m.from} (message id ${m.id}${openAccount ? `, account ${openAccount}` : ""})` : "";
+      return m ? `the ${isDraft(m) ? `email draft "${m.subject}" to ${m.to || "nobody yet"}` : `email "${m.subject}" from ${m.from}`} (message id ${m.id}${openAccount ? `, account ${openAccount}` : ""})` : "";
     },
     context: () => {
       const m = threadData?.messages?.[threadData.messages.length - 1];
@@ -547,6 +693,10 @@ export function render(el, ctx) {
   }
 
   ctx.on("server:accounts", () => load());
+  ctx.on("server:undone", () => {
+    if (open && !draft?.form.isConnected) show(open, { account: openAccount }, { redraw: false });
+    load();
+  });
   ctx.on("server:app_fresh", (m) => { if (m.app === ctx.app && m.tool === "inbox") load(); });   // a newer answer than the one shown
   ctx.on("server:prefs", (m) => applyAppAccounts(m?.prefs?.app_accounts?.gmail));
   ctx.on("prefs-changed", () => api.get("/api/prefs").then((p) => applyAppAccounts(p?.app_accounts?.gmail)).catch(() => {}));

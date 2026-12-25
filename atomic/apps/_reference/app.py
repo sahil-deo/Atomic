@@ -63,6 +63,7 @@ async def rename_item(h, item_id: str, text: str) -> dict:
 APP = App(
     id="__ID__",
     name="__NAME__",
+    category="Other",                 # its heading in the app picker: Productivity, Communication, Developer or Assistant
     icon="box",                       # one of the icons in web/js/dom.js
     description="One line: what this app is for.",
     keywords=("__ID__",),             # words that mean a request is about this app (routing)

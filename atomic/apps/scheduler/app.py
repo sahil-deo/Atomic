@@ -85,6 +85,7 @@ async def reschedule_job(h, job: str, when: str) -> dict:
 APP = App(
     id="scheduler",
     name="Scheduler",
+    category="Assistant",
     icon="clock",
     description="Shell commands and scripts that run on a schedule.",
     keywords=("scheduled job", "scheduled jobs", "scheduled script", "job", "jobs", "script", "scripts", "cron", "backup"),

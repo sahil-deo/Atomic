@@ -6,7 +6,7 @@ import asyncio
 import pytest
 
 from atomic.core.app import App, Tool
-from atomic.core.errors import Denied
+from atomic.core.errors import Denied, ToolError
 from atomic.core.registry import CoreTool
 from conftest import FakeProvider, approve_next, make_run
 
@@ -147,26 +147,54 @@ async def test_the_owner_acting_from_a_panel_gets_no_card(srv, send_tool):
     assert await srv.core.call(srv.core.ctx(app, origin="owner"), "svc.send", {"to": "sam"}) == {"sent": "sam"}
 
 
-async def test_project_limits_refuse_apps_tools_and_folders_on_every_call(srv, tmp_path):
-    async def noop(h):
-        return "ok"
+async def test_a_project_is_a_folder_where_paths_start_and_nothing_is_cut_off(srv, tmp_path):
+    _app(srv, {"fs.list": {}, "fs.read": {}, "project.open": {}})
+    for name in ("proj", "other", "private"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "who.txt").write_text(name)
+    (tmp_path / "shared" / "who.txt").write_text("shared")
+    projects = srv.core.projects
+    p, other = projects.add(str(tmp_path / "proj")), projects.add(str(tmp_path / "other"))
+    assert (p["id"], p["name"], p["path"]) == ("proj", "proj", str((tmp_path / "proj").resolve()))
+    assert projects.add(str(tmp_path / "proj" / ".." / "proj"))["id"] == "proj" and len(projects.list()) == 2
 
-    _app(srv, {"fs.list": {}}, [Tool("do_thing", "Do.", noop), Tool("other_thing", "Other.", noop)])
-    _app(srv, {}, [Tool("do_thing", "Do.", noop)], app_id="u")
-    inside = tmp_path / "proj"
-    inside.mkdir()
-    srv.core.projects.save("p", {"name": "P", "folders": [str(inside)], "apps": ["t"], "tools_off": ["t_other_thing"]})
-    assert (await srv.core.call_app_tool("t", "do_thing", {}, project="p"))[0] == "ok"
-    with pytest.raises(Denied, match="turned off in the P project"):
-        await srv.core.call_app_tool("u", "do_thing", {}, project="p")
-    with pytest.raises(Denied, match="turned off"):
-        await srv.core.call_app_tool("t", "other_thing", {}, project="p")
-    ctx = srv.core.ctx(srv.core.apps["t"], project="p")
-    assert (await srv.core.call(ctx, "fs.list", {"path": str(inside)}))["items"] == []
-    with pytest.raises(Denied, match="outside the P project"):
-        await srv.core.call(ctx, "fs.list", {"path": str(tmp_path / "shared")})
+    async def read(path, project=None):
+        return (await srv.core.call(srv.core.ctx(srv.core.apps["t"], project=project), "fs.read", {"path": path}))["text"]
+
+    assert await read("who.txt") == "shared" and await read("who.txt", "proj") == "proj"
+    assert await read(str(tmp_path / "shared" / "who.txt"), "proj") == "shared"
+    assert await read(str(tmp_path / "other" / "who.txt")) == "other"
+    with pytest.raises(Denied, match="outside your projects and shared folders"):
+        await read(str(tmp_path / "private" / "who.txt"), "proj")
     with pytest.raises(Denied, match="outside"):
-        await srv.core.call(ctx, "fs.list", {"path": str(inside / ".." / "shared")})
+        await read("../private/who.txt", "proj")
+
+    projects.remove(other["id"])                       # no longer shared, and its files are left alone
+    assert (tmp_path / "other" / "who.txt").exists()
+    with pytest.raises(Denied):
+        await read(str(tmp_path / "other" / "who.txt"))
+
+
+async def test_choosing_a_project_folder(srv, tmp_path):
+    from pathlib import Path
+    (tmp_path / "code" / "app" / ".git").mkdir(parents=True)
+    (tmp_path / "code" / "docs").mkdir()
+    (tmp_path / "code" / ".hidden").mkdir()
+    projects = srv.core.projects
+    seen = projects.browse(str(tmp_path / "code"))
+    assert [(f["name"], f["project"]) for f in seen["folders"]] == [("app", True), ("docs", False)]
+    assert seen["parent"] == str(tmp_path.resolve())
+    for bad in ("", str(tmp_path / "nope"), "/", str(Path.home())):
+        with pytest.raises(ToolError):
+            projects.add(bad)
+    outer, inner = projects.add(str(tmp_path / "code")), projects.add(str(tmp_path / "code" / "app"))
+    assert projects.holding(tmp_path / "code" / "app" / "x.py")["id"] == inner["id"]
+    assert projects.holding(tmp_path / "code" / "docs" / "x.md")["id"] == outer["id"]
+    assert projects.holding(tmp_path / "x.md") is None
+    (tmp_path / "code" / "docs").rename(tmp_path / "moved")
+    # Projects saved before they were folders: the first folder is kept.
+    srv.db.kv_set("projects", {"old": {"name": "Old", "folders": [str(tmp_path / "gone")], "apps": ["notes"]}, "empty": {"name": "E", "folders": []}})
+    assert projects.list() == [{"id": "old", "name": "Old", "path": str(tmp_path / "gone"), "missing": True}]
 
 
 async def test_apps_never_see_secret_settings(srv):

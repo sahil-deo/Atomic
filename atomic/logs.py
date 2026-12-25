@@ -14,16 +14,18 @@ FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _QUIET_PATHS = ("/static/", "/api/events")      # assets and the endless event stream would drown everything else
 
 
-def setup(home) -> None:
+def setup(home, console: bool = True) -> None:
+    """console=False: the terminal interface is drawn there, so log to the file only."""
     level = getattr(logging, os.environ.get("ATOMIC_LOG_LEVEL", "INFO").upper(), logging.INFO)
     fmt = logging.Formatter(FORMAT, "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(level)
     for h in list(root.handlers):
         root.removeHandler(h)
-    console = logging.StreamHandler()
-    console.setFormatter(fmt)
-    root.addHandler(console)
+    if console:
+        out = logging.StreamHandler()
+        out.setFormatter(fmt)
+        root.addHandler(out)
     try:
         d = home / "logs"
         d.mkdir(exist_ok=True)
@@ -31,6 +33,8 @@ def setup(home) -> None:
         f.setFormatter(logging.Formatter(FORMAT))
         root.addHandler(f)
     except OSError:
+        if not console:
+            root.addHandler(logging.NullHandler())
         logging.getLogger("atomic").warning("Could not open the log file in %s; logging to the console only.", home)
     # httpx logs every outbound request at INFO, with the full URL. Atomic's own lines say more, so keep it for DEBUG.
     for noisy in ("httpx", "httpcore"):

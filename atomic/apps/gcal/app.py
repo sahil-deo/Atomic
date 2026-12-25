@@ -62,7 +62,7 @@ def _view(e: dict, now: datetime) -> dict:
         when = f"{human(st.astimezone(now.tzinfo), now)}–{et.astimezone(now.tzinfo).strftime('%H:%M')}"
     else:
         when = f"{s.get('date')} (all day)"
-    out: dict = {"id": e["id"], "title": e.get("summary") or "(no title)", "when": when}
+    out: dict = {"id": e["id"], "title": e.get("summary") or "(no title)", "when": when, "start": s.get("dateTime") or s.get("date") or ""}
     if e.get("location"):
         out["where"] = e["location"]
     if e.get("hangoutLink"):
@@ -586,6 +586,7 @@ WHEN = {"type": "string", "description": "the owner's words, like 'tomorrow 3pm'
 APP = App(
     id="gcal",
     name="Calendar",
+    category="Productivity",
     icon="calendar",
     description="Your Google Calendar: events, meetings and free time.",
     keywords=("calendar", "event", "events", "meet", "meeting", "meetings", "schedule", "appointment", "free time", "busy", "agenda",

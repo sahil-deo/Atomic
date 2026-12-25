@@ -75,7 +75,7 @@ def _app_invoker(core: Core, app_id: str, tool):
         except ToolError as e:
             return ToolResult(False, str(e))
         text, view = rendered(app, tool, value, args)
-        return ToolResult(True, clip(value), worst(ctx.effects), text, value, ctx.undo[-1] if ctx.undo else None, view)
+        return ToolResult(True, clip(value, tool.result_chars), worst(ctx.effects), text, value, ctx.undo[-1] if ctx.undo else None, view)
     return invoke
 
 

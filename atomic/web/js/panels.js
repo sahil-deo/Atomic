@@ -4,10 +4,11 @@ import { api } from "./api.js";
 import * as commands from "./commands.js";
 import { h, esc, icon, clear, uiSelect, uiConfirm, uiPrompt, skeleton } from "./dom.js";
 import { md } from "./markdown.js";
+import { addProject, openProject, projectChooser, projectOf } from "./projects.js";
 import { state, on, emit, load, save } from "./store.js";
 import { fitToolbars } from "./toolbar.js";
 
-const BUILTIN = { chat: "/static/js/chat.js", settings: "/static/js/settings.js" };
+const BUILTIN = { chat: "/static/js/chat.js" };
 const instances = new Map();
 const pinned = new Set();
 
@@ -184,8 +185,7 @@ export function pinnedRefs() {
 }   // panel id -> {el, body, app, ctx, mod, closers}
 
 export function appInfo(appId) {
-  if (appId === "chat") return { id: "chat", name: "Chat", icon: "chat" };
-  if (appId === "settings") return { id: "settings", name: "Settings", icon: "gear" };
+  if (appId === "chat") return { id: "chat", name: "Chat", icon: "chat", category: "Assistant" };
   return state.apps.find((a) => a.id === appId) || { id: appId, name: appId, icon: "box" };
 }
 
@@ -215,21 +215,24 @@ function makeCtx(leaf, inst) {
     async call(tool, args = {}) { return this.callApp(leaf.app, tool, args); },
     /** Call another app's tool as the owner, for a panel that shows more than one app. */
     async callApp(app, tool, args = {}) {
-      const r = await api.post(`/api/apps/${app}/call/${tool}`, { args, project: state.project });
+      const r = await api.post(`/api/apps/${app}/call/${tool}`, { args, ...(app === "code" ? { project: state.project } : {}) });
       if (r.undo) emit("undo-available", { id: r.undo });
       return r.result;
     },
     on(name, fn) { const off = on(name, fn); inst.closers.push(off); return off; },
     onClose(fn) { inst.closers.push(fn); },
     command: (id, args) => commands.run(id, args),
-    /** Open or focus another app's panel. */
-    open: (app) => emit("open-app", app),
+    /** Open or focus another app's panel, optionally pointing it at an item. */
+    open: (app, params) => emit("open-app", params ? { app, params } : app),
     /** Go to where an approval card is answered. */
     openApproval: (card) => emit("open-approval", card),
     /** Send a request to the assistant in the chat panel. */
     ask: (text) => emit("ask-in-chat", text),
     toast: (text, error) => emit("toast", { text, error }),
     get project() { return state.project; },
+    /** Projects are folders (projects.js): the saved ones, opening one by id or folder, and the "Which project?" screen. */
+    get projects() { return state.projects; },
+    openProject, addProject, projectOf, projectChooser,
     focus() { emit("panel-focus", leaf.id); },
     /** Pin this panel as a chat reference and focus chat. */
     reference() { pin(leaf.id); emit("show-chat"); },
@@ -332,6 +335,24 @@ export function close(id) {
 export function all() {
   return instances;
 }
+
+// The assistant changed something in an app: its open panels load it again. A panel's own changes it shows itself.
+// While the owner is typing in the panel it waits, so a half-written comment is not redrawn away.
+const stale = new Map();   // panel id -> timer
+function reloadSoon(id, inst) {
+  clearTimeout(stale.get(id));
+  stale.set(id, setTimeout(() => {
+    if (instances.get(id) !== inst) { stale.delete(id); return; }
+    const field = document.activeElement;
+    if (inst.el.contains(field) && field.matches("input, textarea, [contenteditable]") && (field.value ?? field.innerText)) { reloadSoon(id, inst); return; }
+    stale.delete(id);
+    inst.exposed?.refresh?.();
+  }, 300));
+}
+on("server:app_changed", (m) => {
+  if (m.origin === "owner" || m.origin === "voice") return;
+  for (const [id, inst] of instances) if (inst.app === m.app) reloadSoon(id, inst);
+});
 
 /** What is on screen, for the agent: visible apps and what "this" refers to in the focused panel. */
 export function screen() {

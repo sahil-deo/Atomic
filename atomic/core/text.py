@@ -40,15 +40,16 @@ class _Extract(HTMLParser):
             self.parts.append(data)
 
 
-def extract_text(html: str) -> tuple[str, str]:
-    """(title, main text) of an HTML page: scripts, menus and footers dropped, short lines (menus, buttons) removed."""
+def extract_text(html: str, short_lines: bool = False) -> tuple[str, str]:
+    """(title, main text) of an HTML page: scripts, menus and footers dropped, short lines (menus, buttons) removed.
+    `short_lines` keeps those, for text where every line counts, such as mail."""
     p = _Extract()
     try:
         p.feed(html)
     except Exception:
         pass
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in "".join(p.parts).split("\n")]
-    keep = [ln for ln in lines if len(ln) > 40 or (ln.endswith((".", ":", "?")) and len(ln) > 15)]
+    keep = [ln for ln in lines if (short_lines and ln) or len(ln) > 40 or (ln.endswith((".", ":", "?")) and len(ln) > 15)]
     return re.sub(r"\s+", " ", p.title).strip(), "\n".join(keep)
 
 

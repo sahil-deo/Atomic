@@ -11,7 +11,7 @@ export function render(el, ctx) {
     oninput: () => { filter = search.value.trim().toLowerCase(); draw(); } });
   const list = h("ul", { class: "app-list contacts-list" });
   el.append(
-    h("div", { class: "app-toolbar" }, search, h("button", { type: "button", class: "primary", onclick: () => select("new") }, icon("plus", 14), "New")),
+    h("div", { class: "app-toolbar" }, search, h("button", { type: "button", class: "primary", onclick: () => select("new") }, "+ New")),
     list);
 
   function select(id) {

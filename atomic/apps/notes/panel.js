@@ -10,8 +10,14 @@ export function render(el, ctx) {
   let filter = "";
   let openId = ctx.params.note || ctx.state.note || null; // the note shown in the editor
   let draft = null; // working copy of that note
+  let base = null; // the note as it was when the copy was made: what differs from it is the owner's own typing
   let saveTimer = null;
   let localSaves = 0;
+  let missed = false; // something changed while a save was on its way
+  const saved = () => {
+    localSaves -= 1;
+    if (!localSaves && missed) { missed = false; load(); }
+  };
 
   const byId = (id) => notes.find((n) => n.id === id);
   const label = (n) => n.title || (n.checklist ? n.items[0]?.text : n.text.split("\n")[0]) || "Untitled";
@@ -21,14 +27,14 @@ export function render(el, ctx) {
   async function save(note, fields) {
     localSaves += 1;
     try {
-      const saved = await ctx.call("save_note", { note_id: note.id, fields });
-      const i = notes.findIndex((n) => n.id === saved.id);
-      if (i >= 0) notes[i] = saved;
-      return saved;
+      const done = await ctx.call("save_note", { note_id: note.id, fields });
+      const i = notes.findIndex((n) => n.id === done.id);
+      if (i >= 0) notes[i] = done;
+      return done;
     } catch (e) {
       ctx.toast(e.message, true);
     } finally {
-      localSaves -= 1;
+      saved();
     }
   }
 
@@ -42,7 +48,7 @@ export function render(el, ctx) {
     } catch (e) {
       ctx.toast(e.message, true);
     } finally {
-      localSaves -= 1;
+      saved();
     }
   }
 
@@ -128,7 +134,7 @@ export function render(el, ctx) {
     } catch (e) {
       ctx.toast(e.message, true);
     } finally {
-      localSaves -= 1;
+      saved();
     }
   }
 
@@ -409,7 +415,7 @@ export function render(el, ctx) {
         offY = sy - r.top;
         cardEl.classList.add("dragging");
         scroller.classList.add("keep-dragging");
-        document.body.style.userSelect = "none";
+        document.body.classList.add("no-select");
         getSelection()?.removeAllRanges();
         raf = requestAnimationFrame(tick);
       }
@@ -427,7 +433,9 @@ export function render(el, ctx) {
       setTimeout(() => { justDragged = false; }, 0);
       cardEl.classList.remove("dragging");
       scroller.classList.remove("keep-dragging");
-      document.body.style.userSelect = "";
+      document.body.classList.remove("no-select");
+      cardEl.classList.add("landing");
+      setTimeout(() => cardEl.classList.remove("landing"), 280);
       layout(gridEl); // the card eases from the pointer into its slot
       const order = [...grid.querySelectorAll(".keep-card")].map((c) => c.dataset.id);
       order.forEach((id, i) => { const x = byId(id); if (x) x.pos = i; });
@@ -437,7 +445,7 @@ export function render(el, ctx) {
       } catch (err) {
         ctx.toast(err.message, true);
       } finally {
-        localSaves -= 1;
+        saved();
       }
     };
 
@@ -453,6 +461,25 @@ export function render(el, ctx) {
     grid.querySelectorAll(".keep-card").forEach((c) => c.classList.toggle("sel", c.dataset.id === openId));
   }
 
+  const copy = (n) => JSON.parse(JSON.stringify(n));
+  const FIELDS = ["title", "text", "checklist", "items", "color", "pinned", "archived"];
+  function take(n) { draft = copy(n); base = copy(n); }
+
+  // The open note changed elsewhere, such as by the assistant. Show it, keeping anything typed here and not saved yet.
+  function merge(now) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const news = FIELDS.filter((k) => !same(now[k], base[k]));
+    const taken = news.filter((k) => same(draft[k], base[k]));
+    base = copy(now);
+    if (!taken.length) return;
+    for (const k of taken) draft[k] = copy(now[k]);
+    const at = overlay.contains(document.activeElement) ? document.activeElement : null;
+    const where = at && { label: at.getAttribute("aria-label"), from: at.selectionStart, to: at.selectionEnd };
+    drawEditor();
+    const back = where?.label && overlay.querySelector(`textarea[aria-label="${CSS.escape(where.label)}"]`);
+    if (back) { back.focus(); back.setSelectionRange(where.from, where.to); }
+  }
+
   function openEditor(id) {
     const n = byId(id);
     if (!n) return;
@@ -460,7 +487,7 @@ export function render(el, ctx) {
     openId = id;
     ctx.state.note = id;
     ctx.setParams({ note: id });
-    draft = JSON.parse(JSON.stringify(n));
+    take(n);
     drawEditor();
     markSelected();
   }
@@ -481,8 +508,9 @@ export function render(el, ctx) {
     const stored = byId(d.id);
     if (stored && JSON.stringify(fields) === JSON.stringify(Object.fromEntries(Object.keys(fields).map((k) => [k, stored[k]])))) return; // nothing changed: no save, no redraw
     if (s) s.textContent = "Saving…";
-    const saved = await save(d, fields);
-    if (s) s.textContent = saved ? "Saved" : "Save failed";
+    const done = await save(d, fields);
+    if (done && draft === d) base = copy(done);
+    if (s) s.textContent = done ? "Saved" : "Save failed";
     drawGrid();
   }
 
@@ -566,10 +594,11 @@ export function render(el, ctx) {
     }
     if (openId && !draft) {
       if (byId(openId)) {
-        draft = JSON.parse(JSON.stringify(byId(openId)));
+        take(byId(openId));
         drawEditor();
       } else openId = null;
-    } else if (draft && !byId(draft.id)) {
+    } else if (draft && byId(draft.id)) merge(byId(draft.id));
+    else if (draft) {
       draft = null;
       openId = null;
       overlay.hidden = true;
@@ -579,7 +608,9 @@ export function render(el, ctx) {
   }
 
   ctx.on("server:app_data", (m) => {
-    if (m.app === "notes" && !localSaves && !saveTimer) load();
+    if (m.app !== "notes") return;
+    if (localSaves) missed = true;
+    else load();
   });
   ctx.on("server:undone", () => load());
   ctx.onClose(() => { if (saveTimer) { clearTimeout(saveTimer); flush(); } });

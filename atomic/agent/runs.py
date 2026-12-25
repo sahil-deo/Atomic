@@ -20,6 +20,11 @@ from .run import Run
 from .tools import ToolSet
 
 
+# Reading, changing and checking several files takes more steps than other requests. Small local models keep the
+# usual limits, since more steps do not help them.
+CODING = {"model_calls": 40, "tool_calls": 80, "wall_seconds": 1800}
+
+
 class Runs:
     def __init__(self, srv):
         self.srv = srv
@@ -29,8 +34,7 @@ class Runs:
     # models
 
     def model_id(self, conversation: dict) -> str:
-        proj = self.srv.core.projects.get(conversation.get("project"))
-        return conversation.get("model") or (proj and proj.get("model")) or self.srv.settings.get("models", "default") or ""
+        return conversation.get("model") or self.srv.settings.get("models", "default") or ""
 
     def model_cfg(self, mid: str) -> dict:
         if not mid:
@@ -58,9 +62,8 @@ class Runs:
     def fallbacks(self, mid: str, project: str | None = None) -> list[str]:
         """The owner's fallback models that may stand in for this one, in order."""
         saved = self.srv.settings.get("models", "saved") or {}
-        proj = self.srv.core.projects.get(project)
         # Data meant to stay on this computer must not leave it because a model was down.
-        stay_local = bool(proj and proj.get("local_only")) or (self.is_local(mid) and bool(self.srv.settings.get("local_only_apps")))
+        stay_local = self.is_local(mid) and bool(self.srv.settings.get("local_only_apps"))
         return [m for m in self.srv.settings.get("models", "fallbacks", default=[]) or []
                 if m != mid and m in saved and saved[m].get("provider") != "claude-code" and (not stay_local or self.is_local(m))]
 
@@ -72,7 +75,7 @@ class Runs:
 
     # runs
 
-    def start(self, conversation: dict, text: str, screen: dict | None = None, origin: str = "agent") -> Run:
+    def start(self, conversation: dict, text: str, screen: dict | None = None, origin: str = "agent", surface: str | None = None) -> Run:
         cid = conversation["id"]
         if cid in self.active and self.active[cid].status == "running":
             raise ToolError("This conversation is still working. Stop it or wait.")
@@ -86,6 +89,11 @@ class Runs:
             core.db.update_conversation(cid, title=text.strip().splitlines()[0][:60])
         run = Run(cid, self.srv.bus, dict(self.srv.settings.get("budgets")), conversation.get("project"))
         run.origin = origin
+        run.surface = surface
+        run.apps_shown = (screen or {}).get("opens") or []      # what the terminal interface can show
+        if "code" in (screen or {}).get("apps", []) and not self.is_local(self.model_id(conversation)):
+            for k, least in CODING.items():
+                run.budgets[k] = max(run.budgets.get(k) or 0, least)
         run.skill = skill
         run.focus_panel = (screen or {}).get("focus_id") or (screen or {}).get("focus")
         self.active[cid] = run
@@ -108,9 +116,6 @@ class Runs:
             mid = self.model_id(conversation)
             cfg = self.model_cfg(mid)
             run.emit("model", id=mid, local=self.is_local(mid))
-            proj = core.projects.get(run.project)
-            if proj and proj.get("local_only") and not self.is_local(mid):
-                raise ProviderError(f"The {proj['name']} project is set to local models only. Choose a local model for this conversation.")
             if cfg.get("provider") == "claude-code":
                 turn = await self._claude_code(run, conversation, text, model_text, cfg)
             else:
@@ -139,13 +144,13 @@ class Runs:
         provider = self.provider_with_fallbacks(mid, run.project, switched)
         profile = profile_for(cfg)
         local = self.is_local(mid)
-        groups = srv.groups(run.project, local)
+        groups = srv.groups(run.project, local, run.surface)
         rows = core.db.messages(cid)[:-1]   # history before this message
         on_screen = [a for a in screen.get("apps", []) if a != "chat"]
         recent = last_app(rows)
         tools = route(text, groups, on_screen=on_screen, used=[recent] if recent else [], max_tools=profile["max_tools"])
-        proj_text = core.projects.instructions(run.project)
-        system = P.system_prompt(proj_text, srv.memory.block(run.project))
+        proj_text = core.projects.about(run.project)
+        system = P.system_prompt(proj_text, srv.memory.block(), P.TERMINAL if run.surface == "tui" else "")
         hist = P.history_messages(rows, profile["context"] * 3 // 2)
         drop = rank_for_dropping(tools, text, groups)
         hist, tools = P.fit(system, hist, model_text, tools, lambda t: t.schema(profile["desc_chars"]), profile, drop)
@@ -162,11 +167,11 @@ class Runs:
         """Claude Code runs its own loop and has the room for every tool, so nothing is routed."""
         core, srv = self.srv.core, self.srv
         cid = conversation["id"]
-        groups = [g for g in srv.groups(run.project, False) if not g.named_only or named(g, text)]
+        groups = [g for g in srv.groups(run.project, False, run.surface) if not g.named_only or named(g, text)]
         profile = profile_for(cfg)
         toolset = ToolSet([t for g in groups for t in g.tools], profile["desc_chars"])
         run.emit("tools", names=[t.name for t in toolset.tools])
-        system = P.system_prompt(core.projects.instructions(run.project), srv.memory.block(run.project), discovery=False)
+        system = P.system_prompt(core.projects.about(run.project), srv.memory.block(), P.TERMINAL if run.surface == "tui" else "", discovery=False)
         hist = P.history_messages(core.db.messages(cid)[:-1], profile["context"] * 3 // 2)
         messages = [{"role": "system", "content": system}, *hist, {"role": "user", "content": model_text}]
         turn = await srv.claude_code.ask(run, cfg, messages, toolset, db=core.db)
@@ -185,7 +190,7 @@ class Runs:
                                                                 **({"view": m["view"]} if m.get("view") else {})})
         return turn
 
-    async def owner_call(self, cid: str, name: str, args: dict, form_message: int | None = None) -> dict:
+    async def owner_call(self, cid: str, name: str, args: dict, form_message: int | None = None, client: str | None = None) -> dict:
         """The owner pressed a button in a view or sent a form in the chat: run that app tool as the owner, as a panel
         does (no model call, no approval card), and keep it in the conversation so the model knows it happened."""
         core = self.srv.core
@@ -199,7 +204,9 @@ class Runs:
         tool = app.tool(tool_name) if app else None
         if not tool:
             raise ToolError(f"There is no tool named {name}.")
-        value, ctx = await core.call_app_tool(app_id, tool_name, args or {}, project=conv.get("project"), origin="owner")
+        value, ctx = await core.call_app_tool(app_id, tool_name, args or {}, project=conv.get("project"), origin="owner", client=client)
+        if ctx.changed:
+            core.bus.publish("app_changed", app=app_id, origin="chat")
         text, view = rendered(app, tool, value, args or {})
         content = clip(value)
         call_id = "owner_" + new_id()

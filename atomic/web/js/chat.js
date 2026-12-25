@@ -4,7 +4,7 @@ import { api } from "./api.js";
 import { cardContent } from "./cards.js";
 import * as commands from "./commands.js";
 import * as keys from "./keys.js";
-import { h, clear, icon, uiSelect } from "./dom.js";
+import { h, clear, icon, trapFocus, uiSelect } from "./dom.js";
 import { md } from "./markdown.js";
 import { modelForm } from "./model-form.js";
 import * as panels from "./panels.js";
@@ -13,17 +13,20 @@ import { viewEl, formEl, choicesFrom, choicesEl, callKey } from "./views.js";
 
 // Offered in an empty conversation. Each only reads or rearranges, so one click is safe to send.
 const STARTERS = [
-  ["gcal", "calendar", "What's on my calendar today?"],
-  ["reminders", "check", "List my open to-dos"],
-  ["gmail", "mail", "Show my unread mail"],
-  [null, "apps", "Open notes beside the chat"],
+  ["gcal", "calendar", "What's on my calendar today?", "Today's schedule"],
+  ["reminders", "check", "List my open to-dos", "Open to-dos"],
+  ["gmail", "mail", "Show my unread mail", "Unread mail"],
+  [null, "apps", "Open notes beside the chat", "Split with Notes"],
 ];
 
 export function render(el, ctx) {
   let conv = null;        // the loaded conversation
   let live = null;        // {bubble, text, tools: Map} for the run being streamed
   const list = h("div", { class: "chat-list" });
-  const title = h("span", { class: "chat-title" }, "New conversation");
+  const title = h("span", {
+    class: "chat-title",
+    onclick: () => { if (conv?.id) emit("conversation-rename"); },
+  }, "New conversation");
   const modelSel = uiSelect({
     class: "chat-model",
     title: "Model for this conversation",
@@ -33,28 +36,77 @@ export function render(el, ctx) {
   });
   const where = h("span", { class: "chat-where" });
   const input = h("textarea", { class: "chat-input", rows: 1, placeholder: "Ask Atomic…", "aria-label": "Message" });
-  const sendBtn = h("button", { class: "send-btn", title: "Send (Enter)", onclick: () => send() }, icon("send", 16));
-  const stopBtn = h("button", { class: "stop-btn", title: "Stop (Esc)", onclick: () => stop() }, icon("stop", 14), "Stop");
-  const header = h("div", { class: "chat-header" }, title, h("span", { class: "grow" }), where, modelSel,
-    h("button", { class: "icon-btn chat-new-btn", title: "New conversation", "aria-label": "New conversation", onclick: () => commands.run("chat.new") }, icon("edit", 14)));
+  const sendBtn = h("button", { type: "button", class: "send-btn", title: "Send (Enter)", "aria-label": "Send", onclick: () => send() }, icon("arrow_up", 15));
+  const stopBtn = h("button", { type: "button", class: "stop-btn", title: "Stop (Esc)", onclick: () => stop() }, icon("stop", 13), "Stop");
+  const header = h("div", { class: "chat-header", hidden: true },
+    title,
+    h("span", { class: "grow" }),
+    h("button", { type: "button", class: "icon-btn chat-new-btn", title: "New conversation", "aria-label": "New conversation", onclick: () => commands.run("chat.new") }, icon("edit", 14)));
   const promptBar = h("div", { class: "prompt-bar" });
-  const refBar = h("div", { class: "ref-bar" });
-  const autoBtn = h("button", { type: "button", class: "auto-btn", "aria-pressed": "false", onclick: () => toggleAuto() }, icon("zap", 14), h("span", { class: "auto-label" }, "Auto"));
-  const composer = h("div", { class: "composer" }, input, autoBtn, stopBtn, sendBtn);
-  const options = h("div", { class: "chat-options" });
-  const jump = h("button", { type: "button", class: "jump-latest", hidden: true, onclick: () => { list.scrollTop = list.scrollHeight; } }, icon("chevron_down", 13), "Latest");
+  const refBar = h("div", { class: "ref-bar", hidden: true });
+  const autoBtn = h("button", { type: "button", class: "auto-btn", "aria-pressed": "false", onclick: () => toggleAuto() },
+    icon("zap", 13),
+    h("span", { class: "auto-label" }, "Auto"));
+  const composerBar = h("div", { class: "composer-bar" },
+    promptBar,
+    h("span", { class: "grow" }),
+    h("div", { class: "composer-right" }, where, modelSel, autoBtn, stopBtn, sendBtn));
+  const composer = h("div", { class: "composer chat-composer" }, refBar, input, composerBar);
+  const startersBar = h("div", { class: "starters" });
+  const jump = h("button", { type: "button", class: "jump-latest", hidden: true, onclick: () => toEnd() }, icon("chevron_down", 13), "Latest");
   const nearBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight < 160;
-  list.addEventListener("scroll", () => { jump.hidden = nearBottom(); });
-  el.append(h("div", { class: "chat" }, header, list, h("div", { class: "jump-wrap" }, jump), promptBar, refBar, options, composer));
-  // A narrow screen has no chat header: the model sits by the message box and "New" is in the tab bar.
-  const narrow = window.matchMedia("(max-width: 720px)");
-  const placeOptions = () => (narrow.matches ? options.append(where, modelSel) : header.querySelector(".chat-new-btn").before(where, modelSel));
-  placeOptions();
-  narrow.addEventListener("change", placeOptions);
-  ctx.onClose(() => narrow.removeEventListener("change", placeOptions));
+  // Whether to follow new content. Only the owner scrolling up ends it: content that has just arrived, such as a tall
+  // approval card, also leaves the list far from its end.
+  let following = true;
+  let lastTop = 0;
+  list.addEventListener("scroll", () => {
+    if (nearBottom()) following = true;
+    else if (list.scrollTop < lastTop) following = false;
+    lastTop = list.scrollTop;
+    jump.hidden = following;
+  });
+  const chatFoot = h("div", { class: "chat-foot" }, composer, startersBar);
+  const chatRoot = h("div", { class: "chat main-chat" }, header, list, h("div", { class: "jump-wrap" }, jump), chatFoot);
+  el.append(chatRoot);
+  // The panel or the message box changed size, or a hidden chat is shown again. The next frame has the new padding.
+  const resized = new ResizeObserver(() => requestAnimationFrame(scroll));
+  resized.observe(list);
+  resized.observe(chatFoot);
+  ctx.onClose(() => resized.disconnect());
+
+  const needsModel = () => !!state.models.saved && !Object.keys(state.models.saved).length;
+
+  function syncStage() {
+    const emptyPrompt = !needsModel() && !!list.querySelector(".chat-empty:not(.setup)");
+    chatRoot.classList.toggle("is-empty", emptyPrompt);
+    header.hidden = !conv?.id || emptyPrompt;
+    startersBar.hidden = !emptyPrompt;
+  }
+
+  function drawStarters() {
+    if (needsModel()) {
+      clear(startersBar);
+      return;
+    }
+    const pills = STARTERS
+      .filter(([app]) => !app || state.panels?.[app])
+      .map(([, glyph, text, label]) =>
+        h("button", { type: "button", class: "starter", title: text, onclick: () => send(text) },
+          icon(glyph, 13),
+          h("span", { class: "starter-title" }, label)));
+    if (state.panels?.today && !document.querySelector(".panel-today")) {
+      pills.push(
+        h("button", { type: "button", class: "starter today-jump-btn", onclick: () => emit("open-app", "today") },
+          icon("sun", 13),
+          h("span", { class: "starter-title" }, "Today overview")),
+      );
+    }
+    startersBar.replaceChildren(...pills);
+  }
 
   function drawRefs() {
     const refs = panels.pinnedRefs();
+    refBar.hidden = !refs.length;
     refBar.replaceChildren(
       ...refs.map((r) =>
         h("span", { class: "ref-chip", title: r.detail || r.label },
@@ -69,6 +121,7 @@ export function render(el, ctx) {
   function resizeInput() {
     input.style.height = "auto";
     input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+    composer.classList.toggle("has-text", !!input.value.trim());
     saveDraft();
   }
 
@@ -266,6 +319,7 @@ export function render(el, ctx) {
     form.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
       else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submit(); }
+      else if (e.key === "Tab") trapFocus(form, e);
     });
     document.querySelectorAll(".bar-overlay.closing").forEach((x) => x.remove());
     modalOverlay = h("div", { class: "bar-overlay", onpointerdown: (e) => { if (e.target === modalOverlay) close(); } }, form);
@@ -276,6 +330,7 @@ export function render(el, ctx) {
   function drawPrompts() {
     const saved = state.prefs?.prompts || [];
     clear(promptBar);
+    promptBar.classList.toggle("is-empty", !saved.length);
     for (const p of saved) {
       promptBar.append(
         h("span", { class: "prompt-chip", "data-prompt": p.id },
@@ -287,9 +342,15 @@ export function render(el, ctx) {
       );
     }
     promptBar.append(
-      h("button", { type: "button", class: "prompt-add", title: "Save a prompt above the send box", onclick: () => openPromptModal() },
-        icon("plus", 12), "Save prompt"),
+      h("button", { type: "button", class: "prompt-add", title: "Save a reusable prompt", onclick: () => openPromptModal() },
+        icon("plus", 12), saved.length ? "Prompt" : "Save prompt"),
     );
+    if (!saved.length) {
+      promptBar.append(
+        h("span", { class: "composer-hints", "aria-hidden": "true" },
+          h("kbd", {}, "@"), " context · ", h("kbd", {}, "/"), " skills"),
+      );
+    }
   }
 
   function running() {
@@ -311,8 +372,15 @@ export function render(el, ctx) {
   }
 
   function scroll() {
-    if (nearBottom()) list.scrollTop = list.scrollHeight;
-    jump.hidden = nearBottom();
+    if (following) toEnd();
+    else jump.hidden = nearBottom();
+  }
+
+  function toEnd() {
+    following = true;
+    list.scrollTop = list.scrollHeight;
+    lastTop = list.scrollTop;
+    jump.hidden = true;
   }
 
   let health = {};          // model id -> {ok}; a model not checked yet counts as active
@@ -340,9 +408,7 @@ export function render(el, ctx) {
       eff,
     );
     const cloud = conv && saved[eff] && !saved[eff].local;
-    where.replaceChildren(cloud ? h("span", { class: "cloud-badge", title: "This conversation uses a cloud model or agent backend" }, icon("cloud", 13), "cloud") : "");
-    const proj = state.projects.find((p) => p.id === (conv?.project ?? state.project));
-    if (proj) where.append(h("button", { class: "proj-chip", title: "Switch project", onclick: () => commands.run("project.switch") }, proj.name));
+    where.replaceChildren(cloud ? h("span", { class: "cloud-badge", title: "This conversation uses a cloud model or agent backend" }, icon("cloud", 12), "cloud") : "");
   }
 
   // Auto-approve: actions in this chat run without a card, even after reading mail, pages or files.
@@ -412,6 +478,7 @@ export function render(el, ctx) {
     setToolResult(chip, true, r.content, r.undo);
     list.append(chip);
     if (r.text) list.append(msgEl("assistant", r.text, { view: r.view }));
+    syncStage();
     scroll();
     return r;
   }
@@ -513,30 +580,34 @@ export function render(el, ctx) {
       }
     }
     if (!msgs.length) list.append(emptyEl());
+    drawStarters();
+    syncStage();
     offerChoices();
   }
 
-  const needsModel = () => !!state.models.saved && !Object.keys(state.models.saved).length;
-
   // What an empty conversation shows: the first-run model setup until there is a model.
   function emptyEl() {
-    if (!needsModel()) return h("div", { class: "chat-empty" }, h("h2", {}, "What can I do for you?"),
-      h("p", {}, "Ask about your to-dos, files, mail or calendar, or ask me to rearrange the screen."),
-      h("div", { class: "starters" }, ...STARTERS.filter(([app]) => !app || state.panels?.[app]).map(([, glyph, text]) =>
-        h("button", { type: "button", class: "starter", onclick: () => send(text) }, icon(glyph, 15), h("span", {}, text)))));
+    if (!needsModel()) {
+      return h("div", { class: "chat-empty" },
+        h("h2", {}, "What can I help with?"));
+    }
     const holder = h("div");
     const toast = (text, error) => emit("toast", { text, error });
     api.get("/api/settings").then((settings) => holder.append(modelForm({ settings, onError: toast,
       onSaved: () => toast("Model added. You can start chatting.") }))).catch((e) => toast(e.message, true));
-    return h("div", { class: "chat-empty setup" }, h("h2", {}, "Connect a model"),
-      h("p", {}, "Atomic needs a model before it can answer. Use one on this computer, or a cloud service with your own key."), holder);
+    return h("div", { class: "chat-empty setup" },
+      h("h2", {}, "Connect a model"),
+      h("p", {}, "Atomic needs a model before it can answer. Use one on this computer, or a cloud service with your own key."),
+      holder);
   }
 
   // Swap the setup screen in or out, without wiping a half-filled form.
   function refreshEmpty() {
     const empty = list.querySelector(".chat-empty");
     if (empty && empty.classList.contains("setup") !== needsModel()) empty.replaceWith(emptyEl());
+    drawStarters();
     syncComposer();
+    syncStage();
   }
 
   // Nothing can be sent before a model is connected, so the box says so and the prompt row is hidden.
@@ -566,15 +637,17 @@ export function render(el, ctx) {
         break;
       case "token":
         live.text += ev.text;
-        if (!live.attached) { list.append(live.wrap); live.attached = true; }
+        if (!live.attached) { list.querySelector(".chat-empty")?.remove(); list.append(live.wrap); live.attached = true; syncStage(); }
         live.bubble.innerHTML = md(live.text);
         break;
       case "tool_start": {
+        list.querySelector(".chat-empty")?.remove();
         if (live.attached && live.text.trim()) { live.bubble.classList.remove("streaming"); startLive(); }
         else if (live.attached) { live.wrap.remove(); live.attached = false; live.text = ""; }
         const chip = toolChip(ev.name, ev.args, "running");
         live.tools.set(ev.id, chip);
         list.append(chip);
+        syncStage();
         break;
       }
       case "tool_end": {
@@ -592,7 +665,9 @@ export function render(el, ctx) {
         live.form = formFor(ev.form, null);
         break;
       case "approval":
+        list.querySelector(".chat-empty")?.remove();
         list.append(cardEl(ev.card));
+        syncStage();
         break;
       case "untrusted":
         break;
@@ -601,9 +676,10 @@ export function render(el, ctx) {
         break;
       case "done":
         if (live.attached) { live.bubble.classList.remove("streaming"); addCopy(live.wrap, live.bubble, live.text); live.wrap.dataset.text = live.text; }
-        else if (ev.answer) list.append(msgEl("assistant", ev.answer, { view: ev.view }));
+        else if (ev.answer) { list.querySelector(".chat-empty")?.remove(); list.append(msgEl("assistant", ev.answer, { view: ev.view })); }
         if (live.form) { live.form.ref.message = ev.message; list.append(live.form); }
         live = null;
+        syncStage();
         break;
     }
     showThinking();
@@ -615,6 +691,8 @@ export function render(el, ctx) {
     if (!id) {
       conv = null;
       title.textContent = "New conversation";
+      title.classList.remove("editable");
+      title.removeAttribute("title");
       renderMessages([]);
       drawAuto();
       fillModels();
@@ -629,6 +707,8 @@ export function render(el, ctx) {
       return load(null);
     }
     title.textContent = conv.title || "New conversation";
+    title.classList.add("editable");
+    title.title = "Click to rename conversation";
     renderMessages(conv.messages);
     drawAuto();
     live = null;
@@ -638,12 +718,15 @@ export function render(el, ctx) {
     }
     // Cards still waiting in this conversation (for example from a scheduled job).
     for (const card of state.approvals.filter((c) => c.conversation === conv.id && c.status === "waiting")) {
-      if (!list.querySelector(`[data-card="${card.id}"]`)) list.append(cardEl(card));
+      if (!list.querySelector(`[data-card="${card.id}"]`)) {
+        list.querySelector(".chat-empty")?.remove();
+        list.append(cardEl(card));
+      }
     }
+    syncStage();
     fillModels();
     setBusy();
-    list.scrollTop = list.scrollHeight;
-    jump.hidden = true;
+    toEnd();
   }
 
   // Sends what is typed, or `given` text, which leaves the message box alone.
@@ -675,19 +758,22 @@ export function render(el, ctx) {
       clearChoices();
       bubble = msgEl("user", text);
       list.append(bubble);
+      syncStage();
       if (typed) { input.value = ""; resizeInput(); }
       state.running[conv.id] = { run: null };
       setBusy();
       live = null;
-      list.scrollTop = list.scrollHeight;
+      toEnd();
       const screen = panels.screen();
       refs = panels.pinnedRefs();
       panels.clearPins();
-      await api.post(`/api/conversations/${conv.id}/send`, { text, screen });
+      await api.post(`/api/conversations/${conv.id}/send`, { text, screen, project: state.project });
     } catch (e) {
       delete state.running[conv?.id];
       setBusy();
       bubble?.remove();
+      if (!list.children.length) list.append(emptyEl());
+      syncStage();
       if (typed && !input.value) fillInput(text);
       for (const r of refs) panels.pin(r.id);
       emit("toast", { text: e.message, error: true });
@@ -702,7 +788,15 @@ export function render(el, ctx) {
   ctx.on("server:run_done", (m) => {
     if (conv && m.conversation === conv.id) {
       setBusy();
-      api.get(`/api/conversations/${conv.id}`).then((c) => { conv = c; title.textContent = c.title || "New conversation"; fillModels(); drawAuto(); }).catch(() => {});
+      api.get(`/api/conversations/${conv.id}`).then((c) => {
+        conv = c;
+        title.textContent = c.title || "New conversation";
+        title.classList.add("editable");
+        title.title = "Click to rename conversation";
+        syncStage();
+        fillModels();
+        drawAuto();
+      }).catch(() => {});
     }
   });
   ctx.on("running-changed", () => { setBusy(); offerChoices(); });
@@ -715,7 +809,12 @@ export function render(el, ctx) {
     }
   });
   ctx.on("server:approval", (m) => {
-    if (conv && m.card.conversation === conv.id && !m.card.run && !list.querySelector(`[data-card="${m.card.id}"]`)) list.append(cardEl(m.card));
+    if (conv && m.card.conversation === conv.id && !m.card.run && !list.querySelector(`[data-card="${m.card.id}"]`)) {
+      list.querySelector(".chat-empty")?.remove();
+      list.append(cardEl(m.card));
+      syncStage();
+      scroll();
+    }
   });
   ctx.on("conversation-changed", (id) => load(id));
   ctx.on("models-changed", () => { fillModels(); refreshEmpty(); });
@@ -723,6 +822,7 @@ export function render(el, ctx) {
   ctx.on("prefs-changed", drawPrompts);
   ctx.on("refs-changed", drawRefs);
   ctx.on("server:prefs", (m) => { if (m?.prefs) state.prefs = m.prefs; drawPrompts(); });
+  ctx.on("layout-rendered", () => drawStarters());
   ctx.on("chat-focus", () => input.focus());
   ctx.on("chat-stop", () => stop());
 
@@ -734,6 +834,7 @@ export function render(el, ctx) {
 
   drawPrompts();
   drawRefs();
+  drawStarters();
   showDraft(state.conversation);
   load(state.conversation);
   setTimeout(() => input.focus(), 50);
