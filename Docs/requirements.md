@@ -1,10 +1,12 @@
 # Atomic: design
 
+> This is the original specification, kept for its goals and reasons. Where it differs from the app, the app is right: see [architecture.md](architecture.md) for how it works now and [apps-and-ui.md](apps-and-ui.md) for what it includes. The Claude Code backend, planned here for v2, is built. The Web app in 12.3 is not included.
+
 ## 1. What it is
 
 Atomic is an agent harness that runs on your own computer. It works with your mail, calendar, code, files, terminal and notes through **apps** and through any **MCP server** you add. It asks before doing anything that matters, and you can rearrange its whole interface by asking.
 
-It works with any model: a small local one through Ollama or any API with a key (with agent backends like Claude Code planned for v2). It is designed so that **a 4B local model is enough**, which keeps it fast and reliable everywhere. Larger models only make it better.
+It works with any model: a small local one through Ollama or any API with a key, or Claude Code. It is designed so that **a 4B local model is enough**, which keeps it fast and reliable everywhere. Larger models only make it better.
 
 The model **uses** apps and tools. It never writes app code. New apps are written by a capable coding agent working in this repository, reviewed by the owner, and shipped like any other code.
 
@@ -14,8 +16,8 @@ One person on their own machine running macOS, Windows or Linux, who wants an ag
 
 ## 3. Goals
 
-1. **Reliable on a 4B model.** Few, sharp tools per request; small, stable prompts; simple lookups answered without a second model call; guards against the ways small models fail. Every feature must work on the reference 4B model (`qwen3:4b-instruct` on Ollama).
-2. **Any model.** Local or cloud, chosen per conversation or per project, without changing apps.
+1. **Reliable on a 4B model.** Few, sharp tools per request; small, stable prompts; simple lookups answered without a second model call; guards against the ways small models fail. Every feature must work on the reference 4B model (`qwen3:4b-instruct` on Ollama). The one exception is proactive suggestions ([proactive.md](proactive.md)), which are meant for a capable model.
+2. **Any model.** Local or cloud, chosen per conversation, without changing apps.
 3. **Any OS.** The same features on macOS, Windows and Linux. Nothing assumes one platform.
 4. **Extensible two ways.** Apps written by a coding agent against one small core, and any MCP server added by the owner without code.
 5. **Yours to arrange.** Panels can be placed anywhere by asking; layouts can be saved and restored; every change can be undone.
@@ -27,7 +29,6 @@ One person on their own machine running macOS, Windows or Linux, who wants an ag
 - Installing or loading apps while the server runs. Apps arrive through the repository and a restart. (MCP servers can be added at runtime; see 9.)
 - App or skill marketplaces.
 - Several users or a hosted service.
-- Voice input and spoken replies (v2).
 
 ## 5. Roles
 
@@ -71,7 +72,7 @@ user   Settings, projects, MCP servers, layouts, theme and keys.
 - **Server:** Python 3.12, an async web framework (Starlette or similar), server-sent events for live updates, SQLite for conversations, app data and schedules. Python runs the same on all three OSes and has mature libraries for OAuth, MCP and terminals.
 - **Front end:** plain JavaScript ES modules, no framework and no build step. Third-party code (for example xterm.js for the terminal) is vendored in one folder.
 - **Cross-platform libraries** (or equivalents): `platformdirs` for data and config folders, `keyring` for the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service), `send2trash` for deleting to the trash, `ptyprocess` on macOS and Linux with `pywinpty` on Windows for the terminal, the official MCP Python SDK.
-- **Install and run:** one command to install and one to start, documented for each OS. Opens in the default browser.
+- **Install and run:** one command to install and one to start, documented for each OS. It prints the address to open.
 - **Dependencies:** keep them few. Each one needs a reason.
 
 ### 7.1 OS rules
@@ -98,7 +99,7 @@ The agent loop talks to one interface. Each provider implements it:
 
 Each saved model has a **profile**: context size, whether it supports native tool calls, sampling settings, and how many tools it can be offered at once. The 4B profile is the tightest; larger models get more room. Models without native tool calling are out of scope for v1.
 
-The owner chooses a default model, and can override it per project and per conversation.
+The owner chooses a default model, and can override it per conversation.
 
 ### 8.2 Agent backends (v2)
 
@@ -112,7 +113,7 @@ An agent backend is an outside agent that runs its own loop (such as **Claude Co
 
 ### 8.3 Private data and cloud models
 
-Each app marks whether its data is private. When a conversation uses a cloud model or agent backend, the chat header shows it. The owner can mark a project or an app as "local models only".
+Each app marks whether its data is private. When a conversation uses a cloud model or agent backend, the chat header shows it. The owner can mark an app as "local models only".
 
 ## 9. MCP servers
 
@@ -127,26 +128,14 @@ An MCP server is a set of tools. The owner can add any MCP server, and its tools
 
 ## 10. Projects
 
-A project is a workspace with a controlled environment. "No project" uses the global defaults.
+A project is a folder. Opening one shares it with Atomic and makes it where Code and its tools start. Nothing else uses the open project.
 
-A project has:
-
-- **Name and instructions:** text added to every request in the project.
-- **Folders:** the only folders Files, the terminal and the agent can reach in that project. The terminal opens in the first one.
-- **Apps:** which apps are on. Apps that are off offer no tools, and calls to them are refused.
-- **Tools:** individual tools, of apps or MCP servers, turned off inside the project.
-- **MCP servers:** servers attached only to this project, plus which global ones apply.
-- **Model:** the default model or backend for the project's conversations.
-- **Layout:** a default saved layout that opens when the project is chosen.
-- **Memory:** facts remembered in the project stay in it.
-- **Schedules:** jobs created in a project run with its limits.
-
-Rules:
-
-- The core enforces project limits on every call, not only by hiding tools. A call outside the project's apps, tools or folders fails with a clear message.
-- Conversations belong to a project. Switching to a conversation switches to its project.
-- Projects are switched from the chat header, the command bar or a key.
-- A project folder may contain an instructions file (`ATOMIC.md`). It is shown in project settings and used only after the owner accepts it; if it changes, it is not used until accepted again.
+- Code asks for a project each time its panel is opened, with the last one first. A new one is added by browsing to its folder.
+- A project narrows nothing: the shared folders, other projects and every app stay available. A file outside them all is refused.
+- One project is open in Code at a time. The terminal, other apps, saved layouts and memory ignore it; in a chat, only the Code tools start there.
+- Only the owner can add a project, since that shares a folder. The agent can open one that is there.
+- Removing a project leaves its files alone. The computer's root and the home folder itself cannot be projects.
+- An MCP server can be kept to some projects: then it is there only while one of them is open in Code.
 
 ## 11. The core
 
@@ -166,11 +155,12 @@ Starting set:
 
 | Core tool | Effect | Notes |
 |---|---|---|
-| `fs.read`, `fs.list` | read | within the owner's shared folders and the project's folders |
+| `fs.read`, `fs.list` | read | within the owner's shared folders and projects |
 | `fs.write`, `fs.move` | write | shows a diff on approval |
 | `fs.delete` | delete | to the trash |
 | `db.get`, `db.query`, `db.put`, `db.delete` | read / write | the app's own tables |
 | `net.fetch` | read | web pages and APIs |
+| `net.request` | read or send | any HTTP method; GET, HEAD and OPTIONS are reads until the run has read outside content |
 | `web.search` | read | through the search connector |
 | `<service>.<api>.read/write/send` | per entry | one per connector API, e.g. `google.calendar.write` |
 | `shell.run` | exec | through the command classes (12.6) |
@@ -255,7 +245,7 @@ DuckDuckGo and Wikipedia receive the search words; settings says so. Cache pages
 
 ### 11.7 Memory
 
-The owner can ask the agent to remember facts. Each fact records its source and, if relevant, its project or app. The owner can see, edit and delete every fact.
+The owner can ask the agent to remember facts. Each fact records its source and, if relevant, its app. The owner can see, edit and delete every fact.
 
 ### 11.8 Server
 
@@ -298,6 +288,7 @@ Tool design rules, because a 4B model picks the tool:
 | **GitHub** | repos, issues, pull requests | `list_issues`, `read_issue`, `create_issue`, `comment`, `list_prs`, `read_pr`, `merge_pr` |
 | **Web** | reader | `research`, `read_page` |
 | **Files** | browser and preview | `list_files`, `read_file`, `write_file`, `move_file`, `delete_file`, `search_files` |
+| **Code** | editor with file tree, tabs, splits and problems | `open_code`, `read_code`, `search_code`, `edit_code`, `new_code`, `check_code` |
 | **Terminal** | interactive terminal | `run_command` (12.6) |
 | **Scheduler** | scripts, shown in the Automations panel | `schedule_script`, `list_jobs`, `pause_job`, `delete_job` |
 | **To-dos** | open and done | `add_todo`, `list_todos`, `complete_todo`, `reopen_todo`, `change_reminder`, `snooze_reminder`, `delete_todo` |
@@ -318,7 +309,7 @@ A to-do is text with an optional reminder time ("remind me to call Sam at 4", "i
 
 ### 12.6 Terminal
 
-- The panel is a real interactive terminal in the project's folder, using the OS's default shell.
+- The panel is a real interactive terminal in the first shared folder, using the OS's default shell.
 - The model runs commands with `run_command`. Each command is classified:
   - **read-only** (listing, reading, status commands): runs immediately
   - **needs approval** (anything that writes, installs, deletes or reaches the network): a card with the exact command
@@ -331,7 +322,7 @@ A to-do is text with an optional reminder time ("remind me to call Sam at 4", "i
 ### 13.1 Shape
 
 - A chat and a workspace of **panels**, laid out as the owner or the agent likes.
-- **Everything is a command** with an id (`panel.close`, `chat.new`, `layout.save`). Keys, the command bar, top-bar pins and the agent all run commands by id.
+- **Everything is a command** with an id (`panel.close`, `chat.new`, `layout.save`). Keys, the command bar and the agent all run commands by id.
 - A command bar opens with a key and narrows as you type.
 - A **leader key** gives short sequences for common actions. Defaults are in one file.
 - Light and dark themes built on CSS variables.
@@ -357,8 +348,7 @@ Places are given in plain terms ("left of mail", "bottom half", "as a tab with c
 ### 13.3 Saved layouts
 
 - Save the current layout under a name, open it, rename it, delete it. By asking ("save this as Morning") or from the command bar.
-- A saved layout records the tree, which panels are open, what each panel shows (the open thread, the folder, the day), and optionally a project and conversation.
-- A project can have a default layout.
+- A saved layout records the tree, which panels are open, what each panel shows (the open thread, the folder, the day), and optionally a conversation.
 
 ### 13.4 Other interface tools
 
@@ -367,7 +357,6 @@ Places are given in plain terms ("left of mail", "bottom half", "as a tab with c
 | `ui.theme` | colour tokens, font, font size, density, corner radius, light or dark |
 | `ui.visibility` | show or hide sidebar, status bar, named parts of a panel |
 | `ui.keys` | bind a key to an existing command |
-| `ui.pins` | add or remove top-bar buttons that run commands |
 
 The model does not write CSS, HTML or JavaScript; theme values come from fixed lists and ranges. This keeps changes reliable on a 4B model and always undoable.
 
@@ -389,9 +378,9 @@ Each ends with tests green, the smoke check clean, and a short report of what wa
 3. **First app: Reminders.** Built only from the contract, with panel, `render`, tests and a routing eval. The scaffold script and reference app are written from it.
 4. **Guards and speed.** Repetition cut-off, duplicate calls, narration nudge, answer checking, tool routing, fitting the context, stable prompt.
 5. **Layout.** All `ui.*` tools, saved layouts, undo.
-6. **Projects.** Folders, apps, tools, model, layout, instructions, enforced on every call.
+6. **Projects.** Folders opened in Code, where paths and the terminal start.
 7. **Files and Terminal.** Including command classes on zsh, bash and PowerShell.
-8. **Models.** OpenAI-compatible, Anthropic and Gemini providers, model profiles, per-project and per-conversation choice.
+8. **Models.** OpenAI-compatible, Anthropic and Gemini providers, model profiles, per-conversation choice.
 9. **MCP.** Adding servers (stdio and HTTP), turning tools off, routing, approvals, per-project servers.
 10. **Google.** Connector with several accounts; Gmail (the completeness test), Calendar.
 11. **GitHub and Web.** GitHub connector and app; search connector and web research.
@@ -399,6 +388,6 @@ Each ends with tests green, the smoke check clean, and a short report of what wa
 
 ## 16. Later (v2)
 
-- **Claude Code backend** (moved from v1 Milestone 13) and other ACP agent backends: Atomic's local MCP server, headless runner, and permission routing to Atomic's approval cards.
-- Voice input and spoken replies. Voice never approves anything.
+- Claude Code backend (built; see [architecture.md](architecture.md#claude-code-backend)). Other agent backends, through the Agent Client Protocol, are not.
+- Live voice (built, with Gemini; see architecture.md). Voice never approves anything.
 - Packaged installers for each OS.

@@ -1,96 +1,136 @@
 # Atomic
 
-An agent harness that runs on your own computer—built to work well even on a **4B local model** (`qwen3:4b-instruct` via Ollama).
+**A personal assistant that runs on your own computer.** It works with your mail, calendar, code, files and notes, asks before it does anything that matters, and is designed so that a 4B local model is enough.
 
-Atomic pairs a tool-calling agent harness with a customizable, multi-pane workspace of built-in apps (**Notes**, **Gmail**, **Calendar**, **Files**, **To-dos**, **Automations**, **Terminal**, **GitHub**, and **Telemetry**) plus any **MCP servers** you connect. Every action that changes outside state asks for approval first, local writes can be undone, and you can rearrange the entire interface by dragging panels or asking the agent.
+![Atomic with the Today panel open beside a chat that has just set a reminder](Docs/images/workspace.webp)
 
----
+- **Local first, any model.** Run a small model with [Ollama](https://ollama.com), use an API key, or use the Claude Code already signed in on your computer.
+- **Real apps, not only a chat.** You and the assistant work in the same panels, on the same data.
+- **Asks first.** Sending, deleting and running commands wait for your approval. Changes to notes, to-dos and layouts can be undone.
+- **Yours to arrange.** Drag panels where you want them, or ask: "open notes on the right".
 
-## Highlights
+## Quick start
 
-- **Local-first & model-flexible**: Add a local Ollama model (such as `qwen3:4b-instruct`), or connect OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, LM Studio, llama.cpp, vLLM), Anthropic, or Gemini. Or use the Claude Code already logged in on your computer, with no API key.
-- **Built-in Apps**:
-  - **Notes**: Google Keep-style cards: text notes and checklists with colors, pinning, archive and search.
-  - **Gmail**: Combined multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** views, thread reader, and compose.
-  - **Calendar**: Day, week, month, and agenda views across Google accounts.
-  - **Files**: Browse and search your folders; read PDFs, images, Word documents, slides, spreadsheets and CSVs; get text out of scans with offline OCR.
-  - **To-dos**: A to-do list with optional one-off or repeating reminders, system notifications and snooze.
-  - **Automations**: Rules, agents and scheduled scripts in one list, with one run history.
-  - **Terminal**: Live interactive shell over WebSocket.
-  - **GitHub**: Repository browser, issues, pull requests, and README viewer.
-- **MCP Support**: Connect `stdio` or Streamable HTTP (with optional OAuth2) MCP servers, toggle individual tools, and edit server configs right in Settings.
-- **Customizable Workspace**: Split, tab, float, maximize, and drag-and-drop panels; save and switch named layouts; use the Command Bar (`Cmd/Ctrl+K` or `Commands` button) for quick actions.
-- **Safe by Default**: Approval cards for external writes, OS credential store for secrets, project-level sandboxing, and one-click Undo for local changes.
+You need [uv](https://docs.astral.sh/uv/) and Python 3.12 or later. Run these in a copy of this repository.
 
----
+**macOS and Linux**
 
-## Quick Start
+```bash
+uv venv --python 3.12
+uv pip install -e .
+.venv/bin/atomic
+```
 
-### Prerequisites
+**Windows (PowerShell)**
 
-- [uv](https://docs.astral.sh/uv/) (Python 3.12+)
-- [Ollama](https://ollama.com) (optional, for local models; then add the model in **Settings → Models**):
-  ```bash
-  ollama pull qwen3:4b-instruct
-  ```
+```powershell
+uv venv --python 3.12
+uv pip install -e .
+.venv\Scripts\atomic
+```
 
-### Install & Run
+Open **http://127.0.0.1:5080**. The chat asks you to connect a model. To use a local one, install Ollama and pull the reference model first:
 
-| Platform | Install | Run |
-|---|---|---|
-| **macOS & Linux** | `uv venv --python 3.12 && uv pip install -e .` | `.venv/bin/atomic` |
-| **Windows (PowerShell)** | `uv venv --python 3.12; uv pip install -e .` | `.venv\Scripts\atomic` |
+```bash
+ollama pull qwen3:4b-instruct
+```
 
-Atomic starts at **http://127.0.0.1:5080**. Open that address in your browser.
+[Getting started](Docs/getting-started.md) covers the other models, Google, GitHub, Slack, Telegram and MCP servers.
 
-CLI options:
-- `--host <addr>` — address to listen on (default from `server.host` setting)
-- `--port <port>` — port to listen on (default `5080`)
+## A look around
 
-### Data & Secrets
+### It shows you before it acts
 
-- **Data folder** (settings, conversations, app data):
-  - macOS: `~/Library/Application Support/atomic`
-  - Linux: `~/.local/share/atomic`
-  - Windows: `%LOCALAPPDATA%\atomic`
-  - Override with `ATOMIC_HOME=/path/to/dir`
-- **Secrets** (API keys, OAuth tokens, MCP secrets) are stored in your OS credential store via `keyring`.
-- **Shared folders**: Files, Terminal, and the agent can access `~/Documents` by default (configurable in **Settings → General → Shared folders** or per project).
+An approval card shows the exact message, command or change. Once a request has read something written by others, such as an email, every change it makes needs a card.
 
----
+![An approval card in the chat showing the text of a file before it is written](Docs/images/approval.webp)
 
-## License
+### Mail and calendar
 
-[MIT](LICENSE)
+Several Google accounts in one inbox and one calendar.
 
----
+![A combined Gmail inbox beside a week in the calendar](Docs/images/mail-calendar.webp)
+
+### Code
+
+An editor with tabs, splits, search and live errors. The assistant can read, search, change and check the same files.
+
+![The code editor with a Python file open and the assistant explaining a function](Docs/images/code.webp)
+
+### Notes and to-dos
+
+Cards with colors and checklists, and to-dos with reminders in plain words such as "every Sunday at 10am". Light and dark themes are included.
+
+![Notes and to-dos side by side in the light theme](Docs/images/notes-light.webp)
+
+### Presentations
+
+Slides written in markdown, with speaker notes and a full-screen mode.
+
+![A slide with a table, its speaker notes and the slide strip](Docs/images/presentations.webp)
+
+### Automations
+
+Rules, agents and scripts that run by themselves, in one list.
+
+![The automations list with a rule for new email open](Docs/images/automations.webp)
+
+<sub>The screenshots show the real app with sample data and scripted model replies.</sub>
+
+## What is included
+
+| | Apps |
+|---|---|
+| **Productivity** | Today, Notes, To-dos, Calendar, Files, Presentations |
+| **Communication** | Gmail, Slack, Telegram, Contacts |
+| **Developer** | Code, Terminal, GitHub, Postman, Telemetry |
+| **Assistant** | Automations, Suggestions |
+
+There is also:
+
+- **MCP servers:** add your own, by command or URL, and choose which of their tools to use.
+- **Skills:** save instructions you use often and run them with `/name`.
+- **Live voice:** talk to Atomic and have it work the app, through Google Gemini.
+- **A terminal interface:** `atomic --mode tui`. See [the guide](Docs/terminal.md).
+
+[Apps and workspace](Docs/apps-and-ui.md) describes each app, layouts and keyboard shortcuts.
+
+## Your data
+
+- Conversations, settings and app data stay in a folder on your computer. API keys and sign-ins go in the operating system's credential store.
+- With a cloud model, your requests and what the assistant reads for them go to that provider. You can keep chosen apps to local models only.
+- The assistant can reach `~/Documents` and the projects you open in Code. Change this in **Settings → General → Shared folders**.
+
+| System | Data folder |
+|---|---|
+| macOS | `~/Library/Application Support/atomic` |
+| Linux | `~/.local/share/atomic` |
+| Windows | `%LOCALAPPDATA%\atomic` |
+
+Set `ATOMIC_HOME` to use another folder.
 
 ## Documentation
 
-Coding agents: see [AGENTS.md](AGENTS.md).
-
-Detailed guides live in [`Docs/`](Docs/):
-
-- **[Getting Started](Docs/getting-started.md)** — Setup for models, Google (Gmail & Calendar), GitHub, MCP servers, and projects.
-- **[Apps & Workspace UI](Docs/apps-and-ui.md)** — Using the built-in apps, layouts, command bar, and shortcuts.
-- **[Automations](Docs/automations.md)** — Rules, agents and scripts.
-- **[Agents](Docs/agents.md)** — Give one a task and it stays on it.
-- **[Building Apps](Docs/building-apps.md)** — How to scaffold, build, test, and evaluate a new Atomic app.
-- **[Architecture](Docs/architecture.md)** — Core, agent loop, connectors, MCP client, server, and security model.
-- **[Requirements & Design](Docs/requirements.md)** — Original product design and specification.
-
----
+| Using Atomic | Building on it |
+|---|---|
+| [Getting started](Docs/getting-started.md) | [Building apps](Docs/building-apps.md) |
+| [Apps and workspace](Docs/apps-and-ui.md) | [Architecture](Docs/architecture.md) |
+| [Automations](Docs/automations.md) and [agents](Docs/agents.md) | [Design](Docs/requirements.md) |
+| [Suggestions](Docs/proactive.md) | [Guide for coding agents](AGENTS.md) |
+| [Terminal interface](Docs/terminal.md) | |
 
 ## Development
 
 ```bash
 uv pip install -e ".[dev]"
-
-.venv/bin/python -m pytest -q             # run unit & integration tests
-node scripts/smoke.mjs                    # headless Chrome smoke test across panels
-node scripts/verify_ui.mjs                # end-to-end UI checks, one suite per file in scripts/ui/
-.venv/bin/python evals/routing.py         # routing eval against local 4B model (requires Ollama)
-.venv/bin/python scripts/new_app.py <id>  # scaffold a new app in atomic/apps/<id>/
+.venv/bin/python -m pytest -q      # unit and integration tests
+node scripts/smoke.mjs             # opens every panel in headless Chrome
+node scripts/verify_ui.mjs         # UI flows
+node scripts/screenshots.mjs       # retakes the screenshots above
 ```
 
-Apps live in `atomic/apps/<id>/` and interact with the system exclusively through `atomic.core.api`.
+Each app is one folder in `atomic/apps/`. To start a new one, run `.venv/bin/python scripts/new_app.py <id> "<Name>"` and follow [Building apps](Docs/building-apps.md).
+
+## License
+
+[MIT](LICENSE)

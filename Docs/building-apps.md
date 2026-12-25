@@ -1,6 +1,6 @@
 # Building Apps
 
-Apps live in `atomic/apps/<id>/` and interact with the rest of Atomic exclusively through `atomic.core.api`.
+Apps live in `atomic/apps/<id>/` and interact with the rest of Atomic exclusively through `atomic.core.api`. The commented template in `atomic/apps/_reference/` is the working reference, and [AGENTS.md](../AGENTS.md) has the short checklist.
 
 ---
 
@@ -26,7 +26,7 @@ This creates:
 
 - **Import only `atomic.core.api`**: Never reach into `atomic.core.*` internals or `atomic.server`.
 - **Declare core capabilities in `uses`**: Every side effect (database, files, HTTP, timers, notifications) goes through `await h.call("<core_tool>", ...)` and must be listed in `APP.uses`.
-  - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `doc.read` (PDF, Office and CSV files), `doc.ocr`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch`.
+  - Common core tools: `db.get`, `db.query`, `db.put`, `db.delete`, `doc.read` (PDF, Office and CSV files), `doc.ocr`, `schedule.set`, `schedule.get`, `schedule.cancel`, `notify`, `net.fetch` (GET only), `net.request` (any method; the agent asks before anything but a read).
   - People: `contacts.resolve` turns names into email addresses (a partial match like "sam" for Samual asks the owner first; several matches come back as a question), and `contacts.remember` saves addresses the owner just wrote to. Use both for any recipient or guest field.
 - **Keep tools focused**: Use `verb_noun` names (the model sees `<app>_<tool>`), one-sentence descriptions, and plain argument names.
 - **Panel-only tools**: Pass `model=False` on `Tool(...)` for UI-only actions (such as auto-saving editor state) so the model doesn't see or call them.
@@ -42,6 +42,7 @@ This creates:
   The model never writes a view: your code builds it. A button runs one of the app's own tools with those arguments, as the owner (no model call, no approval card), so give `confirm=True` to anything that deletes or sends. `Item(link=...)` adds an `https` link. `View(text=...)` sets the Markdown kept in the conversation for the model; left out, it is made from the items.
 - **Forms come free**: if the model calls a tool without a `required` argument, the chat shows a form built from the tool's `params` (types, `enum`, `description`) instead of a second model call. Clear descriptions make clear forms.
 - **Actionable errors**: Raise `ToolError("what is wrong and what to do")` for user-fixable errors.
+- **Terminal interface**: an app with a `list_…` tool that has a `render` and no required arguments appears in `atomic --mode tui` on its own, with the buttons of its `View`. For more, add a lens to `atomic/tui/lenses.py`.
 
 ---
 
@@ -55,6 +56,24 @@ This creates:
 - **Context integration**: Call `ctx.expose({ current, navigate, context })` so the agent knows what item is currently selected (`"this"` or `@` reference) and can open specific items. Add `refresh` to reload from the panel's `⋯` menu instead of a Refresh button.
 
 ---
+
+### The look
+
+Everything is one liquid glass material. Apps get it from the shared classes and tokens and need no glass code of their own.
+
+- Surfaces are quiet and what you touch stands out. Use the tokens in `atomic/web/css/app.css`:
+  - Panels and cards: `--surface` with a `--line` edge, no highlight and no shadow.
+  - Fields, dropdowns, chosen rows and the tracks of strips are grooves: `--well` with `--rim-well`.
+  - Buttons and pills are raised glass: `--sheen`, `--edge`, `--rim` and the shadow `--lift`.
+  - `--tint` is the glowing accent. Keep it for the one main action (`class="primary"`), switches and ticks.
+- Round buttons and one-line fields with `--radius-c`; in a toolbar they are 34px high.
+- For a few choices side by side, use `<div class="segmented">` with buttons and mark the chosen one `active`. The glass
+  pill, its slide and dragging come from `atomic/web/js/glass.js`, also when the panel redraws the strip.
+- Do not put `backdrop-filter`, `filter`, `opacity` or `mask` on a box that has glass inside: it cuts that glass off from
+  the page behind. A new kind of floating box is added to `LENSES` in `glass.js` and to "Floating glass" in `app.css`.
+- While a list or view loads, show `ctx.skeleton("li")` (or `"div"`) instead of "Loading…". Rows in an `app-list` get
+  shared spacing, hover and `sel` styles; do not restyle them per app.
+- Only Chromium bends the light. Safari and Firefox get the same shapes with plain frosted glass.
 
 ## 4. Testing & Verification
 
@@ -73,6 +92,3 @@ node scripts/smoke.mjs
 ```
 
 Restart the `atomic` server to load backend changes in `app.py`.
-
-While a list or view loads, show `ctx.skeleton("li")` (or `"div"`) instead of "Loading…". Rows in an `app-list` get
-shared spacing, hover and `sel` styles; do not restyle them per app.

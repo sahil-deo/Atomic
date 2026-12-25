@@ -1,51 +1,139 @@
-# Apps & Workspace UI
+# Apps and workspace
 
-Atomic pairs an agent harness with interactive app panels in a flexible, flat and minimal workspace.
+Atomic is a chat and a set of app panels that you arrange as you like. You and the assistant use the same panels, so what one changes the other sees.
 
----
+![The Today panel beside a chat](images/workspace.webp)
 
-## Built-in Apps
+- [Apps](#apps)
+- [Panels and layouts](#panels-and-layouts)
+- [Approvals and undo](#approvals-and-undo)
+- [Notifications](#notifications)
+- [Keyboard shortcuts](#keyboard-shortcuts)
 
-| App | ID | What it does |
-|---|---|---|
-| **Notes** | `notes` | Google Keep-style cards: text notes and checklists in a masonry grid, with colors, pinning, archive and search. Click a card to edit it. |
-| **Gmail** | `gmail` | Multi-account inbox with **Inbox**, **Sent**, **Starred**, **Spam**, and **Unread** filters, search, thread reader, and compose. |
-| **Calendar** | `gcal` | Day, week, month, and agenda views across connected Google accounts, plus event creation. |
-| **Files** | `files` | Browse project and shared folders, search filenames/contents, and preview files. |
-| **To-dos** | `reminders` | To-do list with optional one-off or repeating reminders, system notifications and 10-minute snooze. |
-| **Automations** | `automations` | Rules, [agents](agents.md) and scheduled scripts in one list, with one run history. |
-| **Terminal** | `terminal` | Live interactive shell session over WebSocket. |
-| **GitHub** | `github` | Browse repositories, issues, pull requests, and READMEs. |
+## Apps
 
----
+### Productivity
 
-## Workspace & Layout System
+| App | What it does |
+|---|---|
+| **Today** | Coming events, open to-dos, unread mail, waiting approvals, and a box to ask the assistant. |
+| **Notes** | Text notes and checklists as cards, with colors, pinning, archive and search. Click a card to edit it. |
+| **To-dos** | A to-do list with optional reminders, once or repeating, and snooze. |
+| **Calendar** | Day, week, month and agenda views across your Google accounts. Create and edit events, invite people and add Meet links. |
+| **Files** | Browse and search your folders. Reads PDFs, images, Word documents, slides, spreadsheets and CSVs, and gets text out of scans offline. |
+| **Presentations** | Slides written in markdown. See [below](#presentations). |
 
-### Managing Panels
-- **Open panels**: Use the **Open panel** (`apps` icon) button in the bottom status bar, the Command Bar, or ask the agent (e.g., *"open notes on the right"*).
-- **Split & Tab**: Every panel header has controls to split horizontally, split vertically, add a tab, maximize, or close.
-- **Drag & Drop**: Drag a panel by its grip (`⋮⋮`) to dock it left/right/top/bottom of another panel, merge it into a tab group, or drag an entire tab group at once.
-- **Reorder Tabs**: Drag a tab sideways inside its own tab bar. It follows the pointer and the other tabs slide aside to open its slot; release to drop it. Moving the pointer out of the bar switches back to docking.
-- **Floating Panels**: Panels can also be floated and positioned freely.
+![Notes and to-dos in the light theme](images/notes-light.webp)
 
-### Motion
-- Toolbar buttons that move behind or out of the **More** button slide to their new place, and new ones fade in (`toolbar.js`).
-- In narrow panels the list/detail swap slides: the detail pane in from the right, the list back from the left.
-- Dragged tabs slide live and glide into place on drop.
-- All of it is skipped when the system asks for reduced motion.
+### Communication
 
-### Saved Layouts
-- Click the **Layouts** (`layers` icon) button in the bottom status bar to save, load, or delete named layouts.
-- Saved layouts preserve panel arrangement, open apps, and stable view preferences (such as Calendar mode/accounts) without locking in volatile state like an older Calendar date or switching your active conversation.
+| App | What it does |
+|---|---|
+| **Gmail** | One inbox for several accounts, with Inbox, Sent, Drafts, Starred, Spam and Unread views, search, threads, compose and drafts. |
+| **Slack** | Channels, direct messages, threads, search, catching up and posting. |
+| **Telegram** | Chats, groups and channels: read, search, catch up and send as you. |
+| **Contacts** | Names, email addresses and phone numbers. The assistant uses them when you say "email Maya". |
 
-### Top Bar & Bottom Bar
-- **Top bar**: Sidebar toggle, project switcher, pinned commands, **Commands** button (`Cmd/Ctrl+K`), and **Refresh data** button.
-- **Bottom status bar**: Connection status, running task count, **Open panel**, **Layouts**, and **Settings** (`gear` icon).
-- **Today**: coming events, open to-dos, unread mail, waiting approvals and a box to ask the assistant. Open it from **Open panel**, or use the **Today** layout preset.
+![Gmail beside the calendar](images/mail-calendar.webp)
 
-### Undo & Approvals
-- **Approval cards**: External writes (sending email, creating calendar events, running commands, etc.) prompt you for confirmation before executing.
-- **Model list**: The chat lists only models that answer a health check. While a conversation's model is down, the first working fallback is shown, and the model itself returns once it answers again. With no working fallback, it stays listed as not available.
-- **Notifications**: The bell in the top bar counts unread notifications and lists the last 50, including ones that arrived while no page was open. Waiting approvals appear at the top and can be approved or denied there.
-- **Desktop notifications**: Choose **Turn on desktop notifications** in the bell's list to have the browser show them; clicking one opens the app or conversation it came from. With no allowed page open, the operating system's own mechanism is used (on macOS, AppleScript).
-- **Undo**: Local writes (adding/editing notes, reminders, layout changes) can be undone directly from the chat UI.
+### Developer
+
+| App | What it does |
+|---|---|
+| **Code** | An editor with a file tree, tabs, splits, search, live errors and formatting. **Ask** hands the open file to the assistant. |
+| **Terminal** | Your own shell in a panel. |
+| **GitHub** | Repositories, READMEs, issues and pull requests. |
+| **Postman** | Send HTTP requests, see the response and save requests. |
+| **Telemetry** | System, storage and activity numbers for Atomic. |
+
+![The code editor beside a chat](images/code.webp)
+
+### Assistant
+
+| App | What it does |
+|---|---|
+| **Automations** | [Rules, agents and scripts](automations.md) in one list, with one run history. |
+| **Suggestions** | What Atomic [noticed by itself](proactive.md) and offers to do. Off until you turn it on. |
+
+### Presentations
+
+A presentation is a markdown file in the `Presentations` folder, or any `.md` file with **Open file**.
+
+- A line of `---` starts a slide. Without one, each `#` or `##` heading does.
+- Tables, links, pictures, task lists and code work. Drop or paste a picture into the editor to add it.
+- `<!-- comments -->` are speaker notes.
+- **Present** fills the screen.
+
+![A slide with its speaker notes](images/presentations.webp)
+
+## Panels and layouts
+
+### Open and arrange
+
+- **Open** a panel from the sidebar, with **Open panel** in the bottom bar, from the command bar (`⌘K` or `Ctrl+K`), or by asking: "open notes on the right".
+- **Split, tab, maximize or close** it with the controls in its header.
+- **Move** it by dragging its grip (`⋮⋮`): to a side of another panel to dock it, or onto it to make a tab. A whole tab group can be dragged at once. Panels can also float.
+- **Reorder tabs** by dragging one along its own bar. Move the pointer out of the bar to dock it instead.
+
+### Save a layout
+
+**Layouts** in the bottom bar saves, opens and deletes named layouts, and has presets such as Today and Writing. A saved layout keeps the arrangement and lasting choices, such as the calendar's view and accounts. It does not bring back an old date or change your conversation.
+
+### The bottom bar
+
+| Where | What |
+|---|---|
+| Left | Connection status and how many tasks are running. A button to bring back the sidebar when it is hidden. |
+| Middle | **Talk to Atomic** ([live voice](getting-started.md#live-voice)) |
+| Right | Search, Open panel, Layouts, Refresh data, notifications and Settings |
+
+Animations are skipped when your system asks for reduced motion.
+
+## Approvals and undo
+
+![An approval card in the chat](images/approval.webp)
+
+| Kind of action | What happens |
+|---|---|
+| Reading | Runs at once. |
+| A local change that is easy to undo, such as a note, a to-do or the layout | Runs at once, with **Undo** in the chat. |
+| Sending, deleting files or mail, writing files, running commands that change things | Waits for **Approve** or **Deny** on a card that shows exactly what will happen. |
+
+**Always allow** on a card stops asking for that tool. Even then, once a request has read something written by others (mail, web pages, MCP results), its changes need a card.
+
+## Notifications
+
+The bell counts what is unread and lists the last 50, including ones that came while no page was open. Waiting approvals are at the top and can be answered there.
+
+**Turn on desktop notifications** in the bell's list lets the browser show them; click one to open what it is about. With no page open, your operating system shows them instead.
+
+## Models in the chat
+
+The chat lists only models that answer a health check. While a conversation's model is down, the first working [fallback](getting-started.md#2-connect-a-model) is shown, and the model returns once it answers again. With no working fallback it stays listed as not available.
+
+## Keyboard shortcuts
+
+On Windows and Linux, use `Ctrl` in place of `⌘`. Change any of these in **Settings → Shortcuts**.
+
+| Keys | Does |
+|---|---|
+| `⌘K` | open the command bar |
+| `Shift+?` | show all shortcuts |
+| `⌘Enter` / `⌘Backspace` | approve / deny the card on screen |
+| `⌘Z` | undo |
+| `Esc` | stop the answer |
+| `⌘Shift+O` | new chat |
+| `⌘\` | maximize the panel |
+| `⌘B` | show or hide the sidebar |
+| `⌘J` | live voice |
+
+Less common actions use two steps: press `Ctrl+Space`, then a key.
+
+| Then | Does | Then | Does |
+|---|---|---|---|
+| `n` | new chat | `w` `c` | close the panel |
+| `c` | go to the chat | `w` `r` | reopen it |
+| `o` | open a panel | `w` `m` | maximize it |
+| `p` | switch project | `l` `s` | save the layout |
+| `s` | Settings | `l` `o` | open a layout |
+| `t` | light or dark | `v` | live voice |

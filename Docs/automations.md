@@ -1,5 +1,7 @@
 # Automations
 
+![The automations list with a rule for new email open](images/automations.webp)
+
 The Automations panel lists everything Atomic does by itself, in three kinds:
 
 - **Rule:** when something new arrives, do one thing (below).

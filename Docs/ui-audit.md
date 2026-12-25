@@ -59,8 +59,8 @@ Calendar states. Design tokens (overhaul step 1) are in, except the spacing scal
   11, 12.5, 14, 16, 22. Body text 14, metadata 12.5.
 - **Radius:** about fifteen variants. Move to three: 6, 10, pill.
 - **Spacing:** a 4px scale, with more air in list rows.
-- **Surfaces:** drop most glass and nested borders. Three solid levels (app, panel, raised) separate better,
-  especially in light theme, where panels barely differ from the background.
+- **Surfaces:** one liquid glass style everywhere, with no flat screens and no switch for it. (This replaces the
+  audit's first advice, to drop most glass.) See "The look" in [building-apps.md](building-apps.md).
 - **Colour:** the accent marks one primary action per view. Today Compose, New event and Add all compete.
 
 ### 2. Shell

@@ -15,7 +15,7 @@ uv pip install -e ".[dev]"
 
 On Windows use `.venv\Scripts\atomic` and `.venv\Scripts\python`.
 
-- It serves http://127.0.0.1:5080. Flags: `--port`, `--host`. It does not open a browser.
+- It serves http://127.0.0.1:5080. Flags: `--port`, `--host`, `--mode tui` (the terminal interface). It does not open a browser.
 - A new setup has no models. The chat shows "Connect a model"; Ollama is optional.
 - Do not develop against the owner's real data. Use a throwaway folder and file-based secrets:
 
@@ -29,6 +29,7 @@ ATOMIC_HOME=/tmp/atomic-dev ATOMIC_SECRETS=file .venv/bin/atomic --port 5081
 .venv/bin/python -m pytest -q          # unit and integration tests, no network or model needed
 node scripts/smoke.mjs                 # opens every panel in headless Chrome, fails on console errors
 node scripts/verify_ui.mjs             # UI flows; add suite names from scripts/ui/ to run only those
+node scripts/screenshots.mjs           # retakes Docs/images with sample data; add names to retake only those
 .venv/bin/python evals/routing.py <id> # tool routing against a local Ollama model (--model <ollama id>)
 ```
 
@@ -44,6 +45,7 @@ Restart the server after changing Python.
 | `atomic/apps/<id>/` | One folder per app; `_reference/` is the template |
 | `atomic/connectors/` | Google, GitHub and generic OAuth |
 | `atomic/web/` | Frontend |
+| `atomic/tui/` | Terminal interface ([Docs/terminal.md](Docs/terminal.md)); what it shows for each app is in `lenses.py` |
 | `tests/`, `scripts/ui/`, `evals/` | Tests, UI suites, routing cases |
 
 More detail: [Docs/architecture.md](Docs/architecture.md), [Docs/building-apps.md](Docs/building-apps.md).
@@ -74,6 +76,7 @@ The id is lower-case letters and digits. It must not be `ui`, `memory`, `skills`
   return a `View` (a list or details with buttons that run the app's own tools) instead of markdown.
 - Raise `ToolError("what is wrong and what to do")` for anything the caller can fix.
 - Set `keywords` to the words that mean a request is about this app, and `private=True` for personal data.
+- Set `category` (`Productivity`, `Communication`, `Developer` or `Assistant`): its heading when picking an app to open.
 - Secrets are `Setting(..., "secret")`; apps never read them.
 
 ### 3. Panel (`panel.js`)
