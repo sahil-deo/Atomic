@@ -20,11 +20,12 @@ MODES = ("light", "dark", "auto")
 STYLES = ("glass", "matte", "brutal", "terminal", "paper")   # the design; each but glass is a file in web/css/themes
 BACKDROPS = ("flat", "gradient")
 PANEL_GAPS = ("flush", "tight", "airy")
+TOOLBARS = ("below", "beside")   # a lone tab's toolbar: under the tab, or on its row
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")
 ACCENT_LEVELS = ("none", "normal")
 PARTS = ("sidebar", "statusbar")
 DEFAULT_THEME = {"style": "glass", "mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "radius": 8,
-                 "backdrop": "flat", "panel_gap": "tight", "sidebar_width": "normal"}
+                 "backdrop": "flat", "panel_gap": "tight", "toolbar": "below", "sidebar_width": "normal"}
 
 
 def _strip_volatile_params(tree: dict) -> dict:
@@ -265,13 +266,15 @@ class UI:
                 t[k] = v
             elif k == "panel_gap" and v in PANEL_GAPS:
                 t[k] = v
+            elif k == "toolbar" and v in TOOLBARS:
+                t[k] = v
             elif k == "sidebar_width" and v in SIDEBAR_WIDTHS:
                 t[k] = v
             else:
                 raise ToolError(f"{k}={v!r} is not allowed. style: {', '.join(STYLES)}; accents: {', '.join(ACCENTS)}; accent_level: {', '.join(ACCENT_LEVELS)}; fonts: {', '.join(FONTS)}; "
                                 f"font_size 11-22; radius 0-16; mode: {', '.join(MODES)}; "
                                 f"backdrop: {', '.join(BACKDROPS)}; "
-                                f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}.")
+                                f"panel_gap: {', '.join(PANEL_GAPS)}; toolbar: {', '.join(TOOLBARS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}.")
         if not t:
             raise ToolError("Say what to change: style, mode, accent, font, font_size or radius.")
         return t

@@ -3239,6 +3239,13 @@ button.code-root-name { display: inline-flex; align-items: center; gap: 5px; min
   :root { --sheet: var(--paper); --float: var(--paper); --edge: var(--border-2); --muted: var(--text); }
 }
 
+/* A lone tab on its toolbar's row (toolbar.js). The header lies over the room the toolbar leaves at its start. */
+.panel.one-row { position: relative; }
+.panel.one-row > .panel-head.panel-head { position: absolute; left: 0; top: 0; z-index: 4; width: max-content; min-height: 0; margin: 0; padding: 0 2px 0 10px; gap: 2px; border: 0; background: none; box-shadow: none; }
+.panel.one-row > .panel-head > :is(.grow, .panel-close-btn) { display: none; }   /* the tab has its own close button */
+.panel.one-row .beside-tab.beside-tab { padding-left: calc(var(--tab-room) + 6px); }
+.panel.one-row .chat-header.beside-tab { min-height: 48px; }
+
 /* Settings: the theme picker. Its pictures keep their own colours, whichever theme is on. */
 .field[hidden] { display: none; }
 .style-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

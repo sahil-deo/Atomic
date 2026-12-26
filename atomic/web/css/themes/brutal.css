@@ -108,6 +108,7 @@
   .side-section-head .side-label { font-weight: 750; color: var(--text); }
   .panel-head { margin: 0; padding: 5px 8px; min-height: 42px; border-radius: 0; background: transparent; border-bottom: var(--bw) solid var(--stroke); }
   .panel.focused > .panel-head, .tabs:has(.panel.focused) > .panel-head { background: var(--pop); }
+  .panel.focused.one-row .beside-tab { background: var(--pop); }
   .tab.active { background: transparent; color: var(--text); font-weight: 750; }
   .status-dot { width: 9px; height: 9px; border-radius: 0; border: 1.5px solid var(--stroke); }
   .status-dot.on { background: #35d07f; box-shadow: none; }

@@ -62,6 +62,7 @@ export function applyPrefs(prefs) {
   root.dataset.style = style;
   root.dataset.theme = next;
   root.dataset.panelGap = t.panel_gap || "tight";
+  root.dataset.toolbar = t.toolbar || "below";
   root.dataset.backdrop = style === "glass" && t.backdrop === "gradient" ? "gradient" : "flat";
   const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.atomic);
   const level = t.accent_level === "none" ? "none" : "normal";

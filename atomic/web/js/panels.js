@@ -317,7 +317,7 @@ export function get(leaf) {
   inst = { el, body, app: leaf.app, params: leaf.params || {}, echoes: new Set(), closers: [], mod: null };
   inst.ctx = makeCtx(leaf, inst);
   instances.set(leaf.id, inst);
-  inst.closers.push(fitToolbars(body));
+  inst.closers.push(fitToolbars(body, head));
   mount(inst, leaf);
   return inst;
 }

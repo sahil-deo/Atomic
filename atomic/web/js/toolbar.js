@@ -71,21 +71,83 @@ function fit(bar, expanded) {
   bar.append(more);
 }
 
-/** Watch a panel body; returns a function that stops watching. */
-export function fitToolbars(body) {
-  const expanded = new WeakSet();
+// One row (Settings, Appearance): in a panel with one tab, the header is laid over the start of the app's toolbar, which
+// makes room for it. Nothing moves in the page, so apps need no changes. A panel with no toolbar across its top keeps both rows.
+const TOPS = `${BARS}, .sg-head, .keep-top, .gh-list-controls, .chat-header`;
+const ROOM = 200;   // what the toolbar must have left
+const root = document.documentElement;
+const watchers = new Set();
+const settings = new MutationObserver(() => watchers.forEach((schedule) => schedule()));
+settings.observe(root, { attributes: true, attributeFilter: ["data-toolbar", "data-style", "style"] });
+
+// A bar that scrolls away would leave the tab behind over the content.
+function staysPut(bar, body) {
+  if (getComputedStyle(bar).position === "sticky") return true;
+  for (let el = bar.parentElement; el !== body; el = el.parentElement) if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return false;
+  return body.scrollHeight <= body.clientHeight + 1;
+}
+
+function topBar(body) {
+  const box = body.getBoundingClientRect();
+  return [...body.querySelectorAll(TOPS)].find((bar) => {
+    const r = bar.getBoundingClientRect();
+    return r.height && Math.abs(r.top - box.top) < 2 && Math.abs(r.width - body.clientWidth) < 2 && staysPut(bar, body);
+  });
+}
+
+function joinRow(body, head) {
+  const panel = head.parentElement;
+  const wanted = root.dataset.toolbar === "beside" && !document.body.classList.contains("edit-layout") && head.offsetWidth > 0;
+  const bar = wanted ? topBar(body) : null;
+  panel.classList.toggle("one-row", !!bar);
+  const room = bar && head.offsetWidth;
+  for (const b of body.querySelectorAll(".beside-tab")) b.classList.remove("beside-tab");
+  if (!bar) return;
+  const alone = bar.offsetHeight;
+  panel.style.setProperty("--tab-room", `${room}px`);
+  bar.classList.add("beside-tab");
+  // Too narrow, or a bar that does not fold (fit) would wrap onto a second row: leave them apart.
+  if (body.clientWidth - room >= ROOM && (bar.matches(BARS) || bar.offsetHeight <= Math.max(alone, 60))) return;
+  bar.classList.remove("beside-tab");
+  panel.classList.remove("one-row");
+}
+
+// Level with the toolbar's first row, which may have others under it.
+function levelRow(body, head) {
+  const bar = body.querySelector(".beside-tab");
+  const first = bar && items(bar).find((c) => c.offsetHeight);
+  if (!bar) { head.style.top = ""; return; }
+  const box = (first || bar).getBoundingClientRect();
+  head.style.top = `${Math.round(box.top + box.height / 2 - body.getBoundingClientRect().top - head.offsetHeight / 2)}px`;
+}
+
+/** Watch a panel body and its header; returns a function that stops watching. */
+export function fitToolbars(body, head) {
+  const expanded = new WeakSet(), sized = new WeakSet();
   let frame = 0;
   const mutations = new MutationObserver(() => schedule());
   const watch = () => mutations.observe(body, { childList: true, subtree: true });
   const run = () => {
     frame = 0;
     mutations.disconnect();
+    joinRow(body, head);
     for (const bar of body.querySelectorAll(BARS)) animated(bar, () => fit(bar, expanded));
+    levelRow(body, head);
+    for (const bar of body.querySelectorAll(TOPS)) {
+      if (sized.has(bar)) continue;   // observing again would report again, forever
+      sized.add(bar);
+      resize.observe(bar, { box: "border-box" });   // one that is shown or hidden changes size
+    }
     watch();
   };
   const schedule = () => { frame ||= requestAnimationFrame(run); };
   const resize = new ResizeObserver(schedule);
   resize.observe(body);
+  resize.observe(head, { box: "border-box" });
   watch();
-  return () => { cancelAnimationFrame(frame); resize.disconnect(); mutations.disconnect(); };
+  watchers.add(schedule);
+  return () => { watchers.delete(schedule); cancelAnimationFrame(frame); resize.disconnect(); mutations.disconnect(); };
 }
+
+/** Lay every panel's top out again, after Edit layout is switched. */
+export const refitToolbars = () => watchers.forEach((schedule) => schedule());

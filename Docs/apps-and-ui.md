@@ -122,6 +122,9 @@ Each has a light and a dark mode, and keeps your accent, font and corner radius.
 
 Terminal and Paper bring their own typeface while **Font** is on **Default**; any other font you pick is kept.
 
+**Advanced appearance → Put the toolbar beside the tab** saves a row in panels with a single tab. A panel keeps both rows if it is
+too narrow or its app has no toolbar across the top.
+
 ## Approvals and undo
 
 ![An approval card in the chat](images/approval.webp)

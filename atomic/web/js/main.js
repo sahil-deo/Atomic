@@ -14,6 +14,7 @@ import * as settingsModal from "./settings.js";
 import { canPlay, play } from "./sounds.js";
 import { state, on, emit, connect, load as loadLocal, save as saveLocal } from "./store.js";
 import { applyPrefs, watchSystem } from "./theme.js";
+import { refitToolbars } from "./toolbar.js";
 import { browseForProject, openProject, projects } from "./projects.js";
 import { voice } from "./voice.js";
 import { toggleVoice, voiceButton } from "./voice-ui.js";
@@ -333,6 +334,7 @@ const editDone = h("button", { type: "button", class: "primary edit-done", oncli
 function setEditing(on) {
   document.body.classList.toggle("edit-layout", on);
   saveLocal("editLayout", on);
+  refitToolbars();
   if (on) document.body.append(editDone);
   else editDone.remove();
 }
