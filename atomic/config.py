@@ -14,17 +14,17 @@ DEFAULTS: dict = {
     "skills": {},   # name: {description, instructions}, run as /name
     "budgets": {"model_calls": 8, "tool_calls": 12, "wall_seconds": 300, "reply_chars": 12000,
                 "first_token_seconds": 240, "idle_seconds": 60},
-    "search": {"backend": "duckduckgo", "searxng_url": ""},
     "always_allow": [],
     # per app: "all" (pop-up and the bell list, the default), "bell" (list only) or "off"
     "notifications": {"desktop": True, "sound": "default", "apps": {}},
-    "theme": {},
     # live voice chat (atomic/agent/voice.py); voice "" is the model's own default, or a Gemini voice name such as "Kore"
     "voice": {"model": "gemini-4-live", "voice": ""},
     # proactive suggestions (atomic/proactive.py): off until the owner turns them on; model "" means the default model
     "proactive": {"enabled": False, "model": "", "triage_model": "", "morning": "08:00", "daily_model_calls": 60,
                   "quiet_from": "22:00", "quiet_to": "08:00", "max_alerts_per_hour": 3},
 }
+
+RETIRED = ("search", "theme", "github")   # settings that are gone, dropped from an older settings.json
 
 
 def home() -> Path:
@@ -47,7 +47,8 @@ class Settings:
 
     def __init__(self, root: Path):
         self.path = root / "settings.json"
-        self.data = _merge(DEFAULTS, self._load())
+        saved = {k: v for k, v in self._load().items() if k not in RETIRED}
+        self.data = _merge(DEFAULTS, saved)
 
     def _load(self) -> dict:
         try:

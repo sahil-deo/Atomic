@@ -247,26 +247,11 @@ function render(el, ctx) {
         ariaLabel: "Sidebar width",
         onchange: ({ value }) => saveTheme({ sidebar_width: value }),
       });
-      const chromeSel = uiSelect({
-        options: [
-          { value: "full", label: "Show" },
-          { value: "minimal", label: "Minimal" },
-        ],
-        value: t.chrome || "full",
-        ariaLabel: "Panel headers",
-        onchange: ({ value }) => saveTheme({ chrome: value }),
-      });
       const fontSel = uiSelect({
         options: [{ value: "inter", label: "Inter" }, { value: "system", label: "System" }, { value: "serif", label: "Serif" }, { value: "mono", label: "Mono" }, { value: "rounded", label: "Rounded" }],
         value: t.font || "inter",
         ariaLabel: "Font",
         onchange: ({ value }) => saveTheme({ font: value }),
-      });
-      const densSel = uiSelect({
-        options: [{ value: "compact", label: "Compact" }, { value: "normal", label: "Normal" }, { value: "comfortable", label: "Comfortable" }],
-        value: t.density || "normal",
-        ariaLabel: "Density",
-        onchange: ({ value }) => saveTheme({ density: value }),
       });
       const fontSize = h("input", {
         type: "number",
@@ -346,7 +331,6 @@ function render(el, ctx) {
           group("Theme", stylePick),
           h("div", { class: "grid2" },
             field("Mode", modeSel),
-            field("Density", densSel),
             field("Font size (px)", fontSize),
             field("Font", fontSel)),
           group("Colour", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Accent level", accentLevelSel), backdropField), swatches)),
@@ -354,7 +338,6 @@ function render(el, ctx) {
             h("summary", {}, "Advanced appearance"),
             h("div", { class: "grid2" },
               field("Panel gap", gapSel),
-              field("Panel headers", chromeSel),
               field("Sidebar width", sideSel),
               field("Corner radius (px)", radiusInp)),
             field("Interface bars", barChecks))],

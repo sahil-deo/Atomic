@@ -114,7 +114,7 @@ Pick one in **Settings → General → Appearance**, or ask: "use the matte them
 | **Matte** | Minimal: flat neutral surfaces and thin lines. |
 | **Neo-brutalism** | Thick outlines, hard shadows and loud color. The page takes your accent. |
 
-Each has a light and a dark mode, and keeps your accent, font, density and corner radius. **Background** gradients are for Glass only.
+Each has a light and a dark mode, and keeps your accent, font and corner radius. **Background** gradients are for Glass only.
 
 ## Approvals and undo
 

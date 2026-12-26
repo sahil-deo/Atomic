@@ -354,7 +354,7 @@ Places are given in plain terms ("left of mail", "bottom half", "as a tab with c
 
 | Tool | Changes |
 |---|---|
-| `ui.theme` | colour tokens, font, font size, density, corner radius, light or dark |
+| `ui.theme` | colour tokens, font, font size, corner radius, light or dark |
 | `ui.visibility` | show or hide sidebar, status bar, named parts of a panel |
 | `ui.keys` | bind a key to an existing command |
 

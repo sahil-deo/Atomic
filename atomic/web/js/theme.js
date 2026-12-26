@@ -8,7 +8,6 @@ export const ACCENTS = { atomic: "#b85c38", blue: "#3b668c", teal: "#2b7a73", gr
 export const STYLES = { glass: "Glass", matte: "Matte", brutal: "Neo-brutalism" };
 const FONTS = { inter: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", serif: "Georgia, 'Times New Roman', serif",
   mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", rounded: "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif" };
-const DENSITY = { compact: 0.75, normal: 1, comfortable: 1.3 };
 const SIDEBAR_W = { compact: "190px", normal: "240px", wide: "300px" };
 const GAPS = { flush: ["0px", "1px"], tight: ["8px", "8px"], airy: ["12px", "12px"] };
 
@@ -58,7 +57,6 @@ export function applyPrefs(prefs) {
   root.dataset.style = style;
   root.dataset.theme = next;
   root.dataset.panelGap = t.panel_gap || "tight";
-  root.dataset.chrome = t.chrome || "full";
   root.dataset.backdrop = style === "glass" && t.backdrop === "gradient" ? "gradient" : "flat";
   const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.atomic);
   const level = t.accent_level === "none" ? "none" : "normal";
@@ -67,7 +65,6 @@ export function applyPrefs(prefs) {
   root.style.setProperty("--on-accent", onAccent(acc, level, dark));
   root.style.setProperty("--font", FONTS[t.font] || FONTS.inter);
   root.style.setProperty("--fs", `${t.font_size || 14}px`);
-  root.style.setProperty("--dens", DENSITY[t.density] || 1);
   root.style.setProperty("--rs", (t.radius ?? 8) / 8);
   root.style.setProperty("--side-w", SIDEBAR_W[t.sidebar_width] || SIDEBAR_W.normal);
   const [wsPad, gutter] = GAPS[t.panel_gap] || GAPS.tight;

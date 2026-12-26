@@ -16,20 +16,15 @@ ACCENTS = {"atomic": "#5a5cf0", "blue": "#3b6fe0", "teal": "#11867f", "green": "
            "red": "#c93c3c", "pink": "#c2417f", "purple": "#7a4fd0", "graphite": "#5b6270"}
 FONTS = {"inter": "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "system": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "serif": "Georgia, 'Times New Roman', serif",
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
-DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
 STYLES = ("glass", "matte", "brutal")   # the design; each but glass is a file in web/css/themes
 BACKDROPS = ("flat", "gradient")
-GLASS = ("subtle", "normal", "frosted")
-SURFACES = ("clean", "glass", "tinted")
 PANEL_GAPS = ("flush", "tight", "airy")
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")
-CHROME = ("full", "minimal")
 ACCENT_LEVELS = ("none", "normal")
 PARTS = ("sidebar", "statusbar")
-DEFAULT_THEME = {"style": "glass", "mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
-                 "backdrop": "flat", "glass": "normal", "surface": "glass", "panel_gap": "tight",
-                 "sidebar_width": "normal", "chrome": "full"}
+DEFAULT_THEME = {"style": "glass", "mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "radius": 8,
+                 "backdrop": "flat", "panel_gap": "tight", "sidebar_width": "normal"}
 
 
 def _strip_volatile_params(tree: dict) -> dict:
@@ -195,7 +190,7 @@ class UI:
     @property
     def prefs(self) -> dict:
         p = self.core.db.kv_get("ui_prefs", {})
-        return {"theme": {**DEFAULT_THEME, **p.get("theme", {})}, "hidden": [x for x in p.get("hidden", []) if x in PARTS], "keys": p.get("keys", {}),
+        return {"theme": {k: p.get("theme", {}).get(k, v) for k, v in DEFAULT_THEME.items()}, "hidden": [x for x in p.get("hidden", []) if x in PARTS], "keys": p.get("keys", {}),
                 "leader": p.get("leader"), "leader_keys": p.get("leader_keys", {}),
                 "prompts": p.get("prompts", []), "app_accounts": p.get("app_accounts", {})}
 
@@ -264,27 +259,19 @@ class UI:
                 t[k] = v
             elif k == "font_size" and isinstance(v, (int, float)) and 11 <= v <= 22:
                 t[k] = int(v)
-            elif k == "density" and v in DENSITY:
-                t[k] = v
             elif k == "radius" and isinstance(v, (int, float)) and 0 <= v <= 16:
                 t[k] = int(v)
             elif k == "backdrop" and v in BACKDROPS:
-                t[k] = v
-            elif k == "glass" and v in GLASS:
-                t[k] = v
-            elif k == "surface" and v in SURFACES:
                 t[k] = v
             elif k == "panel_gap" and v in PANEL_GAPS:
                 t[k] = v
             elif k == "sidebar_width" and v in SIDEBAR_WIDTHS:
                 t[k] = v
-            elif k == "chrome" and v in CHROME:
-                t[k] = v
             else:
                 raise ToolError(f"{k}={v!r} is not allowed. style: {', '.join(STYLES)}; accents: {', '.join(ACCENTS)}; accent_level: {', '.join(ACCENT_LEVELS)}; fonts: {', '.join(FONTS)}; "
-                                f"font_size 11-22; density: {', '.join(DENSITY)}; radius 0-16; mode: {', '.join(MODES)}; "
-                                f"backdrop: {', '.join(BACKDROPS)}; surface: {', '.join(SURFACES)}; "
-                                f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}; chrome: {', '.join(CHROME)}.")
+                                f"font_size 11-22; radius 0-16; mode: {', '.join(MODES)}; "
+                                f"backdrop: {', '.join(BACKDROPS)}; "
+                                f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}.")
         if not t:
-            raise ToolError("Say what to change: style, mode, accent, font, font_size, density or radius.")
+            raise ToolError("Say what to change: style, mode, accent, font, font_size or radius.")
         return t

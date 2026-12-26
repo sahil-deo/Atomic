@@ -524,7 +524,7 @@ def create_app(srv: Server | None = None) -> Starlette:
             data = await body(req)
             if "skills" in data:
                 data["skills"] = check_skills(data["skills"])
-            for k in ("skills", "models", "budgets", "search", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "github", "notifications"):
+            for k in ("skills", "models", "budgets", "always_allow", "folders", "server", "apps", "local_only_apps", "tools_off", "mcp_servers", "google", "notifications"):
                 if k in data:
                     srv.settings.set(data[k], k)
             if "models" in data:   # the default always names a saved model, if there is one
