@@ -65,6 +65,8 @@ A presentation is a markdown file in the `Presentations` folder, or any `.md` fi
 - Tables, links, pictures, task lists and code work. Drop or paste a picture into the editor to add it.
 - `<!-- comments -->` are speaker notes.
 - **Present** fills the screen.
+- **Slide theme**, in the `⋯` menu, changes how the slides look: Light, Dark, Paper, Terminal, Bold, or Match app. It is kept in the file as `theme: paper` between two `---` lines at the top. You can also ask: "use the paper theme for the roadmap presentation".
+- **Export as PDF**, in the same menu, opens the browser's print window with one slide to a page. Choose **Save as PDF** there. Speaker notes are left out.
 
 ![A slide with its speaker notes](images/presentations.webp)
 
@@ -113,8 +115,12 @@ Pick one in **Settings → General → Appearance**, or ask: "use the matte them
 | **Glass** | Liquid glass that bends what is behind it. The default. |
 | **Matte** | Minimal: flat neutral surfaces and thin lines. |
 | **Neo-brutalism** | Thick outlines, hard shadows and loud color. The page takes your accent. |
+| **Terminal** | Monospaced text in ruled panes, with choices in reverse video. The text is tinted with your accent, so a green accent gives a green screen. |
+| **Paper** | Warm sheets on a desk, a book typeface, and choices underlined in ink. |
 
 Each has a light and a dark mode, and keeps your accent, font and corner radius. **Background** gradients are for Glass only.
+
+Terminal and Paper bring their own typeface while **Font** is on **Default**; any other font you pick is kept.
 
 ## Approvals and undo
 

@@ -1,7 +1,7 @@
 """Presentations: slide decks that are plain markdown files.
 
 A line of --- starts a new slide. A file without one is split at its # and ## headings, so any markdown file can be shown.
-<!-- comments --> are speaker notes. Decks live in the Presentations folder; pictures are found relative to the file.
+<!-- comments --> are speaker notes. "theme: paper" in the settings block at the top picks the look. Decks live in the Presentations folder; pictures are found relative to the file.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from atomic.core.api import Action, App, Denied, Item, Setting, Tool, ToolError,
 EXTS = (".md", ".markdown")
 BREAK = "\n\n---\n\n"
 MAX_LISTED = 100
+THEMES = ("auto", "light", "dark", "paper", "terminal", "bold")   # auto follows the app; the rest are .deck-slide[data-deck] in app.css
 
 
 # markdown to slides
@@ -35,7 +36,7 @@ def _plain(inline) -> str:
 
 
 def parse(text: str) -> dict:
-    """{title, front, split, slides: [{title, html, notes, line, source}]}. line is where the slide starts, from 0;
+    """{title, theme, front, split, slides: [{title, html, notes, line, source}]}. line is where the slide starts, from 0;
     split says the file has --- lines."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     top = _front(lines)
@@ -60,9 +61,26 @@ def parse(text: str) -> dict:
         title = next((_plain(tokens[i + 1]) for i in range(a, b) if tokens[i].type == "heading_open"), "")
         slides.append({"title": title, "html": html, "notes": "\n\n".join(notes), "line": first, "source": unseen + source})
         unseen = ""
-    named = next((m[1].strip().strip("\"'") for x in lines[:top] if (m := re.match(r"title\s*:\s*(.+)", x, re.I))), "")
-    return {"title": named or next((s["title"] for s in slides if s["title"]), ""), "front": "\n".join(lines[:top]),
+    def said(key: str) -> str:
+        return next((m[1].strip().strip("\"'") for x in lines[:top] if (m := re.match(rf"{key}\s*:\s*(.+)", x, re.I))), "")
+
+    theme = said("theme").lower()   # other slide tools use this line too, with names of their own
+    return {"title": said("title") or next((s["title"] for s in slides if s["title"]), ""), "theme": theme if theme in THEMES else "auto", "front": "\n".join(lines[:top]),
             "split": bool(rules), "slides": slides}
+
+
+def _themed(text: str, theme: str) -> str:
+    """The deck's text with its theme line set, adding the settings block if there is none."""
+    lines = text.split("\n")
+    top = _front(lines)
+    if not top:
+        return text if theme == "auto" else f"---\ntheme: {theme}\n---\n\n{text}"
+    at = next((n for n in range(1, top - 1) if re.match(r"theme\s*:", lines[n], re.I)), None)
+    if at is None:
+        lines.insert(top - 1, f"theme: {theme}")
+    else:
+        lines[at] = f"theme: {theme}"
+    return "\n".join(lines)
 
 
 def _spaced(text: str) -> str:
@@ -254,11 +272,23 @@ async def remove_slide(h, presentation: str, slide: int) -> dict:
     return await _change(h, presentation, change)
 
 
+async def set_slide_theme(h, presentation: str, theme: str) -> dict:
+    r = await _find(h, presentation)
+    if not r["exact"]:
+        raise ToolError("This file is too large, or not plain UTF-8 text, so it cannot be changed safely here.")
+    text = _themed(r["text"].replace("\r\n", "\n"), theme)
+    if "\r\n" in r["text"]:
+        text = text.replace("\n", "\r\n")
+    if text != r["text"]:
+        await h.call("fs.write", path=r["path"], text=text, expect_modified=r["modified"])
+    return {"path": r["path"], "title": parse(text)["title"] or _name(r["path"]), "theme": theme}
+
+
 # panel only
 
 def _shown(text: str) -> dict:
     deck = parse(text)
-    return {"title": deck["title"], "slides": [{k: s[k] for k in ("title", "html", "notes", "line")} for s in deck["slides"]]}
+    return {"title": deck["title"], "theme": deck["theme"], "slides": [{k: s[k] for k in ("title", "html", "notes", "line")} for s in deck["slides"]]}
 
 
 async def load(h, path: str) -> dict:
@@ -350,6 +380,8 @@ APP = App(
         Tool("edit_slide", "Replace the text of an existing slide in the named presentation. Read the presentation first.", edit_slide,
              {"presentation": DECK, "slide": SLIDE, "text": TEXT}, ("presentation", "slide", "text")),
         Tool("remove_slide", "Remove one slide from the named presentation.", remove_slide, {"presentation": DECK, "slide": SLIDE}, ("presentation", "slide")),
+        Tool("set_slide_theme", "Change the look of the slides in the named presentation: its colours and font.", set_slide_theme,
+             {"presentation": DECK, "theme": {"type": "string", "enum": list(THEMES), "description": "auto matches the app"}}, ("presentation", "theme")),
         Tool("read_presentation", "Get the text of the named presentation, to answer a question about what it says.", read_presentation, {"presentation": DECK}, ("presentation",), result_chars=12_000),
         Tool("list_presentations", "Show which presentations exist, when the owner asks for all of them.", list_presentations, render=render_list),
         Tool("load", "A presentation for the panel.", load, {"path": S}, ("path",), model=False),

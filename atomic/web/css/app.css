@@ -2812,6 +2812,32 @@ body.hide-statusbar .toasts { bottom: calc(var(--pad-ws) + 12px); }
 .deck-end { position: absolute; top: 14px; right: 14px; }
 .deck-show.idle { cursor: none; }
 .deck-show.idle .deck-end:not(:focus-visible) { opacity: 0; }
+/* Slide themes: a deck's own look, the same in every app theme and in light and dark. */
+[data-deck] { --surface: var(--paper); --rim-well: 0 0 transparent; --line: var(--border-2); }
+[data-deck="light"] { color-scheme: light; --paper: #ffffff; --text: #1d1d1f; --muted: #62626a; --accent: #2f6fde; --link: #1f5cc4; --well: #f2f3f5; --border-2: #d9dade; }
+[data-deck="dark"] { color-scheme: dark; --paper: #14161c; --text: #eceef3; --muted: #a0a6b4; --accent: #7aa7ff; --link: #8fb6ff; --well: #20242e; --border-2: #343a48; }
+[data-deck="paper"] { color-scheme: light; --paper: #f6f0e3; --text: #2f2a22; --muted: #6f6553; --accent: #a4492c; --link: #8f3d22; --well: #ebe2cf; --border-2: #d3c7ae; }
+[data-deck="terminal"] { color-scheme: dark; --paper: #0b0f0c; --text: #c9f2cf; --muted: #7fae88; --accent: #4be36b; --link: #7ee8f2; --well: #142018; --border-2: #2b4632; }
+[data-deck="bold"] { color-scheme: dark; --paper: #2536d9; --text: #ffffff; --muted: #ccd3ff; --accent: #ffd84d; --link: #ffe27a; --well: #1b29b0; --border-2: #6f7cf0; }
+[data-deck="light"] .deck-body, [data-deck="dark"] .deck-body { font-family: Inter, system-ui, sans-serif; }
+[data-deck="paper"] .deck-body { font-family: "Iowan Old Style", Palatino, Georgia, serif; }
+[data-deck="paper"] .deck-body :is(h1, h2, h3) { font-weight: 600; letter-spacing: 0; }
+[data-deck="terminal"] .deck-body { font-family: var(--mono); }
+[data-deck="terminal"] .deck-body :is(h1, h2, h3) { color: var(--accent); letter-spacing: -.03em; }
+[data-deck="bold"] .deck-body { font-family: Inter, system-ui, sans-serif; }
+[data-deck="bold"] .deck-body :is(h1, h2) { font-weight: 800; letter-spacing: -.035em; }
+[data-deck="bold"] .deck-body.lead h1 { font-size: 3.4em; color: var(--accent); }
+/* PDF export: laid out off screen, then the only thing printed, one slide to a page. */
+.deck-print { position: fixed; top: 0; left: -20000px; width: 1280px; }
+.deck-print .deck-slide { width: 1280px; height: 720px; border: 0; border-radius: 0; background: var(--paper); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.deck-print .deck-body { overflow: hidden; }
+@media print {
+  html:has(> .deck-printing), .deck-printing { display: block; height: auto; overflow: visible; background: none; }
+  .deck-printing::before, .deck-printing > :not(.deck-print) { display: none !important; }
+  .deck-printing > .deck-print { position: static; }
+  .deck-print .deck-slide { break-inside: avoid; }
+  .deck-print .deck-slide + .deck-slide { break-before: page; }
+}
 @container panel (max-width: 700px) {
   .deck-main.editing { flex-direction: column; }
   .deck-main.editing > .deck-side { border-left: 0; border-top: 1px solid var(--border); }
@@ -3231,4 +3257,8 @@ button.code-root-name { display: inline-flex; align-items: center; gap: 5px; min
 :root[data-theme="dark"] [data-look="glass"] > .style-mini { --m-bg: #17171c; --m-sheet: rgba(255, 255, 255, .13); --m-line: rgba(255, 255, 255, .24); --m-lift: 0 5px 12px -4px #000;
   background: radial-gradient(circle at 88% 0, #2f5260 0 34%, transparent 35%), radial-gradient(circle at 10% 110%, #7a4630 0 44%, transparent 45%), var(--m-bg); }
 :root[data-theme="dark"] [data-look="matte"] > .style-mini { --m-bg: #131313; --m-sheet: #1c1c1c; --m-line: #333; }
+[data-look="terminal"] > .style-mini { --m-bg: #f2f4ef; --m-sheet: #f8faf6; --m-line: #8f988c; --m-r: 0px; --m-lift: none; }
+[data-look="paper"] > .style-mini { --m-bg: #e2d8c3; --m-sheet: #fbf6ea; --m-line: #d8cbb0; --m-r: 2px; --m-lift: 0 3px 6px -2px rgba(84, 64, 34, .4); }
 :root[data-theme="dark"] [data-look="brutal"] > .style-mini { --m-bg: #6a5200; --m-sheet: #1b1b1b; --m-line: #f3f1ea; }
+:root[data-theme="dark"] [data-look="terminal"] > .style-mini { --m-bg: #070908; --m-sheet: #0b0e0c; --m-line: #5b6b5f; }
+:root[data-theme="dark"] [data-look="paper"] > .style-mini { --m-bg: #171310; --m-sheet: #2b251e; --m-line: #51473a; --m-lift: 0 3px 6px -2px #000; }

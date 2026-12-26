@@ -1,0 +1,146 @@
+/* Paper: sheets of warm stock on a desk, set in a book face. Lines are ruled in ink and what is chosen is underlined.
+   Laid over app.css. Everything is inside :where(), so a rule here is exactly as strong as the one it replaces and
+   wins only by coming later. An image token (--sheen, --gleam, --tint) must stay a gradient: app.css stacks them. */
+
+:root[data-style="paper"] {
+  --bg: #e2d8c3;
+  --paper: #fbf6ea;
+  --sheet: #fbf6ea;
+  --float: #fefbf3;
+  --side: #fbf6ea;
+  --surface: #fefbf3;
+  --surface2: #fefbf3;
+  --glass: #fbf6ea;
+  --glass-card: #fbf6ea;
+  --glass-strong: #fefbf3;
+  --glass-subtle: #f5eedd;
+  --well: #f0e8d5;
+  --hover: #f1e9d7;
+  --active: #e8dec7;
+  --border: #e4d9c1;
+  --border-2: #c3b496;
+  --line: #d8cbb0;
+  --edge: #c9bb9e;
+  --text: #2c2620;
+  --muted: #6a5e4c;
+  --link: #2c5689;
+  --scrim: rgba(62, 48, 28, 0.36);
+  --raised: #fefbf3;
+  --card-shadow: 0 1px 2px rgba(84, 64, 34, 0.2), 0 10px 20px -14px rgba(84, 64, 34, 0.45);
+  --shadow: 0 2px 4px rgba(84, 64, 34, 0.16), 0 20px 44px -16px rgba(84, 64, 34, 0.5);
+  --lift: 0 1px 2px rgba(84, 64, 34, 0.18);
+  color-scheme: light;
+
+  --sheen: linear-gradient(var(--raised), var(--raised));
+  --gleam: linear-gradient(transparent, transparent);
+  --tint: linear-gradient(var(--accent), var(--accent));
+  --rib: transparent;
+  --rim: 0 0 transparent;
+  --rim-deep: 0 0 transparent;
+  --rim-well: 0 0 transparent;
+  --rim-tint: 0 0 transparent;
+  --glow-lift: 0 0 transparent;
+  --accent-glow: transparent;
+  --frost: none;
+  --ease-liquid: var(--ease-smooth);
+  --island-r: calc(3px * var(--rs));
+  --radius: calc(4px * var(--rs));
+  --radius-s: calc(3px * var(--rs));
+  --radius-c: calc(4px * var(--rs));
+}
+:root[data-style="paper"][data-theme="dark"] {
+  --bg: #171310;
+  --paper: #25201a;
+  --sheet: #25201a;
+  --float: #2d2720;
+  --side: #25201a;
+  --surface: #2b251e;
+  --surface2: #2f2922;
+  --glass: #25201a;
+  --glass-card: #25201a;
+  --glass-strong: #2f2922;
+  --glass-subtle: #2b251e;
+  --well: #1e1915;
+  --hover: #342d25;
+  --active: #3e362c;
+  --border: #393128;
+  --border-2: #5e5242;
+  --line: #3d352b;
+  --edge: #51473a;
+  --text: #ebe2d0;
+  --muted: #b0a48e;
+  --link: #93b7e0;
+  --scrim: rgba(10, 7, 4, 0.6);
+  --raised: #332c24;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 24px -14px rgba(0, 0, 0, 0.8);
+  --shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 22px 48px -14px rgba(0, 0, 0, 0.85);
+  --lift: 0 1px 2px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+:root[data-style="paper"][data-panel-gap="flush"] { --island-r: 0px; --card-shadow: 0 0 transparent; }
+
+:where(:root[data-style="paper"]) {
+  /* Shell */
+  .brand { font-weight: 600; font-size: 1.12em; }
+  .side-section-head .side-label { font-variant-caps: all-small-caps; font-size: 1.05em; letter-spacing: .06em; font-weight: 600; text-transform: none; }
+  .panel-head { margin: 0 12px; padding: 5px 0; min-height: 42px; border-radius: 0; background: transparent; border-bottom: 1px solid var(--border-2); }
+  .toast, .jump-latest, .drop-float, .drag-ghost, .voice-pill, .wb-bar, .ui-menu, .layout-pop, .cal-detail, .slk-suggest,
+  .ui-dialog, .bar, .settings-modal, .prompt-modal, .app-acct-modal, .keep-modal { border-radius: var(--radius); }
+  .ui-menu-item, .slk-option { border-radius: var(--radius-s); }
+  .settings-modal-head, .set-nav { background: transparent; }
+  .badge { background: transparent; border-color: var(--border-2); border-radius: var(--radius-s); }
+
+  .edit-done, .home-layout-chip, .cloud-badge, .choice, .mail-filter-btn, .contact-auto, .acct-pill, .sched-status, .sched-preset-btn, .keep-btn, .model-suggest,
+  .ref-chip, .tg-searchbar, .tg-pill, .tg-count, .tg-older, .tg-day span, .tg-send, .composer-right .stop-btn, .cal-today-tag, .telem-pill, .prompt-chip { border-radius: var(--radius-s); }
+
+  /* Controls */
+  button:hover:not(:disabled) { background: var(--hover); border-color: var(--border-2); }
+  button:active:not(:disabled) { transform: none; background: var(--active); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.danger { background: transparent; border-color: color-mix(in srgb, var(--bad) 45%, var(--edge)); }
+  button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+  .ui-select { background: var(--raised); border-color: var(--edge); }
+  .ui-select:hover:not(:disabled), .ui-select.open { background: var(--raised); border-color: var(--border-2); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]), textarea { background: var(--raised); border-color: var(--edge); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]):focus, textarea:focus { background: var(--raised); border-color: var(--muted); box-shadow: none; }
+  input[type="checkbox"]:not(.round-check, .notes-check) { background: transparent; border-radius: 2px; }
+  .side-cmd-btn, .side-cmd-btn:hover:not(:disabled) { background: var(--raised); border-color: var(--edge); border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn { border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn:hover:not(:disabled) { background: var(--hover); }
+  .home-prompt, .today-ask, .today-ask:focus-within { background: var(--raised); border-color: var(--edge); border-radius: var(--radius); }
+  .today-ask:focus-within, .home-prompt:focus-within { border-color: var(--muted); }
+
+  /* Chosen: underlined in the accent */
+  .segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters { padding: 0; border-color: transparent; border-radius: 0; background: transparent; }
+  :is(.segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters) > button, .tab { border-radius: 0; }
+  :is(.segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters) > button:is(.active, .on), .tab.active { background: transparent; box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
+  :is(.panel-head, .tabbar):not(.has-glide) > .tab.active { border-color: transparent; box-shadow: inset 0 -2px 0 var(--accent); }
+  .glide { background: transparent; border: 0; border-bottom: 2px solid var(--accent); border-radius: 0 !important; box-shadow: none; }   /* glass.js copies the button's corners */
+  .tab:hover { background: transparent; }
+  .set-nav button { border-radius: 0; }
+  .set-nav button.active, .set-nav button.active:hover:not(:disabled) { background: transparent; font-weight: 600; }
+  .conv-list li.active, .app-list > li.sel, .app-list > li.sel:hover, .folder-list li[aria-selected=true],
+  .side-nav .side-row.active, .side-nav .side-row.active:is(:hover, :active):not(:disabled),
+  :is(.tg-chat, .slk-conv, .code-row).sel, :is(.tg-chat, .slk-conv, .code-row).sel:is(:hover, :active):not(:disabled) { background: var(--active); }
+  .acct-switch { border-color: transparent; background: var(--border-2); }
+  .acct-switch:hover:not(:disabled) { background: var(--border-2); }
+  .acct-switch.active, .acct-switch.active:hover:not(:disabled) { background: var(--accent); }
+  .acct-switch-knob, .acct-switch.active .acct-switch-knob { background: #fffdf7; }
+
+  /* Headings are set, not shouted. */
+  .main-chat .chat-empty h2, .today-hero h2 { font-weight: 500; letter-spacing: -0.01em; }
+  .today-head, .telem-card-title, .set-body h3, .ui-dialog-head { font-weight: 600; }
+
+  /* Chat: what you say is a note in the margin's ink */
+  .main-chat .chat-composer { background: var(--raised); border-radius: var(--radius); }
+  .main-chat .chat-composer:focus-within { border-color: var(--border-2); }
+  .main-chat .send-btn, .main-chat .starter { border-radius: var(--radius-c); }
+  .msg.user .bubble { background: var(--well); border-color: transparent; border-radius: var(--radius); }
+  .card { background: var(--surface); border-radius: var(--radius); }
+  .tg-bubble { border-radius: var(--radius); }
+  .tg-row.out .tg-bubble { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-color: transparent; }
+
+  .today-card, .telem-card, .sg-card, .gh-repo-card, .keep-card, .keep-composer, .proj, .mail-msg { border-radius: var(--radius); }
+  .orb { filter: saturate(0.7); }
+}
+@media (prefers-contrast: more) { :root[data-style="paper"] { --muted: var(--text); --border: var(--border-2); --edge: var(--muted); } }

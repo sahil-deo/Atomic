@@ -17,7 +17,7 @@ ACCENTS = {"atomic": "#5a5cf0", "blue": "#3b6fe0", "teal": "#11867f", "green": "
 FONTS = {"inter": "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "system": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", "serif": "Georgia, 'Times New Roman', serif",
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
 MODES = ("light", "dark", "auto")
-STYLES = ("glass", "matte", "brutal")   # the design; each but glass is a file in web/css/themes
+STYLES = ("glass", "matte", "brutal", "terminal", "paper")   # the design; each but glass is a file in web/css/themes
 BACKDROPS = ("flat", "gradient")
 PANEL_GAPS = ("flush", "tight", "airy")
 SIDEBAR_WIDTHS = ("compact", "normal", "wide")

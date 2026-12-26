@@ -5,6 +5,7 @@
   {"text": "switch to the calendar tab", "tool": "ui_focus_panel", "args": {"panel": "calendar"}},
   {"text": "move calendar into a tab with files", "tool": "ui_move_panel", "args": {"panel": "calendar", "where": "tab", "of": "files"}},
   {"text": "switch to dark mode", "tool": "ui_theme", "args": {"mode": "dark"}},
+  {"text": "switch the app to the paper theme", "tool": "ui_theme", "args": {"style": "paper"}},
   {"text": "use the matte theme", "tool": "ui_theme", "args": {"style": "matte"}},
   {"text": "make the accent colour green", "tool": "ui_theme", "args": {"accent": "green"}},
   {"text": "make the text bigger, size 16", "tool": "ui_theme", "args": {"font_size": 16}},

@@ -264,7 +264,7 @@ def ui_group(srv) -> Group:
         ModelTool("ui_save_layout", "Save the current layout under a name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", save_layout),
         ModelTool("ui_open_layout", "Open a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", open_layout),
         ModelTool("ui_delete_layout", "Delete a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", delete_layout),
-        ModelTool("ui_theme", "Change the design style (glass, matte or brutal), colours, font, text size, corners or light and dark mode.",
+        ModelTool("ui_theme", "Change the design style (glass, matte, brutal, terminal or paper), colours, font, text size, corners or light and dark mode.",
                   {"properties": {"style": {"type": "string", "enum": list(STYLES)}, "mode": {"type": "string", "enum": list(MODES)}, "accent": {"type": "string", "enum": list(ACCENTS)},
                                   "font": {"type": "string", "enum": list(FONTS)}, "font_size": {"type": "integer"},
                                   "radius": {"type": "integer"}}}, "ui", theme),

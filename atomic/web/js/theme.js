@@ -5,9 +5,11 @@ import { themeFade } from "./fx.js";
 
 export const ACCENTS = { atomic: "#b85c38", blue: "#3b668c", teal: "#2b7a73", green: "#3d7a4f", amber: "#a67028", orange: "#b85c38", red: "#b04646",
   pink: "#a64d73", purple: "#6d598a", graphite: "#585b63" };
-export const STYLES = { glass: "Glass", matte: "Matte", brutal: "Neo-brutalism" };
+export const STYLES = { glass: "Glass", matte: "Matte", brutal: "Neo-brutalism", terminal: "Terminal", paper: "Paper" };
 const FONTS = { inter: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", serif: "Georgia, 'Times New Roman', serif",
   mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", rounded: "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif" };
+// Set in place of Inter, the font nobody chose. Any other font the owner picks is kept.
+const OWN_FONT = { terminal: FONTS.mono, paper: "'Iowan Old Style', Charter, Palatino, 'Palatino Linotype', Georgia, serif" };
 const SIDEBAR_W = { compact: "190px", normal: "240px", wide: "300px" };
 const GAPS = { flush: ["0px", "1px"], tight: ["8px", "8px"], airy: ["12px", "12px"] };
 
@@ -43,6 +45,9 @@ function vivid(pick, dark) {
   const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
   // Neo-brutalism paints in flat, loud colour under black outlines.
   if (document.documentElement.dataset.style === "brutal") return { hue, sat: Math.min(sat * 2.1, 0.92), light: 0.64 };
+  const style = document.documentElement.dataset.style;
+  if (style === "terminal") return { hue, sat: Math.min(sat * 1.7, 0.85), light: dark ? 0.62 : 0.38 };
+  if (style === "paper") return { hue, sat: Math.min(sat * 1.15, 0.6), light: dark ? 0.6 : 0.4 };   // ink, not light
   return { hue, sat: Math.min(sat * 1.45, dark ? 0.8 : 0.74), light: dark ? 0.6 : 0.45 };
 }
 
@@ -63,7 +68,7 @@ export function applyPrefs(prefs) {
   root.dataset.accent = level;
   root.style.setProperty("--accent", accentColor(acc, level, dark));
   root.style.setProperty("--on-accent", onAccent(acc, level, dark));
-  root.style.setProperty("--font", FONTS[t.font] || FONTS.inter);
+  root.style.setProperty("--font", (t.font !== "inter" && FONTS[t.font]) || OWN_FONT[style] || FONTS.inter);
   root.style.setProperty("--fs", `${t.font_size || 14}px`);
   root.style.setProperty("--rs", (t.radius ?? 8) / 8);
   root.style.setProperty("--side-w", SIDEBAR_W[t.sidebar_width] || SIDEBAR_W.normal);
@@ -74,5 +79,7 @@ export function applyPrefs(prefs) {
 }
 
 export function watchSystem(getPrefs) {
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyPrefs(getPrefs()));
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (!matchMedia("print").matches) applyPrefs(getPrefs());   // browsers report light while printing
+  });
 }

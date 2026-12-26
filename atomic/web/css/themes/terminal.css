@@ -1,0 +1,144 @@
+/* Terminal: one screen of monospaced text ruled into panes. The phosphor is the accent, and what is chosen is shown in
+   reverse video. Laid over app.css. Everything is inside :where(), so a rule here is exactly as strong as the one it
+   replaces and wins only by coming later. An image token (--sheen, --gleam, --tint) must stay a gradient: app.css stacks them. */
+
+:root[data-style="terminal"] {
+  --bg: #f2f4ef;
+  --paper: #f8faf6;
+  --sheet: var(--paper);
+  --float: var(--paper);
+  --side: var(--paper);
+  --surface: var(--paper);
+  --surface2: var(--paper);
+  --glass: var(--paper);
+  --glass-card: var(--paper);
+  --glass-strong: var(--paper);
+  --glass-subtle: var(--well);
+  --text: oklch(from var(--accent) 0.27 min(c, 0.03) h);
+  --muted: oklch(from var(--accent) 0.48 min(c, 0.03) h);
+  --well: color-mix(in srgb, var(--text) 6%, var(--paper));
+  --hover: color-mix(in srgb, var(--accent) 13%, var(--paper));
+  --active: color-mix(in srgb, var(--accent) 21%, var(--paper));
+  --border: color-mix(in srgb, var(--text) 17%, var(--paper));
+  --border-2: color-mix(in srgb, var(--text) 38%, var(--paper));
+  --line: color-mix(in srgb, var(--text) 30%, var(--paper));
+  --edge: var(--border-2);
+  --raised: var(--paper);
+  --scrim: rgba(20, 24, 18, 0.35);
+  --shadow: 0 0 0 1px var(--border-2), 0 16px 36px -14px rgba(0, 0, 0, 0.3);
+  color-scheme: light;
+
+  --sheen: linear-gradient(var(--raised), var(--raised));
+  --gleam: linear-gradient(transparent, transparent);
+  --tint: linear-gradient(var(--accent), var(--accent));
+  --rib: transparent;
+  --rim: 0 0 transparent;
+  --rim-deep: 0 0 transparent;
+  --rim-well: 0 0 transparent;
+  --rim-tint: 0 0 transparent;
+  --lift: 0 0 transparent;
+  --glow-lift: 0 0 transparent;
+  --card-shadow: 0 0 transparent;
+  --accent-glow: transparent;
+  --frost: none;
+  --ease-liquid: var(--ease-smooth);
+  --island-r: calc(2px * var(--rs));
+  --radius: calc(2px * var(--rs));
+  --radius-s: calc(1px * var(--rs));
+  --radius-c: calc(2px * var(--rs));
+}
+:root[data-style="terminal"][data-theme="dark"] {
+  --bg: #070908;
+  --paper: #0b0e0c;
+  --text: oklch(from var(--accent) 0.88 min(c, 0.032) h);
+  --muted: oklch(from var(--accent) 0.67 min(c, 0.03) h);
+  --ok: #57d98a;
+  --bad: #ff7b72;
+  --warn: #f0c04f;
+  --link: #79c7ee;
+  --scrim: rgba(0, 0, 0, 0.66);
+  --shadow: 0 0 0 1px var(--border-2), 0 18px 40px -12px #000000;
+  color-scheme: dark;
+}
+:root[data-style="terminal"][data-panel-gap="flush"] { --island-r: 0px; }
+
+:where(:root[data-style="terminal"]) {
+  body { caret-color: var(--accent); }
+
+  /* Shell */
+  .sidebar, .statusbar { background: var(--paper); }
+  .statusbar { min-height: 40px; }
+  .side-label::before, .set-body h3::before { content: "# "; color: var(--accent); }
+  .panel-head { margin: 0; padding: 4px 6px; min-height: 40px; border-radius: 0; background: transparent; border-bottom: 1px solid var(--line); }
+  .panel.focused, .tabs:has(.panel.focused) { border-color: var(--border-2); }
+  .status-dot, .status-dot.on, .side-open-dot, .bell-count { border-radius: 0; box-shadow: none; }
+  .toast, .jump-latest, .drop-float, .drag-ghost, .voice-pill, .badge, .wb-bar, .ui-menu, .layout-pop, .cal-detail, .slk-suggest,
+  .ui-dialog, .bar, .settings-modal, .prompt-modal, .app-acct-modal, .keep-modal { border-radius: var(--radius); }
+  .edit-done, .home-layout-chip, .cloud-badge, .choice, .mail-filter-btn, .contact-auto, .acct-pill, .sched-status, .sched-preset-btn, .keep-btn, .model-suggest,
+  .ref-chip, .tg-searchbar, .tg-pill, .tg-count, .tg-older, .tg-day span, .tg-send, .composer-right .stop-btn, .cal-today-tag, .telem-pill, .prompt-chip { border-radius: var(--radius); }
+  .jump-latest, .wb-bar { box-shadow: none; }
+  .badge { background: transparent; border-color: var(--border-2); }
+
+  /* Controls */
+  button { transition: none; }
+  button:hover:not(:disabled) { background: var(--hover); border-color: var(--border-2); }
+  button:active:not(:disabled) { transform: none; background: var(--active); }
+  button.primary:hover:not(:disabled) { background: var(--text); border-color: var(--text); color: var(--paper); filter: none; }
+  button.danger { background: transparent; border-color: color-mix(in srgb, var(--bad) 55%, var(--paper)); }
+  button.danger:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--paper); }
+  button:focus-visible, input[type="checkbox"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .ui-select { background: transparent; border-color: var(--border-2); }
+  .ui-select:hover:not(:disabled), .ui-select.open { background: var(--hover); border-color: var(--border-2); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]), textarea { background: transparent; border-color: var(--border-2); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]):focus, textarea:focus { background: transparent; border-color: var(--accent); box-shadow: none; }
+  input[type="checkbox"]:not(.round-check, .notes-check) { background: transparent; border-color: var(--border-2); border-radius: 0; }
+  .notes-check, .round-check { border-radius: 0; }
+  .side-cmd-btn, .side-cmd-btn:hover:not(:disabled) { background: transparent; border-color: var(--border-2); border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn { border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn:hover:not(:disabled) { background: var(--hover); }
+  .home-prompt, .today-ask, .today-ask:focus-within { background: transparent; border-color: var(--border-2); border-radius: var(--radius); }
+  .today-ask:focus-within, .home-prompt:focus-within { border-color: var(--accent); }
+  .theme-swatch, .theme-color-picker { border-radius: 0; }
+  .theme-color-picker::-webkit-color-swatch { border-radius: 0; }
+
+  /* Chosen: reverse video */
+  .segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters { padding: 0; border-color: var(--border-2); border-radius: var(--radius-c); background: transparent; }
+  :is(.segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters) > button, .tab, .set-nav button { border-radius: 0; }
+  .glide { background: var(--text); border-color: transparent; }
+  :is(.segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters) > button:is(.active, .on), .tab.active, .set-nav button.active, .set-nav button.active:hover:not(:disabled) { background: var(--text); color: var(--paper); font-weight: 600; }
+  .tab.active .tab-x:hover { background: color-mix(in srgb, var(--paper) 25%, transparent); color: var(--paper); }
+  :is(.panel-head, .tabbar):not(.has-glide) > .tab.active { border-color: transparent; }
+  .ui-menu-item, .slk-option { border-radius: 0; }
+  .ui-menu-item:is(:hover, .active):not(:disabled), .bar-list li.sel, .slk-option.sel { background: var(--text); color: var(--paper); }
+  :is(.ui-menu-item:is(:hover, .active):not(:disabled), .bar-list li.sel, .slk-option.sel) :is(*, .bar-item-main .icon, .ui-menu-hint) { color: inherit; }
+  .bar-list li.sel kbd { background: transparent; border-color: currentColor; }
+  .conv-list li.active, .app-list > li.sel, .app-list > li.sel:hover, .folder-list li[aria-selected=true],
+  .side-nav .side-row.active, .side-nav .side-row.active:is(:hover, :active):not(:disabled),
+  :is(.tg-chat, .slk-conv, .code-row).sel, :is(.tg-chat, .slk-conv, .code-row).sel:is(:hover, :active):not(:disabled) { background: var(--active); box-shadow: inset 2px 0 0 var(--accent); }
+  .acct-switch { border-color: var(--border-2); border-radius: 0; background: transparent; }
+  .acct-switch:hover:not(:disabled) { background: transparent; border-color: var(--border-2); }
+  .acct-switch.active, .acct-switch.active:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+  .acct-switch-knob { border-radius: 0; background: var(--text); }
+  .acct-switch.active .acct-switch-knob { background: var(--on-accent); }
+
+  /* Chat: a prompt with a block cursor */
+  .main-chat .chat-empty h2, .today-hero h2 { font-weight: 600; letter-spacing: -0.04em; }
+  .main-chat .chat-empty h2::before { content: "> "; color: var(--accent); }
+  .main-chat .chat-empty h2::after { content: ""; display: inline-block; width: .55em; height: 1em; margin-left: .25em; vertical-align: -.14em; background: var(--accent); animation: termBlink 1.1s steps(1) infinite; }
+  .main-chat .chat-composer { background: var(--paper); border-radius: var(--radius); }
+  .main-chat .chat-composer:focus-within { border-color: var(--accent); }
+  .main-chat .send-btn, .main-chat .starter { border-radius: var(--radius-c); }
+  .msg.user .bubble { background: var(--well); border: 0; border-left: 2px solid var(--accent); border-radius: 0; }
+  .card { background: var(--surface); border-radius: var(--radius); }
+  .tg-bubble { border-color: var(--border); border-radius: var(--radius); }
+  .tg-row.out .tg-bubble { background: var(--hover); border-color: transparent; }
+  .mail-avatar, .slk-avatar, .tg-avatar { border-radius: 0; }
+
+  .today-card, .telem-card, .sg-card, .gh-repo-card, .keep-card, .keep-composer, .proj, .mail-msg { border-radius: var(--radius); }
+  .telem-bar-track, .telem-bar-fill, .telem-col-bar { border-radius: 0; }
+  .cal-day.today .cal-num, .cal-tg-dayhead.today .cal-num { border-radius: 0; }
+  .settings-modal-head, .set-nav { background: transparent; }
+}
+@keyframes termBlink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { :where(:root[data-style="terminal"]) .main-chat .chat-empty h2::after { animation: none; } }
+@media (prefers-contrast: more) { :root[data-style="terminal"] { --muted: var(--text); --border: var(--border-2); } }

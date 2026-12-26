@@ -120,8 +120,31 @@ try {
     await see(`document.querySelector('${S} img')?.naturalWidth === 1`, "the dropped picture is not on the slide");
     assert(await until(() => readFileSync(file, "utf8").includes("  - nested\n\n![my dot](images/my-dot.png)\n\n---"), 4000), `the picture is in the wrong place:\n${readFileSync(file, "utf8")}`);
 
-    // Something else changes the file.
+    // A theme is kept in the file and shown on every slide.
     await press("Slides");
+    await on(`${P} [aria-label="Presentation actions"]`, "e.click()");
+    await on('.ui-menu [data-value="theme"]', "e.click()");
+    await see(`document.querySelector('.ui-menu .selected')?.textContent === 'Match app'`, "the theme menu did not open");
+    await shot("theme-menu");
+    await on('.ui-menu [data-value="paper"]', "e.click()");
+    await see(`document.querySelectorAll('${P} .deck-slide[data-deck="paper"]').length === 6`, "the slide theme was not applied");
+    assert(readFileSync(file, "utf8").startsWith("---\ntheme: paper\n---\n"), "the theme is not in the file");
+    await at("2 / 5");
+    await shot("paper");
+
+    // PDF: the print window gets one slide to a page.
+    await page.ev("window.print = () => { window.printed = true; }, true");
+    await on(`${P} [aria-label="Presentation actions"]`, "e.click()");
+    await on('.ui-menu [data-value="pdf"]', "e.click()");
+    await see("window.printed", "the print window was not opened");
+    const pdf = Buffer.from((await page.send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true })).result.data, "base64");
+    if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/presentations.pdf`, pdf);
+    const pages = pdf.toString("latin1").match(/\/Type\s*\/Page\b(?!s)/g)?.length;
+    assert(pages === 5, `the PDF has ${pages} pages, not 5`);
+    await page.ev("window.dispatchEvent(new Event('afterprint')), true");
+    await see("!document.querySelector('.deck-print, .deck-printing')", "the print pages were left behind");
+
+    // Something else changes the file.
     await json("/api/apps/presentations/call/edit_slide", "POST", { args: { presentation: "talk.md", slide: 2, text: "## Changed outside" } });
     await see(`document.querySelector('${S} h2')?.textContent === 'Changed outside'`, "a change from outside was not shown");
     await at("2 / 5");

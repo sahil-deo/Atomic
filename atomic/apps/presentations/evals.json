@@ -5,5 +5,6 @@
   {"text": "go to slide 4 of the roadmap deck", "tool": "presentations_open_presentation", "args": {"presentation": "roadmap", "slide": 4}},
   {"text": "what does my onboarding presentation say?", "tool": "presentations_read_presentation", "args": {"presentation": "onboarding"}},
   {"text": "add a slide saying Thank you to the roadmap presentation", "tool": "presentations_add_slide", "args": {"presentation": "roadmap", "text": "thank you"}},
-  {"text": "remove slide 2 from the pitch deck", "tool": "presentations_remove_slide", "args": {"presentation": "pitch", "slide": 2}}
+  {"text": "remove slide 2 from the pitch deck", "tool": "presentations_remove_slide", "args": {"presentation": "pitch", "slide": 2}},
+  {"text": "use the paper theme for the roadmap presentation", "tool": "presentations_set_slide_theme", "args": {"presentation": "roadmap", "theme": "paper"}}
 ]

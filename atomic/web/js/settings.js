@@ -248,7 +248,7 @@ function render(el, ctx) {
         onchange: ({ value }) => saveTheme({ sidebar_width: value }),
       });
       const fontSel = uiSelect({
-        options: [{ value: "inter", label: "Inter" }, { value: "system", label: "System" }, { value: "serif", label: "Serif" }, { value: "mono", label: "Mono" }, { value: "rounded", label: "Rounded" }],
+        options: [{ value: "inter", label: "Default" }, { value: "system", label: "System" }, { value: "serif", label: "Serif" }, { value: "mono", label: "Mono" }, { value: "rounded", label: "Rounded" }],
         value: t.font || "inter",
         ariaLabel: "Font",
         onchange: ({ value }) => saveTheme({ font: value }),

@@ -86,6 +86,27 @@ async def test_change_slides(srv, tmp_path):
         await call(srv, "remove_slide", {"presentation": "talk.md", "slide": 1})
 
 
+async def test_slide_theme(srv, tmp_path):
+    f = tmp_path / "shared" / "talk.md"
+    f.write_bytes(b"# A\r\n## B\r\n")
+    look = lambda theme: call(srv, "set_slide_theme", {"presentation": "talk.md", "theme": theme})
+    await look("auto")
+    assert f.read_bytes() == b"# A\r\n## B\r\n"
+    await look("paper")
+    assert f.read_bytes() == b"---\r\ntheme: paper\r\n---\r\n\r\n# A\r\n## B\r\n"
+    d = await call(srv, "load", {"path": str(f)})
+    assert d["theme"] == "paper" and [s["title"] for s in d["slides"]] == ["A", "B"]
+    await call(srv, "edit_slide", {"presentation": "talk.md", "slide": 2, "text": "# C"})
+    await look("bold")
+    assert parse(f.read_text())["theme"] == "bold" and f.read_text().count("theme:") == 1
+    f.write_text("---\ntitle: T\n---\n# A\n")
+    await look("dark")
+    assert f.read_text() == "---\ntitle: T\ntheme: dark\n---\n# A\n"
+    assert parse("---\ntheme: gaia\n---\n# A")["theme"] == "auto"    # another tool's theme
+    with pytest.raises(ToolError, match="not one of"):
+        await look("neon")
+
+
 async def test_panel_save_and_pictures(srv, tmp_path):
     made = await call(srv, "new_presentation", {"title": "Trip"})
     d = await call(srv, "load", {"path": made["path"]})

@@ -59,7 +59,7 @@ An editor with tabs, splits, search and live errors. The assistant can read, sea
 
 ### Notes and to-dos
 
-Cards with colors and checklists, and to-dos with reminders in plain words such as "every Sunday at 10am". There are three themes, Glass, Matte and Neo-brutalism, each in light and dark.
+Cards with colors and checklists, and to-dos with reminders in plain words such as "every Sunday at 10am". There are five themes, Glass, Matte, Neo-brutalism, Terminal and Paper, each in light and dark.
 
 ![Notes and to-dos side by side in the light theme](Docs/images/notes-light.webp)
 

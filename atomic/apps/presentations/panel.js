@@ -1,15 +1,19 @@
-// Presentations panel: the decks (markdown files), one slide at a time, an editor with a live slide, and presenting.
+// Presentations panel: the decks (markdown files), one slide at a time, an editor with a live slide, presenting and PDF.
 //
 // The slides arrive as HTML the core has already made safe (core/markdown.py). Pictures kept beside the deck come
 // with data-src and links to other files with data-link; both are filled in here.
 
+// The ids are THEMES in app.py; the looks are .deck-slide[data-deck] in app.css.
+const THEMES = { auto: "Match app", light: "Light", dark: "Dark", paper: "Paper", terminal: "Terminal", bold: "Bold" };
+
 export function render(el, ctx) {
   const { h, icon } = ctx;
   let decks = [];
-  let deck = null;          // {path, text, modified, exact, title, slides}
+  let deck = null;          // {path, text, modified, exact, title, theme, slides}
   let at = 0;               // the slide shown, from 0
   let editing = false;
   let dirty = false;
+  let printing = null;      // ends the PDF export under way
   let show = null;          // the running presentation: {draw, close}
   let turn = 0;             // which open() is the latest
   let saveTimer = null;
@@ -30,6 +34,7 @@ export function render(el, ctx) {
   const fail = (e) => ctx.toast(e.message, true);
   const fileName = (path) => path.split(/[\\/]/).pop();
   const count = (n) => `${n} slide${n === 1 ? "" : "s"}`;
+  const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
   const slug = (text) => text.toLowerCase().trim().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s/g, "-");
 
   // ---- one slide
@@ -68,6 +73,8 @@ export function render(el, ctx) {
 
   const sizes = new ResizeObserver((all) => all.forEach((x) => fit(x.target)));
 
+  const look = () => (deck && deck.theme !== "auto" ? deck.theme : null);
+
   function slideEl(slide) {
     const body = h("div", { class: "deck-body", html: slide?.html || "" });
     const kids = [...body.children];
@@ -87,7 +94,7 @@ export function render(el, ctx) {
       follow(a.dataset.link);
     });
     sizes.observe(body);
-    return h("div", { class: "deck-slide" }, body);
+    return h("div", { class: "deck-slide", "data-deck": look() }, body);
   }
 
   function swap(box, ...slides) {
@@ -95,14 +102,19 @@ export function render(el, ctx) {
     box.replaceChildren(...slides);
   }
 
+  function slideFor(anchor) {
+    const want = slug(anchor);
+    const to = deck.slides.findIndex((s) => [...h("div", { html: s.html }).querySelectorAll("h1,h2,h3,h4,h5,h6")].some((x) => slug(x.textContent) === want));
+    return to < 0 && /^(slide-?)?\d+$/.test(want) ? Number(want.replace(/\D/g, "")) - 1 : to;
+  }
+
   /** A link inside the deck (#3 or #a-heading), to another markdown file, or to any other file. */
   function follow(link) {
     let [file, anchor = ""] = link.split("#");
-    try { file = decodeURIComponent(file); anchor = decodeURIComponent(anchor); } catch { /* as written */ }
+    file = decode(file);
+    anchor = decode(anchor);
     if (!file) {
-      const want = slug(anchor);
-      let to = deck.slides.findIndex((s) => [...h("div", { html: s.html }).querySelectorAll("h1,h2,h3,h4,h5,h6")].some((x) => slug(x.textContent) === want));
-      if (to < 0 && /^(slide-?)?\d+$/.test(want)) to = Number(want.replace(/\D/g, "")) - 1;
+      const to = slideFor(anchor);
       if (deck.slides[to]) go(to);
       else ctx.toast(`No slide is called ${anchor || "that"}.`, true);
       return;
@@ -127,12 +139,16 @@ export function render(el, ctx) {
   const modes = h("div", { class: "segmented" },
     h("button", { type: "button", onclick: () => setEditing(false) }, "Slides"),
     h("button", { type: "button", onclick: () => setEditing(true) }, "Edit"));
-  const ACTIONS = { picture: () => pick.click(), ask: () => ctx.reference(), rename, remove };
+  const ACTIONS = { theme: pickTheme, pdf: exportPdf, picture: () => pick.click(), ask: () => ctx.reference(), rename, remove };
   const more = ctx.uiSelect({
     icon: "more", iconOnly: true, actionLabel: "Actions", title: "Presentation actions", ariaLabel: "Presentation actions",
-    options: [{ value: "picture", label: "Add a picture", icon: "plus" }, { value: "ask", label: "Ask AI", icon: "at" },
+    options: [{ value: "theme", label: "Slide theme", icon: "sun" }, { value: "pdf", label: "Export as PDF", icon: "save" }, { value: "picture", label: "Add a picture", icon: "plus" }, { value: "ask", label: "Ask AI", icon: "at" },
       { value: "rename", label: "Rename", icon: "edit" }, { value: "remove", label: "Move to trash", icon: "trash" }],
     onchange: ({ value }) => ACTIONS[value](),
+  });
+  const themes = ctx.uiSelect({   // a second menu, opened from the first
+    options: Object.entries(THEMES).map(([value, label]) => ({ value, label })),
+    onchange: ({ value }) => setTheme(value),
   });
   const pick = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, onchange: async () => { await addPictures([...pick.files]); pick.value = ""; } });
   const text = h("textarea", { class: "deck-text", spellcheck: "true", "aria-label": "Markdown", placeholder: "# Title\n\n---\n\n## Next slide" });
@@ -183,6 +199,7 @@ export function render(el, ctx) {
   function drawDeck() {
     name.textContent = deck.title || fileName(deck.path);
     name.title = deck.path;
+    themes.value = deck.theme;
     at = Math.max(0, Math.min(at, deck.slides.length - 1));
     [...modes.children].forEach((b, i) => b.classList.toggle("active", editing === !!i));
     body.classList.toggle("editing", editing);
@@ -198,6 +215,22 @@ export function render(el, ctx) {
     list.replaceChildren(...decks.map((d) => h("li", { class: d.path === deck?.path ? "sel" : "", title: d.path, onclick: () => open(d.path, 0) },
       icon("slides", 14), h("span", { class: "deck-name grow" }, d.title), h("span", { class: "meta" }, count(d.slides)))));
     if (!decks.length) list.append(h("li", { class: "app-empty" }, "No presentations yet. Make one, or ask the assistant for one."));
+  }
+
+  function pickTheme() {
+    const r = more.getBoundingClientRect();
+    themes.openAt(r.left, r.bottom);
+  }
+
+  async function setTheme(theme) {
+    const mine = deck;
+    await save();
+    if (deck !== mine) return;
+    if (!dirty) {   // else it could not be saved, and said why
+      try { await ctx.call("set_slide_theme", { presentation: mine.path, theme }); } catch (e) { fail(e); }
+      if (deck === mine) return open(mine.path, at, true);
+    }
+    themes.value = mine.theme;
   }
 
   // ---- editing
@@ -323,6 +356,7 @@ export function render(el, ctx) {
     const onFull = () => { if (!document.fullscreenElement) show?.close(); };
     show = {
       draw() {
+        if (look()) box.dataset.deck = look(); else delete box.dataset.deck;
         swap(page, slideEl(deck.slides[at]));
         num.textContent = `${at + 1} / ${deck.slides.length}`;
       },
@@ -345,6 +379,46 @@ export function render(el, ctx) {
     box.focus();
     // Without full screen (a browser that refuses it) the slides still fill the window.
     box.requestFullscreen?.().then(() => document.addEventListener("fullscreenchange", onFull), () => {});
+  }
+
+  // ---- PDF
+
+  /** Every slide on a page of its own, handed to the browser's print window, which saves PDFs with real text and links. */
+  async function exportPdf() {
+    if (printing || !deck?.slides.length) return;
+    const title = document.title;
+    const pages = h("div", { class: "deck-print", "aria-hidden": "true" }, ...deck.slides.map((s, i) => {
+      const page = slideEl(s);
+      page.id = `deck-print-${i + 1}`;
+      for (const a of page.querySelectorAll("a[data-link]")) {   // only links within the deck mean something in a PDF
+        const to = a.dataset.link.startsWith("#") ? slideFor(decode(a.dataset.link.slice(1))) : -1;
+        if (deck.slides[to]) a.setAttribute("href", `#deck-print-${to + 1}`); else a.removeAttribute("href");
+      }
+      return page;
+    }));
+    const paper = h("style", {}, "@page { size: 1280px 720px; margin: 0; }");
+    const done = printing = () => {
+      printing = null;
+      removeEventListener("afterprint", done);
+      document.body.classList.remove("deck-printing");
+      document.title = title;
+      swap(pages);
+      pages.remove();
+      paper.remove();
+    };
+    const named = deck.title || fileName(deck.path);
+    document.body.append(pages);
+    const ready = () => [...pages.querySelectorAll("img")].every((x) => x.getAttribute("src") && x.complete);
+    for (let n = 0; n < 150 && !ready(); n++) await new Promise((r) => setTimeout(r, 100));
+    await document.fonts.ready;
+    if (printing !== done) return;   // the panel was closed meanwhile
+    pages.querySelectorAll(".deck-body").forEach(fit);
+    document.head.append(paper);
+    document.body.classList.add("deck-printing");
+    document.title = named;   // the file name the print window offers
+    addEventListener("afterprint", done);
+    ctx.toast("Choose “Save as PDF” in the print window.");
+    window.print();
   }
 
   // ---- files
@@ -456,6 +530,7 @@ export function render(el, ctx) {
     clearTimeout(previewTimer);
     clearTimeout(listTimer);
     show?.close();
+    printing?.();
     sizes.disconnect();
     dropPictures();
   });
