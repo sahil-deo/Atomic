@@ -5,7 +5,7 @@ import difflib
 
 from ..core import layout as L
 from ..core.errors import ToolError
-from ..core.ui import ACCENTS, DENSITY, FONTS, is_settings, MODES, PARTS
+from ..core.ui import ACCENTS, DENSITY, FONTS, is_settings, MODES, PARTS, STYLES
 from . import skills as S
 from .loop import ToolResult
 from .tools import Group, ModelTool
@@ -264,8 +264,8 @@ def ui_group(srv) -> Group:
         ModelTool("ui_save_layout", "Save the current layout under a name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", save_layout),
         ModelTool("ui_open_layout", "Open a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", open_layout),
         ModelTool("ui_delete_layout", "Delete a saved layout by name.", {"properties": {"name": {"type": "string"}}, "required": ["name"]}, "ui", delete_layout),
-        ModelTool("ui_theme", "Change colours, font, text size, density, corners or light and dark mode.",
-                  {"properties": {"mode": {"type": "string", "enum": list(MODES)}, "accent": {"type": "string", "enum": list(ACCENTS)},
+        ModelTool("ui_theme", "Change the design style (glass, matte or brutal), colours, font, text size, density, corners or light and dark mode.",
+                  {"properties": {"style": {"type": "string", "enum": list(STYLES)}, "mode": {"type": "string", "enum": list(MODES)}, "accent": {"type": "string", "enum": list(ACCENTS)},
                                   "font": {"type": "string", "enum": list(FONTS)}, "font_size": {"type": "integer"},
                                   "density": {"type": "string", "enum": list(DENSITY)}, "radius": {"type": "integer"}}}, "ui", theme),
         ModelTool("ui_visibility", "Show or hide the sidebar or status bar.",
@@ -278,7 +278,7 @@ def ui_group(srv) -> Group:
     kw = ("panel", "panels", "app", "apps", "settings", "preferences", "config", "launch", "chat",
           "layout", "layouts", "open", "close", "put", "place", "focus", "switch", "activate", "bring", "move", "left", "right", "top", "bottom",
           "side", "split", "tab", "tabs", "except", "others", "float", "floating", "dock", "undock", "maximize", "maximise", "unmaximize",
-          "unmaximise", "minimize", "minimise", "fullscreen", "full screen", "theme", "dark", "light", "mode", "colour", "color", "accent",
+          "unmaximise", "minimize", "minimise", "fullscreen", "full screen", "theme", "glass", "matte", "brutal", "brutalism", "brutalist", "dark", "light", "mode", "colour", "color", "accent",
           "font", "bigger", "smaller", "sidebar", "status", "bar", "hide", "show", "key", "shortcut", "bind", "swap", "resize",
           "wider", "narrower", "half", "screen", "save", "restore", "arrange", "tile", "workspace", "window", "windows")
     return Group("ui", "Interface", "Open, close, focus, move, and resize apps and panels (settings, chat, files, etc.), layouts, and theme.", kw, t)

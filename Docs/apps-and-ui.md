@@ -6,6 +6,7 @@ Atomic is a chat and a set of app panels that you arrange as you like. You and t
 
 - [Apps](#apps)
 - [Panels and layouts](#panels-and-layouts)
+- [Themes](#themes)
 - [Approvals and undo](#approvals-and-undo)
 - [Notifications](#notifications)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -22,6 +23,7 @@ Atomic is a chat and a set of app panels that you arrange as you like. You and t
 | **Calendar** | Day, week, month and agenda views across your Google accounts. Create and edit events, invite people and add Meet links. |
 | **Files** | Browse and search your folders. Reads PDFs, images, Word documents, slides, spreadsheets and CSVs, and gets text out of scans offline. |
 | **Presentations** | Slides written in markdown. See [below](#presentations). |
+| **Whiteboard** | A canvas for drawings and diagrams, by hand or by describing them. See [below](#whiteboard). |
 
 ![Notes and to-dos in the light theme](images/notes-light.webp)
 
@@ -66,6 +68,19 @@ A presentation is a markdown file in the `Presentations` folder, or any `.md` fi
 
 ![A slide with its speaker notes](images/presentations.webp)
 
+### Whiteboard
+
+Draw with the tools at the top: shapes, arrows, lines, a pen and text. What you draw is saved by itself.
+
+- An arrow that starts or ends on a shape stays attached when the shape moves. Double-click a shape or an arrow to write on it.
+- Scroll to move around, and hold `⌘` or `Ctrl` while scrolling to zoom. The percentage fits the drawing to the panel.
+- Each tool's key is in its tooltip. `⌘Z` undoes on the canvas, `⌘D` duplicates, `Delete` removes, and holding `Shift` keeps proportions.
+- The `⋯` menu tidies a diagram, renames, duplicates or deletes the drawing, and downloads it as PNG or SVG.
+
+Or ask: "draw a system design for a URL shortener", "add a queue between the API and the worker", "make the database red". Boxes of a diagram are placed for you. When the assistant changes a drawing, what you drew stays, and **Undo** in the chat takes its change back.
+
+![A system design drawn from a description](images/whiteboard.webp)
+
 ## Panels and layouts
 
 ### Open and arrange
@@ -88,6 +103,18 @@ A presentation is a markdown file in the `Presentations` folder, or any `.md` fi
 | Right | Search, Open panel, Layouts, Refresh data, notifications and Settings |
 
 Animations are skipped when your system asks for reduced motion.
+
+## Themes
+
+Pick one in **Settings → General → Appearance**, or ask: "use the matte theme".
+
+| Theme | Look |
+|---|---|
+| **Glass** | Liquid glass that bends what is behind it. The default. |
+| **Matte** | Minimal: flat neutral surfaces and thin lines. |
+| **Neo-brutalism** | Thick outlines, hard shadows and loud color. The page takes your accent. |
+
+Each has a light and a dark mode, and keeps your accent, font, density and corner radius. **Background** gradients are for Glass only.
 
 ## Approvals and undo
 

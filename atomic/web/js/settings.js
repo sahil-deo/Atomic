@@ -10,7 +10,7 @@ import { keyName, currentLeader, effectiveKeys, effectiveLeaderKeys } from "./ke
 import { modelForm } from "./model-form.js";
 import { projectChooser } from "./projects.js";
 import { state, on, emit, load, save as store } from "./store.js";
-import { ACCENTS, applyPrefs, accentColor } from "./theme.js";
+import { ACCENTS, STYLES, applyPrefs, accentColor } from "./theme.js";
 
 const SECTIONS = [
   ["general", "General"], ["models", "Models"], ["personalize", "Personalize"], ["projects", "Projects"], ["mcp", "MCP servers"], ["accounts", "Accounts"],
@@ -195,6 +195,18 @@ function render(el, ctx) {
           emit("prefs-changed");
         } catch (e) { toast(e.message, true); }
       };
+      // Each choice is a small picture of the theme, so it looks the same whichever one is on.
+      const styleNow = STYLES[t.style] ? t.style : "glass";
+      const stylePick = h("div", { class: "style-pick", role: "group", "aria-label": "Theme" }, ...Object.entries(STYLES).map(([id, name]) =>
+        h("button", {
+          type: "button", class: "style-opt", "data-look": id, "aria-pressed": String(id === styleNow),
+          onclick: async () => {
+            for (const b of stylePick.children) b.setAttribute("aria-pressed", String(b.dataset.look === id));
+            await saveTheme({ style: id });
+            backdropField.hidden = id !== "glass";
+            drawSwatches();
+          },
+        }, h("span", { class: "style-mini", "aria-hidden": "true" }, h("i"), h("b"), h("u")), h("span", {}, name))));
       const modeSel = uiSelect({
         options: [{ value: "auto", label: "Auto" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }],
         value: t.mode || "auto",
@@ -213,6 +225,8 @@ function render(el, ctx) {
         ariaLabel: "Background",
         onchange: ({ value }) => saveTheme({ backdrop: value }),
       });
+      const backdropField = field("Background", backdropSel);
+      backdropField.hidden = styleNow !== "glass";   // only glass has something to show through
       const gapSel = uiSelect({
         options: [
           { value: "flush", label: "Flush (0px)" },
@@ -329,12 +343,13 @@ function render(el, ctx) {
       const parts = {
         appearance: () => [
           h("h3", {}, "Appearance"),
+          group("Theme", stylePick),
           h("div", { class: "grid2" },
             field("Mode", modeSel),
             field("Density", densSel),
             field("Font size (px)", fontSize),
             field("Font", fontSel)),
-          group("Colour", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Accent level", accentLevelSel), field("Background", backdropSel)), swatches)),
+          group("Colour", h("div", { class: "col" }, h("div", { class: "grid2" }, field("Accent level", accentLevelSel), backdropField), swatches)),
           h("details", { class: "proj set-advanced" },
             h("summary", {}, "Advanced appearance"),
             h("div", { class: "grid2" },

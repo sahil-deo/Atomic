@@ -34,7 +34,7 @@ export async function render(el, ctx) {
   });
   // Light and dark, or a new accent, while it is open.
   const themeWatch = new MutationObserver(() => { term.options.theme = colours(); });
-  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style", "style"] });
   ctx.onClose(() => themeWatch.disconnect());
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);

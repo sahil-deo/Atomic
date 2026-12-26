@@ -169,6 +169,12 @@ const SCRIPT = [
   ["remind me to send maya", { name: "reminders_add_todo", args: { text: "Send Maya the launch deck", when: "tomorrow at 10am" } },
     "Done. I'll remind you **tomorrow at 10:00** to send Maya the launch deck.\n\nTwo other things are due around then: *Reply to Jonas about route sharing* and *Book the train to Windermere*."],
   ["write the launch steps", { name: "files_write_file", args: { path: "launch-steps.md", text: "# Launch steps\n\n- Beta opens Monday\n- Lead with the offline number: 98%\n- Maya presents the middle part\n- Email the press list at 9:00\n" } }, "Saved."],
+  ["draw a system design", { name: "whiteboard_draw_diagram", args: { title: "Route sharing", boxes: [
+    { name: "Phone app", shape: "ellipse" }, { name: "API server", color: "blue" }, { name: "Route cache", shape: "cylinder", color: "red" }, { name: "Routes", shape: "cylinder", color: "orange" },
+    { name: "Upload queue", color: "yellow" }, { name: "Map worker", color: "green" }, { name: "Map tiles", shape: "cylinder", color: "purple" }],
+  arrows: [{ from: "Phone app", to: "API server", label: "HTTPS" }, { from: "API server", to: "Route cache", label: "read" }, { from: "API server", to: "Routes", label: "write" }, { from: "API server", to: "Upload queue", label: "new route" },
+    { from: "Upload queue", to: "Map worker" }, { from: "Map worker", to: "Map tiles", label: "render" }] } },
+    "Here is the design. Phones talk to one **API server**, which reads shared routes from a cache and writes them to the database.\n\nNew routes go through a **queue**, so drawing the map tiles never slows an upload down. Shall I add where sign-in happens?"],
   ["what does hours()", null, "`Route.hours()` estimates walking time in two parts:\n\n1. **Distance** at 4.5 km/h (`WALKING_KMH`)\n2. **Climb**, adding an hour for every 600 m gained. This is Naismith's rule.\n\nSo a 9 km route with 600 m of climb takes about **3 hours**. Descents are ignored.\n\nThe editor also flags `json` as an unused import on line 4. Shall I remove it?"],
 ];
 const model = http.createServer((req, res) => {
@@ -277,6 +283,13 @@ await suite("Screenshots", async (page) => {
     await arrange(panel("presentations"));
     await call("presentations", "open_presentation", { presentation: "Trailmap launch", slide: 2 });
     await sees(".panel-presentations", "What the beta told us");
+  });
+  await shot("whiteboard", async () => {
+    await arrange(split("row", [0.62, panel("whiteboard")], [0.38, panel("chat")]));
+    await newChat("Route sharing design");
+    await say("Draw a system design for sharing routes: phones, an API with a cache and a database, and a queue for map tiles");
+    await sees(".chat-list", "never slows");
+    await sees(".panel-whiteboard .wb-title", "Route sharing");
   });
   await shot("automations", async () => {
     const [rule] = await call("automations", "list_automations", {});

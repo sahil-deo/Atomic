@@ -1,0 +1,133 @@
+/* Matte: minimal. Flat neutral sheets, hairlines instead of shadows, and the accent only on what matters.
+   Laid over app.css. Everything is inside :where(), so a rule here is exactly as strong as the one it replaces and
+   wins only by coming later. An image token (--sheen, --gleam, --tint) must stay a gradient: app.css stacks them. */
+
+:root[data-style="matte"] {
+  --bg: #f3f3f2;
+  --paper: #ffffff;
+  --sheet: #ffffff;
+  --float: #ffffff;
+  --side: #fafaf9;
+  --surface: #ffffff;
+  --surface2: #f6f6f5;
+  --glass: #ffffff;
+  --glass-card: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-subtle: #f6f6f5;
+  --well: #f1f1ef;
+  --hover: #efefed;
+  --active: #e8e8e5;
+  --border: #e6e6e3;
+  --border-2: #d3d3cf;
+  --line: #e2e2df;
+  --edge: #d9d9d5;
+  --text: #1f1f1e;
+  --muted: #666663;
+  --scrim: rgba(20, 20, 19, 0.28);
+  --raised: #ffffff;
+  --shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.2);
+  --focus-line: color-mix(in srgb, var(--accent) 75%, var(--text));
+  color-scheme: light;
+
+  --sheen: linear-gradient(var(--raised), var(--raised));
+  --gleam: linear-gradient(transparent, transparent);
+  --tint: linear-gradient(var(--accent), var(--accent));
+  --rib: transparent;
+  --rim: 0 0 transparent;
+  --rim-deep: 0 0 transparent;
+  --rim-well: 0 0 transparent;
+  --rim-tint: 0 0 transparent;
+  --lift: 0 0 transparent;
+  --glow-lift: 0 0 transparent;
+  --card-shadow: 0 0 transparent;
+  --accent-glow: transparent;
+  --frost: none;
+  --ease-liquid: var(--ease-smooth);
+  --island-r: calc(10px * var(--rs));
+  --radius: calc(7px * var(--rs));
+  --radius-s: calc(5px * var(--rs));
+  --radius-c: calc(7px * var(--rs));
+}
+:root[data-style="matte"][data-theme="dark"] {
+  --bg: #121212;
+  --paper: #1a1a1a;
+  --sheet: #1a1a1a;
+  --float: #202020;
+  --side: #171717;
+  --surface: #1f1f1f;
+  --surface2: #242424;
+  --glass: #1a1a1a;
+  --glass-card: #1a1a1a;
+  --glass-strong: #242424;
+  --glass-subtle: #212121;
+  --well: #262626;
+  --hover: #2a2a2a;
+  --active: #323232;
+  --border: #2a2a2a;
+  --border-2: #3d3d3d;
+  --line: #2a2a2a;
+  --edge: #383838;
+  --text: #e4e4e2;
+  --muted: #9d9d99;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --raised: #2b2b2b;
+  --shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
+:root[data-style="matte"][data-panel-gap="flush"] { --island-r: 0px; }
+
+:where(:root[data-style="matte"]) {
+  /* The bars are part of the page; only panels are sheets. */
+  .sidebar, .statusbar { background: var(--bg); border-color: transparent; }
+  .statusbar { min-height: 42px; }
+  .panel-head { margin: 0; padding: 5px 8px; min-height: 42px; border-radius: 0; background: transparent; border-bottom: 1px solid var(--border); }
+
+  /* Controls */
+  button:hover:not(:disabled) { background: var(--hover); border-color: var(--border-2); }
+  button:active:not(:disabled) { transform: none; background: var(--active); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.danger { background: transparent; border-color: color-mix(in srgb, var(--bad) 40%, var(--edge)); }
+  button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+  .ui-select { background: var(--raised); border-color: var(--edge); }
+  .ui-select:hover:not(:disabled), .ui-select.open { background: var(--raised); border-color: var(--border-2); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]), textarea { background: var(--raised); border-color: var(--edge); }
+  input:not([type="checkbox"], [type="color"], [type="radio"]):focus, textarea:focus { background: var(--raised); border-color: var(--focus-line); box-shadow: none; }
+  input[type="checkbox"]:not(.round-check, .notes-check) { background: transparent; border-radius: 4px; }
+  .side-cmd-btn, .side-cmd-btn:hover:not(:disabled) { background: var(--raised); border-color: var(--edge); border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn { border-radius: var(--radius-c); }
+  .statusbar .voice-center-btn:hover:not(:disabled) { background: var(--hover); }
+  .home-prompt, .today-ask, .today-ask:focus-within { background: var(--raised); border-color: var(--edge); border-radius: calc(var(--radius) * 1.4); }
+  .today-ask:focus-within, .home-prompt:focus-within { border-color: var(--focus-line); }
+  .badge { background: transparent; }
+
+  /* Chosen: a filled strip with one flat tab on it */
+  .segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters { border-radius: var(--radius-c); }
+  :is(.segmented, .cal-seg, .keep-tabs, .sg-tabs, .telem-filters) > button, .tab, .set-nav button { border-radius: max(calc(var(--radius-c) - 2px), 0px); }
+  .tab.active { background: var(--well); font-weight: 560; }
+  .tabbar > .glide, .set-nav > .glide { background: var(--well); border-color: transparent; }
+  :is(.panel-head, .tabbar):not(.has-glide) > .tab.active { border-color: transparent; }
+  .set-nav button.active { background: var(--well); }
+  .acct-switch { border-color: transparent; background: var(--border-2); }
+  .acct-switch:hover:not(:disabled) { background: var(--border-2); }
+  .acct-switch.active, .acct-switch.active:hover:not(:disabled) { background: var(--accent); }
+  .acct-switch-knob { background: #ffffff; }
+  .acct-switch.active .acct-switch-knob { background: var(--on-accent); }
+  :is(.conv-list li, .side-nav .side-row).active, .app-list > li.sel, .app-list > li.sel:hover, :is(.tg-chat, .slk-conv, .code-row).sel, :is(.tg-chat, .slk-conv, .code-row).sel:is(:hover, :active):not(:disabled),
+  .side-nav .side-row.active:is(:hover, :active):not(:disabled) { background: var(--active); }
+
+  /* Chat */
+  .main-chat .chat-composer { background: var(--raised); border-radius: calc(12px * var(--rs)); }
+  .main-chat .chat-composer:focus-within { border-color: var(--border-2); }
+  .main-chat .send-btn { border-radius: calc(9px * var(--rs)); }
+  .main-chat .starter { border-radius: var(--radius-c); }
+  .msg.user .bubble { background: var(--well); border-color: transparent; border-radius: calc(12px * var(--rs)); }
+  .card { background: var(--surface); }
+  .tg-row.out .tg-bubble { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border-color: transparent; }
+
+  /* Floating pieces are the only ones with a shadow. */
+  .ui-dialog, .bar, .settings-modal, .prompt-modal, .app-acct-modal, .keep-modal { border-radius: calc(var(--radius) * 1.6); }
+  .jump-latest, .wb-bar { box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.22); }
+  .settings-modal-head, .set-nav { background: transparent; }
+  .orb { filter: saturate(0.75); }
+}
+@media (prefers-contrast: more) { :root[data-style="matte"] { --muted: var(--text); --border: var(--border-2); --edge: var(--muted); } }

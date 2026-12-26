@@ -130,7 +130,7 @@ export async function render(el, ctx) {
   paint();
   let painting = 0;
   const themeWatch = new MutationObserver(() => { cancelAnimationFrame(painting); painting = requestAnimationFrame(() => { paint(); for (const g of groups) g.editor.updateOptions(look()); }); });
-  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-style", "style"] });
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const look = () => ({ fontSize: Math.max(11, parseFloat(css("--fs")) - 1 || 13), fontFamily: css("--mono") || "monospace" });
 

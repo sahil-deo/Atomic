@@ -82,6 +82,20 @@ const ICONS = {
   arrow_up: "M12 19V5M6 11l6-6 6 6",
   slides: "M3 4h18M5 4v11h14V4M12 15v3M8 21l4-3 4 3",
   sidebar: "M4 5h16v14H4zM9 5v14",
+  shapes: "M12 3l4.5 7.5h-9zM4 14h6.5v6.5H4zM17 14a3.25 3.25 0 1 0 0 6.5 3.25 3.25 0 0 0 0-6.5z",
+  cursor: "M5 4l14 6-6 2.5L10.5 19z",
+  hand: "M8 12V6a1.5 1.5 0 0 1 3 0v5M11 11V4.5a1.5 1.5 0 0 1 3 0V11M14 11V6a1.5 1.5 0 0 1 3 0v8c0 4-2 7-5.5 7S7 19.500 5.500 17L3.700 13.800a1.400 1.400 0 0 1 2.400-1.400L8 15",
+  rect: "M4 6h16v12H4z",
+  ellipse: "M12 5c5 0 9 3.100 9 7s-4 7-9 7-9-3.100-9-7 4-7 9-7z",
+  diamond: "M12 3l9 9-9 9-9-9z",
+  triangle: "M12 4l9 16H3z",
+  cylinder: "M5 6c0-1.700 3.100-3 7-3s7 1.300 7 3v12c0 1.700-3.100 3-7 3s-7-1.300-7-3zM5 6c0 1.700 3.100 3 7 3s7-1.300 7-3",
+  arrow: "M5 19L19 5M10 5h9v9",
+  line: "M5 19L19 5",
+  text: "M5 7V5h14v2M12 5v14M9 19h6",
+  eraser: "M9 19l-5-5L14 4l6 6-9 9zM8.500 9.500l6 6M9 19h11",
+  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
+  minus: "M5 12h14",
 };
 
 /** Clean geometric Atomic mark (24x24, monochrome currentColor). */

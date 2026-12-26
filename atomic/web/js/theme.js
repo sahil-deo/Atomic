@@ -1,9 +1,11 @@
-// Applies theme values from fixed lists to CSS variables. Light and dark come from the same tokens.
+// Applies theme values from fixed lists to CSS variables. Light and dark come from the same tokens. The design is
+// data-style on the root: glass is css/app.css itself, the others are css/themes/<id>.css on top of it.
 
 import { themeFade } from "./fx.js";
 
 export const ACCENTS = { atomic: "#b85c38", blue: "#3b668c", teal: "#2b7a73", green: "#3d7a4f", amber: "#a67028", orange: "#b85c38", red: "#b04646",
   pink: "#a64d73", purple: "#6d598a", graphite: "#585b63" };
+export const STYLES = { glass: "Glass", matte: "Matte", brutal: "Neo-brutalism" };
 const FONTS = { inter: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", system: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", serif: "Georgia, 'Times New Roman', serif",
   mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", rounded: "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif" };
 const DENSITY = { compact: 0.75, normal: 1, comfortable: 1.3 };
@@ -40,6 +42,8 @@ function vivid(pick, dark) {
   if (d) hue = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
   hue = Math.round(((hue * 60) + 360) % 360);
   const sat = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+  // Neo-brutalism paints in flat, loud colour under black outlines.
+  if (document.documentElement.dataset.style === "brutal") return { hue, sat: Math.min(sat * 2.1, 0.92), light: 0.64 };
   return { hue, sat: Math.min(sat * 1.45, dark ? 0.8 : 0.74), light: dark ? 0.6 : 0.45 };
 }
 
@@ -49,11 +53,13 @@ export function applyPrefs(prefs) {
   const root = document.documentElement;
   const dark = t.mode === "dark" || (t.mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   const next = dark ? "dark" : "light";
-  if (root.dataset.theme && root.dataset.theme !== next) themeFade();
+  const style = STYLES[t.style] ? t.style : "glass";
+  if (root.dataset.theme && (root.dataset.theme !== next || root.dataset.style !== style)) themeFade();
+  root.dataset.style = style;
   root.dataset.theme = next;
   root.dataset.panelGap = t.panel_gap || "tight";
   root.dataset.chrome = t.chrome || "full";
-  root.dataset.backdrop = t.backdrop === "gradient" ? "gradient" : "flat";
+  root.dataset.backdrop = style === "glass" && t.backdrop === "gradient" ? "gradient" : "flat";
   const acc = /^#[0-9a-f]{6}$/i.test(t.accent || "") ? t.accent : (ACCENTS[t.accent] || ACCENTS.atomic);
   const level = t.accent_level === "none" ? "none" : "normal";
   root.dataset.accent = level;

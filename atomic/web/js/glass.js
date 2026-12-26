@@ -1,5 +1,6 @@
 // Liquid glass: bends what is behind an element at its rim, and slides one glass pill between the choices of a
-// tab strip. Everything is attached here by class name, so apps only write their usual markup.
+// tab strip. Everything is attached here by class name, so apps only write their usual markup. The other themes keep
+// the pill, drawn flat by their own CSS, and have no lenses.
 
 import { h } from "./dom.js";
 
@@ -7,6 +8,8 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 // Only Chromium draws SVG filters in backdrop-filter. The others still claim support through CSS.supports, so the
 // engine is checked by name; they get the plain frosted look in app.css.
 const canRefract = /Chrome\/\d/.test(navigator.userAgent);
+
+const isGlass = () => (document.documentElement.dataset.style || "glass") === "glass";
 
 /* ---- which elements are glass ---- */
 
@@ -16,7 +19,7 @@ const LENSES = [
   [".glide", { rim: 11, depth: 12, tall: 0.35 }],
   [".chat-composer, .toast, .voice-pill, .jump-latest, .drop-float, .drag-ghost", { rim: 14, depth: 20, frost: 7 }],
   [".sidebar, .statusbar", { rim: 16, depth: 22, frost: 9 }],
-  [".ui-menu, .ui-dialog, .layout-pop, .bar, .settings-modal, .prompt-modal, .app-acct-modal, .popup, .cal-detail, .keep-modal, .slk-suggest, .floating",
+  [".ui-menu, .ui-dialog, .layout-pop, .bar, .settings-modal, .prompt-modal, .app-acct-modal, .popup, .cal-detail, .keep-modal, .slk-suggest, .wb-bar, .floating",
     { rim: 18, depth: 20, frost: 13 }],
 ];
 const ANY_LENS = LENSES.map(([sel]) => sel).join(", ");
@@ -130,6 +133,7 @@ function dropLens(el, lens) {
 const sizes = new ResizeObserver((entries) => {
   for (const { target: el } of entries) {
     const lens = lenses.get(el);
+    if (!isGlass()) continue;
     const size = `${el.offsetWidth}x${el.offsetHeight}`;
     if (!lens || lens.size === size) continue;
     lens.size = size;
@@ -139,7 +143,7 @@ const sizes = new ResizeObserver((entries) => {
     // A big sheet being resized is plain frosted glass until it settles.
     if (lens.filter && el.offsetWidth * el.offsetHeight > 90000) {
       dropLens(el, lens);
-      lens.timer = setTimeout(() => el.isConnected && el.offsetWidth && buildLens(el, lens), 140);
+      lens.timer = setTimeout(() => isGlass() && el.isConnected && el.offsetWidth && buildLens(el, lens), 140);
     } else buildLens(el, lens);
   }
 });
@@ -278,7 +282,7 @@ function makePill(track) {
   attachLens(el);
   around.observe(track);
   settle();
-  return { settle };
+  return { settle, restyle() { width = 0; settle(true); } };   // another theme may only change the corners
 }
 
 /* ---- finding them ---- */
@@ -304,7 +308,30 @@ function scan(root) {
   find(".main-chat > :is(.chat-foot, .chat-list)").forEach((f) => feet.observe(f));
 }
 
+// Another theme was picked: lenses go, or are built again, and every pill takes the new shape.
+let wasGlass = true, lastStyle = "";
+function restyle() {
+  const glass = isGlass(), style = document.documentElement.dataset.style;
+  if (style === lastStyle) return;   // preferences are applied again on every change of any of them
+  lastStyle = style;
+  if (glass !== wasGlass) {
+    wasGlass = glass;
+    document.documentElement.classList.toggle("lens-on", canRefract && glass);
+    for (const el of document.querySelectorAll(ANY_LENS)) {
+      const lens = lenses.get(el);
+      if (!lens) continue;
+      clearTimeout(lens.timer);
+      dropLens(el, lens);
+      lens.size = "";
+      sizes.unobserve(el);
+      sizes.observe(el, { box: "border-box" });   // reports its size again, which builds the lens
+    }
+  }
+  for (const track of document.querySelectorAll(TRACKS)) pills.get(track)?.restyle();
+}
+
 export function install() {
+  wasGlass = isGlass();
   if (canRefract) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("aria-hidden", "true");
@@ -312,9 +339,10 @@ export function install() {
     defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     svg.append(defs);
     document.body.append(svg);
-    document.documentElement.classList.add("lens-on");
+    document.documentElement.classList.toggle("lens-on", wasGlass);
   }
   scan(document.body);
+  new MutationObserver(restyle).observe(document.documentElement, { attributes: true, attributeFilter: ["data-style"] });
   new MutationObserver((records) => {
     const tracks = new Set();
     for (const r of records) {

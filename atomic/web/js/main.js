@@ -602,7 +602,7 @@ function registerCore() {
   R("edit.undo", "Undo the last change", async () => {
     const r = await api.post("/api/undo", {});
     toast({ text: `Undid: ${r.undone}` });
-  }, { when: (e) => !e || !e.target.closest?.("input, textarea, [contenteditable]") });
+  }, { when: (e) => !e || !e.target.closest?.("input, textarea, [contenteditable], [data-own-undo]") });
   R("sidebar.toggle", "Show or hide the sidebar", () => {
     if (layout.isCompact()) { document.body.classList.toggle("show-sidebar"); return; }
     const hidden = new Set(state.prefs.hidden || []);

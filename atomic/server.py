@@ -219,7 +219,7 @@ def create_app(srv: Server | None = None) -> Starlette:
                 if resp is not None:
                     return resp
         html = (WEB / "index.html").read_text("utf-8")
-        html = html.replace("/static/css/app.css", f"/static/css/app.css?v={_BOOT}").replace("/static/js/main.js", f"/static/js/main.js?v={_BOOT}")
+        html = html.replace('.css"', f'.css?v={_BOOT}"').replace("/static/js/main.js", f"/static/js/main.js?v={_BOOT}")
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     async def panel_js(req):

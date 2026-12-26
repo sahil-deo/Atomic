@@ -1,4 +1,4 @@
-/* Atomic: one liquid glass material on everything. A still, lit backdrop shows through panels; anything that floats
+/* Atomic: the glass theme, and the layout every theme shares (css/themes/ holds the others). One liquid glass material on everything. A still, lit backdrop shows through panels; anything that floats
    bends what is behind it (js/glass.js makes the lenses, the "Liquid glass" section below holds the material).
    Colours are tokens on :root; [data-theme=dark] redefines them. New surfaces use these tokens, never a flat colour.
    --accent is set by js/theme.js: ink when accent level is "none", a calm muted hue otherwise. */
@@ -2820,6 +2820,54 @@ body.hide-statusbar .toasts { bottom: calc(var(--pad-ws) + 12px); }
   .deck-main.editing > .deck-side { border-left: 0; border-top: 1px solid var(--border); }
 }
 
+/* whiteboard: the canvas (apps/whiteboard). Drawn colours are --wb-*, so a drawing follows the theme. */
+.panel-whiteboard {
+  --wb-black: #2a2824; --wb-gray: #7c7a74; --wb-red: #c93b37; --wb-orange: #c4661a; --wb-yellow: #a67c00; --wb-green: #2f7d4f;
+  --wb-blue: #2f66b5; --wb-purple: #7a52c0; --wb-pink: #bd4684; --wb-on: #ffffff;
+}
+:root[data-theme="dark"] .panel-whiteboard {
+  --wb-black: #dddcd7; --wb-gray: #9a9891; --wb-red: #ec7a74; --wb-orange: #eb9c5c; --wb-yellow: #dcb848; --wb-green: #62c08d;
+  --wb-blue: #7aaae8; --wb-purple: #b497ec; --wb-pink: #ea8cbd; --wb-on: #17171b;
+}
+.wb { height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.wb-title { max-width: 240px; }
+.wb-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
+  background: radial-gradient(circle, var(--border-2) 1px, transparent 1.4px) var(--gx, 0) var(--gy, 0) / var(--grid, 24px) var(--grid, 24px); }
+.wb-stage > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.wb-stage[data-tool="hand"] { cursor: grab; }
+.wb-stage.panning { cursor: grabbing !important; }
+.wb-stage:not([data-tool="hand"], [data-tool="select"]) { cursor: crosshair; }
+.wb-stage[data-tool="text"] { cursor: text; }
+.wb-stage[data-tool="select"] .wb-el { cursor: move; }
+.wb-hit { fill: none; stroke: transparent; stroke-width: 14px; pointer-events: stroke; }
+.wb-hit.all { pointer-events: all; }
+.wb-el > :not(.wb-hit) { pointer-events: none; }
+.wb-sel { fill: none; stroke: var(--link); stroke-width: 1.5px; pointer-events: none; }
+.wb-sel.goal { stroke-width: 3px; opacity: .7; }
+.wb-marquee { fill: color-mix(in srgb, var(--link) 10%, transparent); stroke: var(--link); pointer-events: none; }
+.wb-handle { fill: var(--paper); stroke: var(--link); stroke-width: 1.5px; cursor: nwse-resize; }
+.wb-handle:is([data-handle="ne"], [data-handle="sw"]) { cursor: nesw-resize; }
+.wb-handle:is([data-handle="start"], [data-handle="end"]) { cursor: crosshair; }
+.wb-edit { position: absolute; padding: 0; margin: 0; border: 0; border-radius: 2px; background: transparent; box-shadow: none; outline: none; resize: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  line-height: 1.3; font-family: var(--font); transform-origin: 0 0; user-select: text; -webkit-user-select: text; }
+.wb-edit:is(:focus, :focus-visible) { border: 0; box-shadow: none; outline: 1px dashed var(--link); outline-offset: 4px; }
+.wb-dock { position: absolute; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; pointer-events: none; }
+.wb-dock.top { top: 10px; }
+.wb-dock.bottom { bottom: 10px; }
+.wb-bar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; padding: 4px; border-radius: min(calc(var(--radius) * 1.8), 22px); pointer-events: auto; cursor: default; }
+.wb-bar[hidden] { display: none; }
+.wb-bar .icon-btn { width: 30px; height: 30px; padding: 0; }
+.wb-bar .icon-btn[aria-pressed="true"] { color: var(--text); background: var(--active); }
+.wb-bar .sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border-2); }
+.wb-swatch::before { content: ""; width: 15px; height: 15px; border-radius: 50%; background: var(--c); }
+.wb-fill::before { content: ""; box-sizing: border-box; width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid currentColor; }
+.wb-fill[data-fill="soft"]::before { background: color-mix(in srgb, currentColor 25%, transparent); }
+.wb-fill[data-fill="solid"]::before { background: currentColor; }
+.wb-width::before { content: ""; width: 15px; height: var(--w); border-radius: 9px; background: currentColor; }
+.wb-zoom { min-width: 48px; padding: 0 4px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.wb-hint { position: absolute; inset: 0; display: grid; place-content: center; padding: 90px 24px; text-align: center; color: var(--muted); pointer-events: none; }
+.wb-hint[hidden] { display: none; }
+
 /* code: the editor app (apps/code) */
 .code-view { display: flex; height: 100%; min-height: 0; }
 .code-view [hidden] { display: none !important; }
@@ -2990,7 +3038,7 @@ button.code-root-name { display: inline-flex; align-items: center; gap: 5px; min
 
 /* Floating glass: bends and frosts what is behind it. */
 .sidebar, .statusbar, .chat-composer, .toast, .voice-pill, .jump-latest, .drop-float, .drag-ghost,
-.ui-menu, .ui-dialog, .layout-pop, .bar, .prompt-modal, .app-acct-modal, .cal-detail, .keep-modal, .slk-suggest {
+.ui-menu, .ui-dialog, .layout-pop, .bar, .prompt-modal, .app-acct-modal, .cal-detail, .keep-modal, .slk-suggest, .wb-bar {
   background: var(--gleam), var(--float);
   border: 1px solid var(--edge);
   box-shadow: var(--rim-deep), var(--shadow);
@@ -3167,3 +3215,23 @@ button.code-root-name { display: inline-flex; align-items: center; gap: 5px; min
 @media (prefers-contrast: more) {
   :root { --sheet: var(--paper); --float: var(--paper); --edge: var(--border-2); --muted: var(--text); }
 }
+
+/* Settings: the theme picker. Its pictures keep their own colours, whichever theme is on. */
+.field[hidden] { display: none; }
+.style-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.style-opt, .style-opt:hover:not(:disabled) { display: flex; flex-direction: column; gap: 7px; padding: 0 0 2px; border: 0; border-radius: 12px; background: none; box-shadow: none; color: var(--muted); font-size: var(--fs-sm); }
+.style-opt[aria-pressed="true"], .style-opt[aria-pressed="true"]:hover:not(:disabled) { color: var(--text); font-weight: 600; }
+.style-mini { --m-bg: #e9e4da; --m-sheet: rgba(255, 255, 255, .72); --m-line: #fff; --m-ink: #262521; --m-r: 8px; --m-lift: 0 5px 10px -4px rgba(65, 52, 32, .35); --m-w: 1px;
+  display: block; position: relative; height: 84px; border-radius: 10px; background: var(--m-bg); overflow: hidden; outline: 1px solid var(--border-2); }
+.style-opt[aria-pressed="true"] .style-mini { outline: 2px solid var(--text); outline-offset: 2px; }
+.style-mini > * { position: absolute; display: block; box-sizing: border-box; border: var(--m-w) solid var(--m-line); border-radius: var(--m-r); background: var(--m-sheet); box-shadow: var(--m-lift); }
+.style-mini > i { left: 9px; top: 10px; bottom: 11px; width: 24%; }
+.style-mini > b { left: calc(24% + 17px); right: 11px; top: 10px; bottom: 11px; }
+.style-mini > u { right: 20px; bottom: 19px; width: 34px; height: 16px; border-radius: calc(var(--m-r) * 1.2); background: var(--accent); }
+[data-look="glass"] > .style-mini { background: radial-gradient(circle at 88% 0, #a9c3cf 0 34%, transparent 35%), radial-gradient(circle at 10% 110%, #dfa588 0 44%, transparent 45%), var(--m-bg); }
+[data-look="matte"] > .style-mini { --m-bg: #f3f3f2; --m-sheet: #fff; --m-line: #dededc; --m-r: 4px; --m-lift: none; }
+[data-look="brutal"] > .style-mini { --m-bg: #ffd84d; --m-sheet: #fff; --m-line: #000; --m-r: 0px; --m-w: 2px; --m-lift: 3px 3px 0 #000; }
+:root[data-theme="dark"] [data-look="glass"] > .style-mini { --m-bg: #17171c; --m-sheet: rgba(255, 255, 255, .13); --m-line: rgba(255, 255, 255, .24); --m-lift: 0 5px 12px -4px #000;
+  background: radial-gradient(circle at 88% 0, #2f5260 0 34%, transparent 35%), radial-gradient(circle at 10% 110%, #7a4630 0 44%, transparent 45%), var(--m-bg); }
+:root[data-theme="dark"] [data-look="matte"] > .style-mini { --m-bg: #131313; --m-sheet: #1c1c1c; --m-line: #333; }
+:root[data-theme="dark"] [data-look="brutal"] > .style-mini { --m-bg: #6a5200; --m-sheet: #1b1b1b; --m-line: #f3f1ea; }

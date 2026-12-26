@@ -103,6 +103,13 @@ The id is lower-case letters and digits. It must not be `ui`, `memory`, `skills`
 2. `node --check atomic/apps/<id>/panel.js` and `node scripts/smoke.mjs` pass.
 3. `.venv/bin/python evals/routing.py <id>` passes, if Ollama is available; say so if it was not run.
 
+## Themes
+
+Glass is `atomic/web/css/app.css`. Matte and neo-brutalism are `atomic/web/css/themes/<id>.css`, which redefine its tokens
+under `:root[data-style="<id>"]`. Build UI with the tokens and it works in all three. Never change glass to suit another
+theme; put the difference in that theme's file. A new theme also needs its id in `STYLES` (`atomic/core/ui.py` and
+`atomic/web/js/theme.js`), a link in `index.html` and a `[data-look]` picture in `app.css`.
+
 ## Conventions
 
 - Keep dependencies few. The frontend has none beyond what is vendored.

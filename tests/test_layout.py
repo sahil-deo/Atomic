@@ -157,6 +157,9 @@ async def test_theme_values_come_from_fixed_lists(srv):
     assert ok.ok and srv.ui.prefs["theme"]["accent"] == "teal"
     custom = await tools["ui_theme"].invoke(make_run(srv), {"accent": "#ff0000"})
     assert custom.ok and srv.ui.prefs["theme"]["accent"] == "#ff0000"
+    assert srv.ui.prefs["theme"]["style"] == "glass"
+    style = await tools["ui_theme"].invoke(make_run(srv), {"style": "brutal"})
+    assert style.ok and srv.ui.prefs["theme"]["style"] == "brutal"
     bad = await tools["ui_theme"].invoke(make_run(srv), {"accent": "neon-rainbow"})
     assert not bad.ok and "not allowed" in bad.content
 

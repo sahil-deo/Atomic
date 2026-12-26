@@ -18,6 +18,7 @@ FONTS = {"inter": "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-ser
          "mono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace", "rounded": "ui-rounded, 'SF Pro Rounded', system-ui, sans-serif"}
 DENSITY = ("compact", "normal", "comfortable")
 MODES = ("light", "dark", "auto")
+STYLES = ("glass", "matte", "brutal")   # the design; each but glass is a file in web/css/themes
 BACKDROPS = ("flat", "gradient")
 GLASS = ("subtle", "normal", "frosted")
 SURFACES = ("clean", "glass", "tinted")
@@ -26,7 +27,7 @@ SIDEBAR_WIDTHS = ("compact", "normal", "wide")
 CHROME = ("full", "minimal")
 ACCENT_LEVELS = ("none", "normal")
 PARTS = ("sidebar", "statusbar")
-DEFAULT_THEME = {"mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
+DEFAULT_THEME = {"style": "glass", "mode": "auto", "accent": "atomic", "accent_level": "normal", "font": "inter", "font_size": 14, "density": "normal", "radius": 8,
                  "backdrop": "flat", "glass": "normal", "surface": "glass", "panel_gap": "tight",
                  "sidebar_width": "normal", "chrome": "full"}
 
@@ -253,6 +254,8 @@ class UI:
                 continue
             if k == "mode" and v in MODES:
                 t[k] = v
+            elif k == "style" and v in STYLES:
+                t[k] = v
             elif k == "accent" and (str(v).lower() in ACCENTS or re.fullmatch(r"#[0-9a-f]{6}", str(v).strip().lower())):
                 t[k] = str(v).strip().lower()
             elif k == "accent_level" and v in ACCENT_LEVELS:
@@ -278,10 +281,10 @@ class UI:
             elif k == "chrome" and v in CHROME:
                 t[k] = v
             else:
-                raise ToolError(f"{k}={v!r} is not allowed. Accents: {', '.join(ACCENTS)}; accent_level: {', '.join(ACCENT_LEVELS)}; fonts: {', '.join(FONTS)}; "
+                raise ToolError(f"{k}={v!r} is not allowed. style: {', '.join(STYLES)}; accents: {', '.join(ACCENTS)}; accent_level: {', '.join(ACCENT_LEVELS)}; fonts: {', '.join(FONTS)}; "
                                 f"font_size 11-22; density: {', '.join(DENSITY)}; radius 0-16; mode: {', '.join(MODES)}; "
                                 f"backdrop: {', '.join(BACKDROPS)}; surface: {', '.join(SURFACES)}; "
                                 f"panel_gap: {', '.join(PANEL_GAPS)}; sidebar_width: {', '.join(SIDEBAR_WIDTHS)}; chrome: {', '.join(CHROME)}.")
         if not t:
-            raise ToolError("Say what to change: mode, accent, font, font_size, density or radius.")
+            raise ToolError("Say what to change: style, mode, accent, font, font_size, density or radius.")
         return t

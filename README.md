@@ -59,7 +59,7 @@ An editor with tabs, splits, search and live errors. The assistant can read, sea
 
 ### Notes and to-dos
 
-Cards with colors and checklists, and to-dos with reminders in plain words such as "every Sunday at 10am". Light and dark themes are included.
+Cards with colors and checklists, and to-dos with reminders in plain words such as "every Sunday at 10am". There are three themes, Glass, Matte and Neo-brutalism, each in light and dark.
 
 ![Notes and to-dos side by side in the light theme](Docs/images/notes-light.webp)
 
@@ -68,6 +68,12 @@ Cards with colors and checklists, and to-dos with reminders in plain words such 
 Slides written in markdown, with speaker notes and a full-screen mode.
 
 ![A slide with a table, its speaker notes and the slide strip](Docs/images/presentations.webp)
+
+### Whiteboard
+
+A canvas for drawing by hand, or describe a system design and the assistant draws it.
+
+![A system design on the whiteboard, drawn from a description in the chat](Docs/images/whiteboard.webp)
 
 ### Automations
 
@@ -81,7 +87,7 @@ Rules, agents and scripts that run by themselves, in one list.
 
 | | Apps |
 |---|---|
-| **Productivity** | Today, Notes, To-dos, Calendar, Files, Presentations |
+| **Productivity** | Today, Notes, To-dos, Calendar, Files, Presentations, Whiteboard |
 | **Communication** | Gmail, Slack, Telegram, Contacts |
 | **Developer** | Code, Terminal, GitHub, Postman, Telemetry |
 | **Assistant** | Automations, Suggestions |
