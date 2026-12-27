@@ -80,7 +80,5 @@ export function applyPrefs(prefs) {
 }
 
 export function watchSystem(getPrefs) {
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    if (!matchMedia("print").matches) applyPrefs(getPrefs());   // browsers report light while printing
-  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyPrefs(getPrefs()));
 }

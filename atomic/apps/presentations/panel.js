@@ -3,6 +3,8 @@
 // The slides arrive as HTML the core has already made safe (core/markdown.py). Pictures kept beside the deck come
 // with data-src and links to other files with data-link; both are filled in here.
 
+import { pdfOf } from "/static/js/pdf.js";
+
 // The ids are THEMES in app.py; the looks are .deck-slide[data-deck] in app.css.
 const THEMES = { auto: "Match app", light: "Light", dark: "Dark", paper: "Paper", terminal: "Terminal", bold: "Bold" };
 
@@ -142,7 +144,7 @@ export function render(el, ctx) {
   const ACTIONS = { theme: pickTheme, pdf: exportPdf, picture: () => pick.click(), ask: () => ctx.reference(), rename, remove };
   const more = ctx.uiSelect({
     icon: "more", iconOnly: true, actionLabel: "Actions", title: "Presentation actions", ariaLabel: "Presentation actions",
-    options: [{ value: "theme", label: "Slide theme", icon: "sun" }, { value: "pdf", label: "Export as PDF", icon: "save" }, { value: "picture", label: "Add a picture", icon: "plus" }, { value: "ask", label: "Ask AI", icon: "at" },
+    options: [{ value: "theme", label: "Slide theme", icon: "sun" }, { value: "pdf", label: "Download as PDF", icon: "save" }, { value: "picture", label: "Add a picture", icon: "plus" }, { value: "ask", label: "Ask AI", icon: "at" },
       { value: "rename", label: "Rename", icon: "edit" }, { value: "remove", label: "Move to trash", icon: "trash" }],
     onchange: ({ value }) => ACTIONS[value](),
   });
@@ -383,11 +385,11 @@ export function render(el, ctx) {
 
   // ---- PDF
 
-  /** Every slide on a page of its own, handed to the browser's print window, which saves PDFs with real text and links. */
+  /** Downloads the deck as a PDF, a slide to a page. */
   async function exportPdf() {
     if (printing || !deck?.slides.length) return;
-    const title = document.title;
-    const pages = h("div", { class: "deck-print", "aria-hidden": "true" }, ...deck.slides.map((s, i) => {
+    const named = deck.title || fileName(deck.path);
+    const slides = deck.slides.map((s, i) => {
       const page = slideEl(s);
       page.id = `deck-print-${i + 1}`;
       for (const a of page.querySelectorAll("a[data-link]")) {   // only links within the deck mean something in a PDF
@@ -395,30 +397,25 @@ export function render(el, ctx) {
         if (deck.slides[to]) a.setAttribute("href", `#deck-print-${to + 1}`); else a.removeAttribute("href");
       }
       return page;
-    }));
-    const paper = h("style", {}, "@page { size: 1280px 720px; margin: 0; }");
+    });
+    const pages = h("div", { class: "deck-print", "aria-hidden": "true", inert: true }, ...slides);
     const done = printing = () => {
       printing = null;
-      removeEventListener("afterprint", done);
-      document.body.classList.remove("deck-printing");
-      document.title = title;
       swap(pages);
       pages.remove();
-      paper.remove();
     };
-    const named = deck.title || fileName(deck.path);
+    ctx.toast("Making the PDF…");
     document.body.append(pages);
-    const ready = () => [...pages.querySelectorAll("img")].every((x) => x.getAttribute("src") && x.complete);
-    for (let n = 0; n < 150 && !ready(); n++) await new Promise((r) => setTimeout(r, 100));
-    await document.fonts.ready;
-    if (printing !== done) return;   // the panel was closed meanwhile
-    pages.querySelectorAll(".deck-body").forEach(fit);
-    document.head.append(paper);
-    document.body.classList.add("deck-printing");
-    document.title = named;   // the file name the print window offers
-    addEventListener("afterprint", done);
-    ctx.toast("Choose “Save as PDF” in the print window.");
-    window.print();
+    try {
+      const ready = () => [...pages.querySelectorAll("img")].every((x) => x.getAttribute("src") && x.complete);
+      for (let n = 0; n < 150 && !ready(); n++) await new Promise((r) => setTimeout(r, 100));
+      await document.fonts.ready;
+      if (printing !== done) return;   // the panel was closed meanwhile
+      pages.querySelectorAll(".deck-body").forEach(fit);
+      const url = URL.createObjectURL(await pdfOf(slides, { width: 1280, height: 720, title: named }));
+      if (printing === done) h("a", { href: url, download: `${named.replace(/[\\/:*?"<>|]+/g, " ").trim() || "presentation"}.pdf` }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { fail(e); } finally { if (printing === done) done(); }
   }
 
   // ---- files

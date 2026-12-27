@@ -2827,17 +2827,11 @@ body.hide-statusbar .toasts { bottom: calc(var(--pad-ws) + 12px); }
 [data-deck="bold"] .deck-body { font-family: Inter, system-ui, sans-serif; }
 [data-deck="bold"] .deck-body :is(h1, h2) { font-weight: 800; letter-spacing: -.035em; }
 [data-deck="bold"] .deck-body.lead h1 { font-size: 3.4em; color: var(--accent); }
-/* PDF export: laid out off screen, then the only thing printed, one slide to a page. */
+/* The slides laid out for a PDF (pdf.js), out of sight. In pixels: container units are not reliable in a picture of a page. */
 .deck-print { position: fixed; top: 0; left: -20000px; width: 1280px; }
-.deck-print .deck-slide { width: 1280px; height: 720px; border: 0; border-radius: 0; background: var(--paper); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-.deck-print .deck-body { overflow: hidden; }
-@media print {
-  html:has(> .deck-printing), .deck-printing { display: block; height: auto; overflow: visible; background: none; }
-  .deck-printing::before, .deck-printing > :not(.deck-print) { display: none !important; }
-  .deck-printing > .deck-print { position: static; }
-  .deck-print .deck-slide { break-inside: avoid; }
-  .deck-print .deck-slide + .deck-slide { break-before: page; }
-}
+.deck-print .deck-slide { container-type: normal; width: 1280px; height: 720px; border: 0; border-radius: 0; background: var(--paper); }
+.deck-print .deck-body { --u: calc(32px * var(--fit, 1)); padding: 64px 77px; overflow: hidden; }
+.deck-print .deck-body img { max-height: calc(446px * var(--fit, 1)); }
 @container panel (max-width: 700px) {
   .deck-main.editing { flex-direction: column; }
   .deck-main.editing > .deck-side { border-left: 0; border-top: 1px solid var(--border); }

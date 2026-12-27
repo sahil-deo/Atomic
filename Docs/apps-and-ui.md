@@ -66,7 +66,7 @@ A presentation is a markdown file in the `Presentations` folder, or any `.md` fi
 - `<!-- comments -->` are speaker notes.
 - **Present** fills the screen.
 - **Slide theme**, in the `⋯` menu, changes how the slides look: Light, Dark, Paper, Terminal, Bold, or Match app. It is kept in the file as `theme: paper` between two `---` lines at the top. You can also ask: "use the paper theme for the roadmap presentation".
-- **Export as PDF**, in the same menu, opens the browser's print window with one slide to a page. Choose **Save as PDF** there. Speaker notes are left out.
+- **Download as PDF**, in the same menu, saves the deck with one slide to a page. Text can be selected and searched, and links work. Speaker notes are left out.
 
 ![A slide with its speaker notes](images/presentations.webp)
 

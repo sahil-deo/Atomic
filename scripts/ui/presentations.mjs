@@ -132,17 +132,23 @@ try {
     await at("2 / 5");
     await shot("paper");
 
-    // PDF: the print window gets one slide to a page.
-    await page.ev("window.print = () => { window.printed = true; }, true");
+    // PDF: made here and downloaded, with a page the shape of a slide for each.
+    await page.ev(`(() => {
+      const make = URL.createObjectURL.bind(URL), click = HTMLAnchorElement.prototype.click;
+      URL.createObjectURL = (b) => { if (b.type === "application/pdf") { const f = new FileReader(); f.onload = () => { window.madePdf = f.result.split(",")[1]; }; f.readAsDataURL(b); } return make(b); };
+      HTMLAnchorElement.prototype.click = function () { if (this.download) window.savedAs = this.download; else click.call(this); };
+    })(), true`);
     await on(`${P} [aria-label="Presentation actions"]`, "e.click()");
     await on('.ui-menu [data-value="pdf"]', "e.click()");
-    await see("window.printed", "the print window was not opened");
-    const pdf = Buffer.from((await page.send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true })).result.data, "base64");
+    await see("window.savedAs === 'Solar power.pdf' && !!window.madePdf", "no PDF was downloaded", 20000);
+    const pdf = Buffer.from(await page.ev("window.madePdf"), "base64");
     if (process.env.SHOTS) writeFileSync(`${process.env.SHOTS}/presentations.pdf`, pdf);
-    const pages = pdf.toString("latin1").match(/\/Type\s*\/Page\b(?!s)/g)?.length;
-    assert(pages === 5, `the PDF has ${pages} pages, not 5`);
-    await page.ev("window.dispatchEvent(new Event('afterprint')), true");
-    await see("!document.querySelector('.deck-print, .deck-printing')", "the print pages were left behind");
+    const code = pdf.toString("latin1");
+    const count = (re) => code.match(re)?.length || 0;
+    assert(count(/\/Type \/Page /g) === 5 && count(/\/MediaBox \[0 0 960 540\]/g) === 5, "the PDF does not have a page for each slide");
+    assert(code.includes("/URI (https://example.com/)") && count(/\/Dest \[/g) === 1, "the PDF lost its links");
+    assert(code.includes([..."Solar"].map((c) => c.charCodeAt(0).toString(16).padStart(4, "0")).join("")), "the PDF's text cannot be searched");
+    assert(await page.ev("!document.querySelector('.deck-print')"), "the slides for the PDF were left behind");
 
     // Something else changes the file.
     await json("/api/apps/presentations/call/edit_slide", "POST", { args: { presentation: "talk.md", slide: 2, text: "## Changed outside" } });
