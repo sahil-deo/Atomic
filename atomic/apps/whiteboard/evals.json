@@ -2,6 +2,7 @@
   {"text": "draw a system design for a url shortener with a web app, an API, a cache and a database", "tool": "whiteboard_draw_diagram", "args": {"boxes": "cache", "arrows": "database"}},
   {"text": "make a flowchart of how a customer order gets shipped", "tool": "whiteboard_draw_diagram", "args": {"boxes": "ship"}},
   {"text": "draw a picture of a house with a tree next to it", "tool": "whiteboard_draw_picture", "args": {"shapes": "triangle"}},
+  {"text": "sketch a cat with the pen", "tool": "whiteboard_draw_picture", "args": {"shapes": "pen"}},
   {"text": "add a Redis box to the checkout diagram, between API and Database", "tool": "whiteboard_edit_drawing", "args": {"drawing": "checkout", "boxes": "redis"}},
   {"text": "make the API box red", "tool": "whiteboard_edit_drawing", "args": {"change": "red"}, "screen": ["whiteboard"], "this": "the drawing \"Checkout\""},
   {"text": "remove the queue from my checkout diagram", "tool": "whiteboard_edit_drawing", "args": {"drawing": "checkout", "remove": "queue"}},

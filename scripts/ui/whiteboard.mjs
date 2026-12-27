@@ -114,6 +114,19 @@ await suite("whiteboard", async (page) => {
   await wait(600);
   await shot("diagram-right");
 
+  // Freehand: strokes the assistant writes as SVG paths.
+  await call("draw_picture", { title: "Cat", shapes: [
+    { type: "pen", name: "tail", d: "M520 470 C640 480 680 380 630 320 C600 285 570 320 600 345", color: "orange", width: 10 },
+    { type: "pen", name: "body", d: "M330 330 C270 400 260 500 300 530 C360 550 470 550 520 530 C560 480 530 390 470 330 Z", color: "orange", fill: "soft", width: 3 },
+    { type: "pen", name: "head", d: "M300 230 C295 190 295 150 305 120 C325 135 345 155 360 170 C385 163 415 163 440 170 C455 155 475 135 495 120 C505 150 505 190 500 230 C510 300 460 345 400 345 C340 345 290 300 300 230 Z", color: "orange", fill: "soft", width: 3 },
+    { type: "pen", name: "left eye", d: "M345 235 a12 16 0 1 0 24 0 a12 16 0 1 0 -24 0 Z", fill: "solid" }, { type: "pen", name: "right eye", d: "M431 235 a12 16 0 1 0 24 0 a12 16 0 1 0 -24 0 Z", fill: "solid" },
+    { type: "pen", name: "nose", d: "M390 272 L410 272 L400 284 Z", color: "pink", fill: "solid" }, { type: "pen", name: "mouth", d: "M400 284 C400 305 375 308 368 295 M400 284 C400 305 425 308 432 295", width: 3 },
+    { type: "pen", name: "whiskers", d: "M330 280 Q290 270 250 272 M330 292 Q290 294 254 306 M470 280 Q510 270 550 272 M470 292 Q510 294 546 306" },
+    { type: "pen", name: "paws", d: "M345 540 C345 500 390 500 392 540 M410 540 C410 500 455 500 457 540", color: "orange", width: 3 }] });
+  await count(14);
+  assert(await outside() === 0, "part of the sketch is out of view");
+  await shot("cat");
+
   await call("draw_picture", { title: "House", shapes: [
     { type: "rect", x: 0, y: 470, w: 800, h: 90, color: "green", fill: "soft" }, { type: "ellipse", x: 640, y: 40, w: 90, h: 90, color: "yellow", fill: "solid" },
     { type: "rect", x: 200, y: 280, w: 280, h: 200, color: "orange", fill: "soft" }, { type: "triangle", x: 170, y: 150, w: 340, h: 130, color: "red", fill: "solid" },

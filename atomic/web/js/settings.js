@@ -268,9 +268,12 @@ function render(el, ctx) {
         onchange: () => saveTheme({ radius: Math.max(0, Math.min(16, Number(radiusInp.value) ?? 8)) }),
       });
       const hiddenSet = new Set((state.prefs && state.prefs.hidden) || []);
-      const oneRow = h("label", { class: "check" },
-        h("input", { type: "checkbox", checked: t.toolbar === "beside", onchange: (e) => saveTheme({ toolbar: e.target.checked ? "beside" : "below" }) }),
-        "Put the toolbar beside the tab when a panel has only one");
+      const toolbarSel = uiSelect({
+        options: [{ value: "below", label: "Below tab" }, { value: "beside", label: "Beside tab" }],
+        value: t.toolbar || "below",
+        ariaLabel: "Toolbar",
+        onchange: ({ value }) => saveTheme({ toolbar: value }),
+      });
       const barChecks = h("div", { class: "checks" },
         ...[["sidebar", "Sidebar"], ["statusbar", "Status bar"]].map(([part, lbl]) =>
           h("label", { class: "check" },
@@ -342,8 +345,9 @@ function render(el, ctx) {
             h("div", { class: "grid2" },
               field("Panel gap", gapSel),
               field("Sidebar width", sideSel),
-              field("Corner radius (px)", radiusInp)),
-            field("Interface bars", barChecks), oneRow)],
+              field("Corner radius (px)", radiusInp),
+              field("Toolbar", toolbarSel)),
+            field("Interface bars", barChecks))],
         folders: () => [
           h("h3", {}, "Shared folders"),
           field("Folders Files, Code, the terminal and the agent can reach, besides your projects (one per line)", folders),

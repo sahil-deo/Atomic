@@ -4,8 +4,9 @@ A drawing is one record holding a list of elements, the ones at the back first:
     rect, ellipse, diamond, triangle, cylinder   x, y, w, h, text, fill
     text                                         x, y, text, size
     arrow, line                                  x, y, x2, y2, text; `from` and `to` hold an end on a shape
-    path                                         points, smooth, fill
-All have id, color and width. y grows downwards. For diagrams the model names boxes and arrows and layout.py places them.
+    path                                         points, smooth, fill: a pen stroke, or straight sides if not smooth
+All have id, color and width, and may have a name. y grows downwards. For diagrams the model names boxes and arrows and
+layout.py places them. It writes pen strokes as SVG paths, which pen.py turns into points.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import uuid
 from atomic.core.api import Action, App, Item, Tool, ToolError, View
 
 from .layout import arrange, box_size, free_spot
+from .pen import through, trace
 
 TABLE = "drawings"
 SHAPES = ("rect", "ellipse", "diamond", "triangle", "cylinder")
@@ -26,7 +28,8 @@ MAX_ELEMENTS, MAX_POINTS, MAX_AT = 3000, 5000, 1_000_000
 
 # Small models reach for other words; a drawing should not fail over one.
 KINDS = {"rectangle": "rect", "box": "rect", "square": "rect", "circle": "ellipse", "oval": "ellipse", "database": "cylinder", "db": "cylinder",
-         "decision": "diamond", "label": "text", "polygon": "path", "polyline": "path", "freehand": "curve", "pen": "curve"}
+         "decision": "diamond", "label": "text", "polygon": "path", "polyline": "path", "freehand": "curve", "pen": "curve",
+         "pencil": "curve", "brush": "curve", "stroke": "curve", "sketch": "curve", "scribble": "curve"}
 HUES = {"grey": "gray", "white": "gray", "silver": "gray", "brown": "orange", "teal": "green", "lime": "green", "cyan": "blue", "navy": "blue",
         "violet": "purple", "magenta": "pink", "gold": "yellow", "default": "black"}
 
@@ -71,6 +74,8 @@ def _element(raw: dict) -> dict:
     kind = "path" if kind == "curve" else kind
     el = {"id": str(raw.get("id") or _id())[:40], "type": kind, "color": _color(raw.get("color")),
           "width": max(1, min(_num(raw.get("width", 2), "width"), 20))}
+    if name := " ".join(str(raw.get("name") or "").split())[:80]:
+        el["name"] = name
     text = str(raw.get("text") or "")[:5000]
     fill = raw.get("fill")
     fill = fill if fill in FILLS else "soft" if fill else "none"
@@ -89,7 +94,33 @@ def _element(raw: dict) -> dict:
         el.update({k: _num(raw.get(k), f"{k} of the {kind}") for k in ("x2", "y2")}, text=text)
         el.update({k: str(raw[k])[:40] for k in ("from", "to") if raw.get(k)})
         return el
-    raise ToolError(f"There is no shape {kind!r}. Use {', '.join(SHAPES)}, text, line, arrow, path or curve.")
+    raise ToolError(f"There is no shape {kind!r}. Use pen, {', '.join(SHAPES)}, text, line, arrow or path.")
+
+
+def _drawn(raw: dict) -> list[dict]:
+    """The elements for one shape from the model. A pen stroke becomes one for each time the pen is put down."""
+    kind = _kind(raw.get("type"))
+    if kind not in ("path", "curve"):
+        return [_element(raw)]
+    smooth = bool(raw.get("smooth", kind == "curve"))
+    if path := raw.get("d"):
+        try:
+            strokes = trace(path)
+        except ValueError as e:
+            raise ToolError(f"The pen stroke {path[:40]!r} is not an SVG path: {e}. For example: M100 200 C150 100 250 100 300 200") from None
+        if not strokes:
+            raise ToolError(f"The pen stroke {path[:40]!r} draws nothing. Add a line or curve after M.")
+    else:
+        points = _points(raw.get("points"))
+        strokes = [through(points) if smooth else points]
+    return [_element({**raw, "id": raw.get("id") if i == 0 else None, "type": "path", "smooth": smooth, "points": s}) for i, s in enumerate(strokes)]
+
+
+def _fitted(el: dict, to: dict) -> dict:
+    """A stroke moved to x, y and stretched to w, h, whichever of them are given."""
+    x, y, w, h = _bounds(el)
+    nx, ny, nw, nh = (_num(to.get(k, v), k) for k, v in zip("xywh", (x, y, w, h)))
+    return {**el, "points": [[nx + (px - x) * (nw / w if w else 1), ny + (py - y) * (nh / h if h else 1)] for px, py in el["points"]]}
 
 
 def _bounds(el: dict) -> tuple[float, float, float, float]:
@@ -143,15 +174,15 @@ async def _find(h, drawing: str) -> dict:
 
 
 def _name(el: dict, elements: list[dict]) -> str:
-    """How an element is called: its words, or "A -> B" for an arrow."""
+    """How an element is called: its words, its name, or "A -> B" for an arrow."""
     if el["type"] in ("arrow", "line") and ("from" in el or "to" in el):
         names = {e["id"]: " ".join(e.get("text", "").split()) or e["id"] for e in elements}
         return f"{names.get(el.get('from'), '?')} -> {names.get(el.get('to'), '?')}"
-    return " ".join(el.get("text", "").split())
+    return " ".join((el.get("text") or el.get("name") or "").split())
 
 
 def _pick(elements: list[dict], ref: str, among=None) -> dict:
-    """The element with this id, or these words on it."""
+    """The element with this id, this name, or these words on it."""
     pool = [e for e in elements if among is None or e["type"] in among]
     want = " ".join(str(ref).split()).lower().replace("→", "->")
     if hit := next((e for e in pool if e["id"] == want), None):
@@ -167,7 +198,7 @@ def _pick(elements: list[dict], ref: str, among=None) -> dict:
     if len(hits) > 1:
         raise ToolError(f"Several shapes say {ref!r}. Use an id: " + ", ".join(e["id"] for e in hits[:8]))
     if not hits:
-        raise ToolError(f"Nothing in the drawing is called {ref!r}. There are: {', '.join(n for _, n in named if n)[:600] or 'only shapes without words'}.")
+        raise ToolError(f"Nothing in the drawing is called {ref!r}. There are: {', '.join(n for _, n in named if n)[:600] or 'only shapes without words or names'}.")
     return hits[0]
 
 
@@ -279,7 +310,7 @@ async def draw_diagram(h, title: str, boxes: list[dict], arrows: list[dict] | No
 async def draw_picture(h, title: str, shapes: list[dict]) -> dict:
     if not shapes:
         raise ToolError("Give at least one shape.")
-    return await _show(h, await _new(h, title, [_element({**s, "id": None}) for s in shapes]))
+    return await _show(h, await _new(h, title, [e for s in shapes for e in _drawn({**s, "id": None})]))
 
 
 async def edit_drawing(h, drawing: str, boxes: list[dict] | None = None, arrows: list[dict] | None = None, shapes: list[dict] | None = None,
@@ -295,7 +326,12 @@ async def edit_drawing(h, drawing: str, boxes: list[dict] | None = None, arrows:
         if el["type"] in SHAPES and "text" in c and not {"w", "h"} & set(c):     # grow for longer words, never shrink
             w, tall = box_size(str(c["text"]), _kind(new["type"]))
             new.update(w=max(w, el["w"]), h=max(tall, el["h"]))
-        elements[elements.index(el)] = _element(new)
+        if el["type"] == "path" and not {"d", "points"} & set(c):
+            made = [_element(_fitted(new, c))]
+        else:
+            made = _drawn(new)
+        at = elements.index(el)
+        elements[at:at + 1] = made
     elements = [e for e in elements if e["id"] not in gone and not {e.get("from"), e.get("to")} & gone]
     known = {" ".join(e.get("text", "").split()).lower() for e in elements if e["type"] in SHAPES}
     if again := next((b["name"] for b in boxes or [] if str(b.get("name", "")).strip().lower() in known), None):
@@ -303,7 +339,7 @@ async def edit_drawing(h, drawing: str, boxes: list[dict] | None = None, arrows:
     added = _boxes(boxes or [])
     lines = _arrows(arrows or [], elements, added)
     _place_beside(added, lines, elements)
-    elements = [*lines, *elements, *added, *(_element({**s, "id": None}) for s in shapes or [])]
+    elements = [*lines, *elements, *added, *(e for s in shapes or [] for e in _drawn({**s, "id": None}))]
     return await _show(h, await _save(h, {**d, "elements": elements}))
 
 
@@ -346,6 +382,8 @@ async def read_drawing(h, drawing: str) -> dict:
             item.update(x=round(x), y=round(y), w=round(w), h=round(tall))
         if e.get("text"):
             item["text"] = e["text"]
+        if e.get("name"):
+            item["name"] = e["name"]
         out.append(item)
     return {"drawing": d["title"], "elements": out}
 
@@ -413,13 +451,14 @@ BOXES = {"type": "array", "description": "the boxes; they are placed by themselv
     "color": COLOR}}}
 ARROWS = {"type": "array", "description": "arrows between boxes, by name", "items": {"type": "object", "required": ["from", "to"], "properties": {
     "from": S, "to": S, "label": {"type": "string", "description": "a few words on the arrow"}, "color": COLOR}}}
-LOOK = {"x": N, "y": N, "w": N, "h": N, "x2": {"type": "number", "description": "where a line or arrow ends"}, "y2": N, "text": S, "color": COLOR,
+LOOK = {"d": {"type": "string", "description": "a pen stroke, as an SVG path on the canvas: M100 200 C150 100 250 100 300 200"},
+        "name": {"type": "string", "description": "what it is, for example: tail"}, "x": N, "y": N, "w": N, "h": N, "x2": {"type": "number", "description": "where a line or arrow ends"}, "y2": N, "text": S, "color": COLOR,
         "fill": {"type": "string", "enum": list(FILLS)}, "size": {"type": "number", "description": "letter size of a text, 20 is normal"},
         "width": {"type": "number", "description": "line thickness, 2 is normal"},
-        "points": {"type": "array", "items": {"type": "array", "items": N}, "description": "[x, y] pairs of a path or curve"}}
-PICTURE = {"type": "array", "description": "shapes on a canvas about 800 wide and 600 high; x, y is the top left corner, y grows downwards; later ones cover earlier ones",
+        "points": {"type": "array", "items": {"type": "array", "items": N}, "description": "[x, y] pairs, instead of d"}}
+PICTURE = {"type": "array", "description": "pen strokes and shapes on a canvas about 800 wide and 600 high; x, y is the top left corner, y grows downwards; later ones cover earlier ones",
            "items": {"type": "object", "required": ["type"], "properties": {
-               "type": {"type": "string", "description": "rect, ellipse, triangle, diamond, cylinder, text, line, arrow, path (straight sides) or curve (smooth)"}, **LOOK}}}
+               "type": {"type": "string", "description": "pen draws freehand along d: use it for animals, people, plants and anything without a plain shape. Or rect, ellipse, triangle, diamond, cylinder, text, line, arrow, path (straight sides)"}, **LOOK}}}
 
 APP = App(
     id="whiteboard",
@@ -427,7 +466,7 @@ APP = App(
     category="Productivity",
     icon="shapes",
     description="A canvas for drawings and diagrams: shapes, arrows, text and a pen.",
-    keywords=("whiteboard", "draw", "drawing", "drawings", "diagram", "diagrams", "canvas", "sketch", "flowchart", "flow chart", "system design", "mind map"),
+    keywords=("whiteboard", "draw", "drawing", "drawings", "diagram", "diagrams", "canvas", "sketch", "doodle", "freehand", "flowchart", "flow chart", "system design", "mind map"),
     private=True,
     uses={"ui.open": {"panel": ["whiteboard"]}, "db.get": {}, "db.query": {}, "db.put": {}, "db.delete": {}},
     tools=[
@@ -435,15 +474,15 @@ APP = App(
              render=lambda r, a: f"Opened {r['drawing']}."),
         Tool("draw_diagram", "Draw a new diagram of boxes joined by arrows: a system design, architecture, flowchart, process or mind map.", draw_diagram,
              {"title": S, "boxes": BOXES, "arrows": ARROWS, "direction": DIRECTION}, ("title", "boxes")),
-        Tool("draw_picture", "Draw a new picture from shapes at exact places, such as a house, a face or a floor plan. Not for diagrams.", draw_picture,
+        Tool("draw_picture", "Draw a new picture or sketch, freehand with the pen and with shapes: an animal, a face, a house, a floor plan. Not for diagrams.", draw_picture,
              {"title": S, "shapes": PICTURE}, ("title", "shapes")),
-        Tool("edit_drawing", "Add, change or remove boxes, arrows and shapes in a drawing that exists.", edit_drawing,
+        Tool("edit_drawing", "Add, change or remove boxes, arrows, shapes or pen strokes in the owner's drawing or diagram. Finds it by name itself.", edit_drawing,
              {"drawing": DRAWING, "boxes": BOXES, "arrows": ARROWS, "shapes": PICTURE,
               "change": {"type": "array", "description": "new values for shapes that are there", "items": {"type": "object", "required": ["shape"], "properties": {
-                  "shape": {"type": "string", "description": "its words, its id, or A -> B for an arrow"}, "type": {"type": "string"}, **LOOK}}},
-              "remove": {"type": "array", "items": S, "description": "what to remove: its words, its id, or A -> B for an arrow"}}, ("drawing",)),
+                  "shape": {"type": "string", "description": "its words, its name, its id, or A -> B for an arrow"}, "type": {"type": "string"}, **LOOK}}},
+              "remove": {"type": "array", "items": S, "description": "what to remove: its words, its name, its id, or A -> B for an arrow"}}, ("drawing",)),
         Tool("tidy_drawing", "Arrange the boxes of a drawing neatly again, downwards or to the right.", tidy_drawing, {"drawing": DRAWING, "direction": DIRECTION}, ("drawing",)),
-        Tool("read_drawing", "Get what is in the named drawing, to explain it or before changing exact places.", read_drawing, {"drawing": DRAWING}, ("drawing",), result_chars=12_000),
+        Tool("read_drawing", "Explain or describe what the owner's drawing or diagram shows. Finds it by name itself.", read_drawing, {"drawing": DRAWING}, ("drawing",), result_chars=12_000),
         Tool("list_drawings", "Show which drawings exist, when the owner asks for all of them.", list_drawings, render=render_list),
         Tool("delete_drawing", "Delete a whole drawing.", delete_drawing, {"drawing": DRAWING}, ("drawing",)),
         Tool("load", "A drawing for the panel.", load, {"drawing_id": S}, ("drawing_id",), model=False),

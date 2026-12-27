@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from atomic.apps.whiteboard.layout import arrange, box_size
+from atomic.apps.whiteboard.pen import through, trace
 from atomic.core.api import ToolError
 from conftest import make_run
 
@@ -70,6 +71,46 @@ async def test_draw_picture_forgives_words_but_not_missing_places(srv):
     for bad, why in (({"type": "rect", "x": 1}, "y of the rect"), ({"type": "path", "points": [[1, 2]]}, "at least two"), ({"type": "blob", "x": 1, "y": 1}, "no shape 'blob'")):
         with pytest.raises(ToolError, match=why):
             await call(srv, "draw_picture", title="Bad", shapes=[bad])
+
+
+def test_pen_paths():
+    near = lambda p, q: abs(p[0] - q[0]) < .01 and abs(p[1] - q[1]) < .01
+    for path, end in (("M10 10 L20 10 30 40", (30, 40)), ("m10,10 l10,0 h5 v-5", (25, 5)), ("M0 0C0 10 10 10 10 0S20-10 20 0", (20, 0)),
+                      ("M0 0Q5 10 10 0T20 0", (20, 0)), ("M0 0a5 5 0 01.5.5", (.5, .5)), ("M0 0 L50 0 L50 50 Z", (0, 0))):
+        assert near(trace(path)[0][-1], end), path
+    circle = trace("M100 50 A50 50 0 1 1 0 50 A50 50 0 1 1 100 50")[0]
+    assert all(abs(((x - 50) ** 2 + (y - 50) ** 2) ** .5 - 50) < .01 for x, y in circle)
+    assert min(y for _, y in circle) < 1 and max(y for _, y in circle) > 99
+    assert [len(trace(p)) for p in ("M0 0L9 9M20 20L30 30", "M0 0L9 9L9 0ZL-9 -9", "M5 5")] == [2, 2, 0]
+    for bad in ("", "L1 1", "M1", "M0 0 C1 1 2 2", "M0 0 X4", "hello"):
+        with pytest.raises(ValueError):
+            trace(bad)
+    corners = [[0, 0], [50, 80], [100, 0]]
+    assert all(any(near(p, c) for p in through(corners)) for c in corners)
+
+
+async def test_draw_with_the_pen(srv):
+    made = await call(srv, "draw_picture", title="Cat", shapes=[
+        {"type": "pen", "name": "tail", "d": "M100 200 C150 100 250 100 300 200", "color": "orange", "width": 4},
+        {"type": "pen", "name": "whiskers", "d": "M10 10 L60 20 M10 30 L60 30"},
+        {"type": "curve", "d": "M400 100 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0 Z", "name": "eye", "fill": "solid"},
+        {"type": "pencil", "points": [[0, 0], [50, 80], [100, 0]]}])
+    load = lambda: call(srv, "load", "owner", drawing_id=made["id"])
+    drawn = (await load())["elements"]
+    assert [e.get("name") for e in drawn] == ["tail", "whiskers", "whiskers", "eye", None]
+    assert all(e["type"] == "path" and e["smooth"] and len(e["points"]) > 5 for e in drawn)
+    assert (drawn[0]["color"], drawn[0]["width"], drawn[3]["fill"]) == ("orange", 4, "solid")
+
+    await call(srv, "edit_drawing", drawing="cat", shapes=[{"type": "pen", "name": "smile", "d": "M200 300 Q250 340 300 300"}],
+               change=[{"shape": "tail", "color": "red", "x": 500, "w": 100}, {"shape": "eye", "d": "M0 0 L40 0"}])
+    now = {e.get("name"): e for e in (await load())["elements"]}
+    xs = [p[0] for p in now["tail"]["points"]]
+    assert (now["tail"]["color"], now["tail"]["id"], min(xs), max(xs)) == ("red", drawn[0]["id"], 500, 600)
+    assert now["eye"]["points"][-1] == [40, 0] and now["eye"]["id"] == drawn[3]["id"] and "smile" in now
+    assert "smile" in [e.get("name") for e in (await call(srv, "read_drawing", drawing="cat"))["elements"]]
+    for bad, why in (("a cat", "not an SVG path"), ("M5 5", "draws nothing")):
+        with pytest.raises(ToolError, match=why):
+            await call(srv, "draw_picture", title="Bad", shapes=[{"type": "pen", "d": bad}])
 
 
 async def test_edit_by_name_is_one_undo(srv):

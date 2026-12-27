@@ -79,7 +79,7 @@ Draw with the tools at the top: shapes, arrows, lines, a pen and text. What you 
 - Each tool's key is in its tooltip. `⌘Z` undoes on the canvas, `⌘D` duplicates, `Delete` removes, and holding `Shift` keeps proportions.
 - The `⋯` menu tidies a diagram, renames, duplicates or deletes the drawing, and downloads it as PNG or SVG.
 
-Or ask: "draw a system design for a URL shortener", "add a queue between the API and the worker", "make the database red". Boxes of a diagram are placed for you. When the assistant changes a drawing, what you drew stays, and **Undo** in the chat takes its change back.
+Or ask: "draw a system design for a URL shortener", "add a queue between the API and the worker", "make the database red", "sketch a cat". Boxes of a diagram are placed for you, and pictures are drawn freehand with the pen as well as with shapes. When the assistant changes a drawing, what you drew stays, and **Undo** in the chat takes its change back.
 
 ![A system design drawn from a description](images/whiteboard.webp)
 
@@ -122,7 +122,7 @@ Each has a light and a dark mode, and keeps your accent, font and corner radius.
 
 Terminal and Paper bring their own typeface while **Font** is on **Default**; any other font you pick is kept.
 
-**Advanced appearance → Put the toolbar beside the tab** saves a row in panels with a single tab. A panel keeps both rows if it is
+**Advanced appearance → Toolbar → Beside tab** saves a row in panels with a single tab. A panel keeps both rows if it is
 too narrow or its app has no toolbar across the top.
 
 ## Approvals and undo
